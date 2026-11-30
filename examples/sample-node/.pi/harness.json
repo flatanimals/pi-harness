@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+  "components": [
+    {
+      "name": "app",
+      "paths": ["src/**"],
+      "test": {
+        "command": "npm test",
+        "timeout": 30000
+      },
+      "lint": {
+        "command": "npm run lint"
+      }
+    }
+  ],
+  "protectedPaths": [
+    ".env",
+    "secrets/"
+  ],
+  "planDir": "docs/plans",
+  "approval": {
+    "mode": "required",
+    "exemptPaths": []
+  },
+  "checks": {
+    "maxRetries": 2,
+    "defaultTimeout": 60000,
+    "runOn": "settle"
+  },
+  "runLog": {
+    "enabled": true,
+    "dir": ".pi/runs"
+  }
+}

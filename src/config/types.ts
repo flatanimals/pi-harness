@@ -1,0 +1,52 @@
+/**
+ * Type definitions for harness.json configuration.
+ * These mirror the JSON Schema in schemas/harness.schema.json.
+ */
+
+export interface CheckCommand {
+  command: string;
+  timeout?: number;
+}
+
+export interface Component {
+  name: string;
+  paths: string[];
+  test?: CheckCommand;
+  lint?: CheckCommand;
+  typecheck?: CheckCommand;
+}
+
+export interface ApprovalConfig {
+  mode: "required" | "off";
+  exemptPaths?: string[];
+}
+
+export interface ChecksConfig {
+  maxRetries?: number;
+  defaultTimeout?: number;
+  runOn?: "settle" | "off";
+}
+
+export interface RunLogConfig {
+  enabled?: boolean;
+  dir?: string;
+}
+
+export interface HarnessConfig {
+  $schema?: string;
+  components?: Component[];
+  protectedPaths?: string[];
+  planDir?: string;
+  approval?: ApprovalConfig;
+  checks?: ChecksConfig;
+  runLog?: RunLogConfig;
+}
+
+export interface HarnessConfigWithDefaults {
+  components: Component[];
+  protectedPaths: string[];
+  planDir: string;
+  approval: Required<ApprovalConfig>;
+  checks: Required<ChecksConfig>;
+  runLog: Required<RunLogConfig>;
+}

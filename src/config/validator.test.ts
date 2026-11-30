@@ -1,0 +1,177 @@
+import { describe, it, expect } from "vitest";
+import { validateConfig } from "./validator.js";
+
+describe("validateConfig", () => {
+  it("accepts a minimal valid config", () => {
+    const result = validateConfig({});
+    expect(result.valid).toBe(true);
+    expect(result.errors).toHaveLength(0);
+  });
+
+  it("accepts a full valid config", () => {
+    const result = validateConfig({
+      components: [
+        {
+          name: "api",
+          paths: ["api/**"],
+          test: { command: "npm test", timeout: 60000 },
+          lint: { command: "npm run lint" },
+          typecheck: { command: "npm run typecheck" },
+        },
+        {
+          name: "ui",
+          paths: ["ui/**", "components/**"],
+          test: { command: "npm test" },
+        },
+      ],
+      protectedPaths: [".env", "config/secrets/**"],
+      planDir: "docs/plans",
+      approval: {
+        mode: "required",
+        exemptPaths: ["docs/**"],
+      },
+      checks: {
+        maxRetries: 3,
+        defaultTimeout: 300000,
+        runOn: "settle",
+      },
+      runLog: {
+        enabled: true,
+        dir: ".pi/runs",
+      },
+    });
+    expect(result.valid).toBe(true);
+    expect(result.errors).toHaveLength(0);
+  });
+
+  it("rejects non-object config", () => {
+    expect(validateConfig(null).valid).toBe(false);
+    expect(validateConfig([]).valid).toBe(false);
+    expect(validateConfig("string").valid).toBe(false);
+  });
+
+  it("rejects unknown top-level properties", () => {
+    const result = validateConfig({ unknownProp: true });
+    expect(result.valid).toBe(false);
+    expect(result.errors[0]?.message).toContain("unknown property");
+  });
+
+  describe("components validation", () => {
+    it("requires components to be an array", () => {
+      const result = validateConfig({ components: "not-array" });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("components");
+    });
+
+    it("requires name to be a non-empty string", () => {
+      const result = validateConfig({
+        components: [{ name: "", paths: ["src/**"] }],
+      });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("components[0].name");
+    });
+
+    it("requires paths to be a non-empty array", () => {
+      const result = validateConfig({
+        components: [{ name: "test", paths: [] }],
+      });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("components[0].paths");
+    });
+
+    it("rejects duplicate component names", () => {
+      const result = validateConfig({
+        components: [
+          { name: "api", paths: ["api/**"] },
+          { name: "api", paths: ["other/**"] },
+        ],
+      });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.message).toContain("duplicate");
+    });
+
+    it("validates check command structure", () => {
+      const result = validateConfig({
+        components: [
+          {
+            name: "test",
+            paths: ["src/**"],
+            test: { command: "" },
+          },
+        ],
+      });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("components[0].test.command");
+    });
+
+    it("validates timeout is >= 1000", () => {
+      const result = validateConfig({
+        components: [
+          {
+            name: "test",
+            paths: ["src/**"],
+            test: { command: "npm test", timeout: 500 },
+          },
+        ],
+      });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("components[0].test.timeout");
+    });
+  });
+
+  describe("approval validation", () => {
+    it("requires mode when approval is specified", () => {
+      const result = validateConfig({ approval: {} });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("approval.mode");
+    });
+
+    it("only accepts 'required' or 'off' for mode", () => {
+      const result = validateConfig({ approval: { mode: "invalid" } });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("approval.mode");
+    });
+
+    it("validates exemptPaths is an array of strings", () => {
+      const result = validateConfig({
+        approval: { mode: "required", exemptPaths: [123] },
+      });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("approval.exemptPaths[0]");
+    });
+  });
+
+  describe("checks validation", () => {
+    it("validates maxRetries is 0-5", () => {
+      const result = validateConfig({ checks: { maxRetries: 10 } });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("checks.maxRetries");
+    });
+
+    it("validates defaultTimeout is >= 1000", () => {
+      const result = validateConfig({ checks: { defaultTimeout: 100 } });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("checks.defaultTimeout");
+    });
+
+    it("only accepts 'settle' or 'off' for runOn", () => {
+      const result = validateConfig({ checks: { runOn: "always" } });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("checks.runOn");
+    });
+  });
+
+  describe("runLog validation", () => {
+    it("validates enabled is a boolean", () => {
+      const result = validateConfig({ runLog: { enabled: "yes" } });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("runLog.enabled");
+    });
+
+    it("validates dir is a string", () => {
+      const result = validateConfig({ runLog: { dir: 123 } });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.path).toBe("runLog.dir");
+    });
+  });
+});

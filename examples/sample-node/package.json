@@ -1,0 +1,11 @@
+{
+  "name": "sample-node",
+  "version": "1.0.0",
+  "description": "Sample Node.js project for testing pi-harness",
+  "type": "module",
+  "scripts": {
+    "test": "node --test src/**/*.test.js",
+    "lint": "echo 'Lint passed'",
+    "typecheck": "echo 'Typecheck passed'"
+  }
+}
