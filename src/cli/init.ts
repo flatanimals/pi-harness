@@ -29,10 +29,29 @@ interface InitOptions {
   dir: string;
 }
 
+interface RailsDetection {
+  testRunner: "rspec" | "minitest";
+  linter: "bin_rubocop" | "bundle_rubocop" | null;
+  hasBinRails: boolean;
+}
+
+interface NodeDetection {
+  testRunner: "vitest" | "jest" | null;
+  hasLintScript: boolean;
+  hasTypecheckScript: boolean;
+  hasTypeScript: boolean;
+  hasTsConfig: boolean;
+}
+
+interface NextDetection extends NodeDetection {
+  orm: "prisma" | "drizzle" | null;
+  e2e: "playwright" | null;
+}
+
 interface DetectionResult {
   pack: PackName;
   reason: string;
-  details: Record<string, unknown>;
+  details: RailsDetection | NodeDetection | NextDetection;
 }
 
 export function detectStack(targetDir: string): DetectionResult | null {
@@ -41,69 +60,298 @@ export function detectStack(targetDir: string): DetectionResult | null {
   const railsAppPath = join(targetDir, "config", "application.rb");
 
   if (existsSync(gemfilePath) && existsSync(railsAppPath)) {
-    const gemfileContent = readFileSync(gemfilePath, "utf-8");
-    const hasRspec = gemfileContent.includes("rspec-rails");
-    return {
-      pack: "rails",
-      reason: "Detected Gemfile + config/application.rb",
-      details: { testRunner: hasRspec ? "rspec" : "minitest" },
-    };
+    return detectRails(targetDir, gemfilePath);
   }
 
   if (existsSync(packageJsonPath)) {
-    const pkgContent = readFileSync(packageJsonPath, "utf-8");
-    let pkg: Record<string, unknown>;
-    try {
-      pkg = JSON.parse(pkgContent) as Record<string, unknown>;
-    } catch {
-      return null;
-    }
-
-    const deps = {
-      ...(pkg["dependencies"] as Record<string, string> ?? {}),
-      ...(pkg["devDependencies"] as Record<string, string> ?? {}),
-    };
-
-    if ("next" in deps) {
-      const hasVitest = "vitest" in deps;
-      const hasJest = "jest" in deps;
-      const hasPlaywright = "@playwright/test" in deps;
-      const hasPrisma = "prisma" in deps || "@prisma/client" in deps;
-      const hasDrizzle = "drizzle-orm" in deps;
-      return {
-        pack: "next",
-        reason: "Detected package.json with next dependency",
-        details: {
-          testRunner: hasVitest ? "vitest" : hasJest ? "jest" : "npm test",
-          e2e: hasPlaywright ? "playwright" : null,
-          orm: hasPrisma ? "prisma" : hasDrizzle ? "drizzle" : null,
-        },
-      };
-    }
-
-    const hasVitest = "vitest" in deps;
-    const hasJest = "jest" in deps;
-    const hasTypeScript = "typescript" in deps;
-    return {
-      pack: "node",
-      reason: "Detected package.json",
-      details: {
-        testRunner: hasVitest ? "vitest" : hasJest ? "jest" : "npm test",
-        hasTypeScript,
-      },
-    };
+    return detectNode(targetDir, packageJsonPath);
   }
 
   return null;
 }
 
-function loadPackConfig(packName: PackName): Record<string, unknown> {
-  const packPath = join(REPO_ROOT, "packs", packName, "harness.json");
-  if (!existsSync(packPath)) {
-    throw new Error(`Pack "${packName}" not found at ${packPath}`);
+function detectRails(targetDir: string, gemfilePath: string): DetectionResult {
+  const gemfile = readFileSync(gemfilePath, "utf-8");
+  const hasRspec = gemfile.includes("rspec-rails");
+  const hasRubocop = gemfile.includes("rubocop");
+  const hasBinRubocop = existsSync(join(targetDir, "bin", "rubocop"));
+  const hasBinRails = existsSync(join(targetDir, "bin", "rails"));
+
+  let linter: RailsDetection["linter"] = null;
+  if (hasBinRubocop) {
+    linter = "bin_rubocop";
+  } else if (hasRubocop) {
+    linter = "bundle_rubocop";
   }
-  const content = readFileSync(packPath, "utf-8");
-  return JSON.parse(content) as Record<string, unknown>;
+
+  return {
+    pack: "rails",
+    reason: "Detected Gemfile + config/application.rb",
+    details: {
+      testRunner: hasRspec ? "rspec" : "minitest",
+      linter,
+      hasBinRails,
+    },
+  };
+}
+
+function detectNode(targetDir: string, packageJsonPath: string): DetectionResult | null {
+  const pkgContent = readFileSync(packageJsonPath, "utf-8");
+  let pkg: Record<string, unknown>;
+  try {
+    pkg = JSON.parse(pkgContent) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  const deps = {
+    ...(pkg["dependencies"] as Record<string, string> ?? {}),
+    ...(pkg["devDependencies"] as Record<string, string> ?? {}),
+  };
+
+  const scripts = pkg["scripts"] as Record<string, string> ?? {};
+  const hasVitest = "vitest" in deps;
+  const hasJest = "jest" in deps;
+  const hasTypeScript = "typescript" in deps;
+  const hasTsConfig = existsSync(join(targetDir, "tsconfig.json"));
+  const hasLintScript = "lint" in scripts;
+  const hasTypecheckScript = "typecheck" in scripts;
+
+  const baseDetails: NodeDetection = {
+    testRunner: hasVitest ? "vitest" : hasJest ? "jest" : null,
+    hasLintScript,
+    hasTypecheckScript,
+    hasTypeScript,
+    hasTsConfig,
+  };
+
+  if ("next" in deps) {
+    const hasPlaywright = "@playwright/test" in deps;
+    const hasPrisma = "prisma" in deps || "@prisma/client" in deps;
+    const hasDrizzle = "drizzle-orm" in deps;
+
+    const details: NextDetection = {
+      ...baseDetails,
+      e2e: hasPlaywright ? "playwright" : null,
+      orm: hasPrisma ? "prisma" : hasDrizzle ? "drizzle" : null,
+    };
+
+    return {
+      pack: "next",
+      reason: "Detected package.json with next dependency",
+      details,
+    };
+  }
+
+  return {
+    pack: "node",
+    reason: "Detected package.json",
+    details: baseDetails,
+  };
+}
+
+interface PackConfig {
+  components: Array<{
+    name: string;
+    paths: string[];
+    test?: { command: string; timeout?: number };
+    lint?: { command: string };
+    typecheck?: { command: string };
+  }>;
+  protectedPaths: string[];
+  planDir: string;
+  approval: { mode: string; exemptPaths: string[] };
+  checks: { maxRetries: number; defaultTimeout: number; runOn: string };
+  runLog: { enabled: boolean; dir: string };
+  $schema?: string;
+}
+
+function buildRailsConfig(detection: RailsDetection): PackConfig {
+  const { testRunner, linter, hasBinRails } = detection;
+
+  const testPrefix = hasBinRails ? "bin/rails test" : "bundle exec rails test";
+  const rspecPrefix = "bundle exec rspec";
+
+  const lintCommand = (paths: string): string | undefined => {
+    if (!linter) return undefined;
+    return linter === "bin_rubocop" ? `bin/rubocop ${paths}` : `bundle exec rubocop ${paths}`;
+  };
+
+  const components: PackConfig["components"] = [
+    {
+      name: "models",
+      paths: ["app/models/**"],
+      test: {
+        command: testRunner === "rspec" ? `${rspecPrefix} spec/models` : `${testPrefix} test/models`,
+        timeout: 120000,
+      },
+    },
+    {
+      name: "controllers",
+      paths: ["app/controllers/**"],
+      test: {
+        command: testRunner === "rspec"
+          ? `${rspecPrefix} spec/controllers spec/requests`
+          : `${testPrefix} test/controllers test/integration`,
+        timeout: 120000,
+      },
+    },
+    {
+      name: "services",
+      paths: ["app/services/**", "app/jobs/**"],
+      test: {
+        command: testRunner === "rspec"
+          ? `${rspecPrefix} spec/services spec/jobs`
+          : `${testPrefix} test/jobs`,
+        timeout: 120000,
+      },
+    },
+    {
+      name: "lib",
+      paths: ["lib/**"],
+      test: {
+        command: testRunner === "rspec" ? `${rspecPrefix} spec/lib` : `${testPrefix} test/lib`,
+        timeout: 60000,
+      },
+    },
+  ];
+
+  for (const comp of components) {
+    const lintPaths = comp.paths.map(p => p.replace("/**", "")).join(" ");
+    const lint = lintCommand(lintPaths);
+    if (lint) {
+      comp.lint = { command: lint };
+    }
+  }
+
+  return {
+    $schema: "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+    components,
+    protectedPaths: [
+      ".env",
+      ".env.*",
+      "config/credentials.yml.enc",
+      "config/credentials/**",
+      "config/master.key",
+      "db/schema.rb",
+      "db/structure.sql",
+      "Gemfile.lock",
+    ],
+    planDir: "docs/plans",
+    approval: { mode: "required", exemptPaths: [] },
+    checks: { maxRetries: 2, defaultTimeout: 180000, runOn: "settle" },
+    runLog: { enabled: true, dir: ".pi/runs" },
+  };
+}
+
+function buildNodeConfig(detection: NodeDetection): PackConfig {
+  const { testRunner, hasLintScript, hasTypecheckScript, hasTypeScript, hasTsConfig } = detection;
+
+  const component: PackConfig["components"][0] = {
+    name: "app",
+    paths: ["src/**", "lib/**"],
+  };
+
+  if (testRunner) {
+    component.test = { command: "npm test", timeout: 60000 };
+  }
+
+  if (hasLintScript) {
+    component.lint = { command: "npm run lint" };
+  }
+
+  if (hasTypecheckScript) {
+    component.typecheck = { command: "npm run typecheck" };
+  } else if ((hasTypeScript || hasTsConfig) && !hasTypecheckScript) {
+    component.typecheck = { command: "npx tsc --noEmit" };
+  }
+
+  return {
+    $schema: "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+    components: [component],
+    protectedPaths: [
+      ".env",
+      ".env.*",
+      "package-lock.json",
+      "yarn.lock",
+      "pnpm-lock.yaml",
+    ],
+    planDir: "docs/plans",
+    approval: { mode: "required", exemptPaths: [] },
+    checks: { maxRetries: 2, defaultTimeout: 60000, runOn: "settle" },
+    runLog: { enabled: true, dir: ".pi/runs" },
+  };
+}
+
+function buildNextConfig(detection: NextDetection): PackConfig {
+  const { testRunner, hasLintScript, hasTypecheckScript, hasTypeScript, hasTsConfig, orm } = detection;
+
+  const components: PackConfig["components"] = [];
+
+  const componentDefs = [
+    { name: "app", paths: ["app/**", "src/app/**"] },
+    { name: "pages", paths: ["pages/**", "src/pages/**"] },
+    { name: "ui", paths: ["components/**", "src/components/**"] },
+    { name: "lib", paths: ["lib/**", "utils/**", "src/lib/**", "src/utils/**"] },
+  ];
+
+  for (const def of componentDefs) {
+    const comp: PackConfig["components"][0] = {
+      name: def.name,
+      paths: def.paths,
+    };
+    if (testRunner) {
+      comp.test = { command: "npm test", timeout: 60000 };
+    }
+    if (hasLintScript) {
+      comp.lint = { command: "npm run lint" };
+    }
+    if (hasTypecheckScript) {
+      comp.typecheck = { command: "npm run typecheck" };
+    } else if (hasTypeScript || hasTsConfig) {
+      comp.typecheck = { command: "npx tsc --noEmit" };
+    }
+    components.push(comp);
+  }
+
+  const protectedPaths = [
+    ".env",
+    ".env.*",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "next.config.js",
+    "next.config.mjs",
+    "next.config.ts",
+  ];
+
+  if (orm === "prisma") {
+    protectedPaths.push("prisma/migrations/**");
+  }
+  if (orm === "drizzle") {
+    protectedPaths.push("drizzle/**/*.sql");
+  }
+
+  return {
+    $schema: "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+    components,
+    protectedPaths,
+    planDir: "docs/plans",
+    approval: { mode: "required", exemptPaths: [] },
+    checks: { maxRetries: 2, defaultTimeout: 120000, runOn: "settle" },
+    runLog: { enabled: true, dir: ".pi/runs" },
+  };
+}
+
+function buildConfig(detection: DetectionResult): PackConfig {
+  switch (detection.pack) {
+    case "rails":
+      return buildRailsConfig(detection.details as RailsDetection);
+    case "next":
+      return buildNextConfig(detection.details as NextDetection);
+    case "node":
+      return buildNodeConfig(detection.details as NodeDetection);
+  }
 }
 
 function loadPackFragment(packName: PackName): string {
@@ -117,64 +365,6 @@ function loadPackFragment(packName: PackName): string {
 function loadBaseTemplate(): string {
   const templatePath = join(REPO_ROOT, "templates", "AGENTS.md");
   return readFileSync(templatePath, "utf-8");
-}
-
-function customizeHarnessConfig(
-  baseConfig: Record<string, unknown>,
-  detection: DetectionResult,
-  targetDir: string
-): Record<string, unknown> {
-  const config = JSON.parse(JSON.stringify(baseConfig)) as Record<string, unknown>;
-
-  if (detection.pack === "node" || detection.pack === "next") {
-    const pkgPath = join(targetDir, "package.json");
-    if (existsSync(pkgPath)) {
-      try {
-        const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
-        const scripts = pkg["scripts"] as Record<string, string> ?? {};
-
-        const components = config["components"] as Array<Record<string, unknown>> ?? [];
-        for (const comp of components) {
-          if (!scripts["lint"]) {
-            delete comp["lint"];
-          }
-          if (!scripts["typecheck"] && detection.pack === "node") {
-            const deps = {
-              ...(pkg["dependencies"] as Record<string, string> ?? {}),
-              ...(pkg["devDependencies"] as Record<string, string> ?? {}),
-            };
-            if (!("typescript" in deps)) {
-              delete comp["typecheck"];
-            }
-          }
-        }
-      } catch {}
-    }
-  }
-
-  if (detection.pack === "rails") {
-    const gemfilePath = join(targetDir, "Gemfile");
-    if (existsSync(gemfilePath)) {
-      const gemfile = readFileSync(gemfilePath, "utf-8");
-      const hasRspec = gemfile.includes("rspec-rails");
-      const hasRubocop = gemfile.includes("rubocop");
-
-      const components = config["components"] as Array<Record<string, unknown>> ?? [];
-      for (const comp of components) {
-        if (!hasRspec) {
-          const test = comp["test"] as Record<string, unknown> | undefined;
-          if (test?.["command"]) {
-            test["command"] = (test["command"] as string).replace(/bundle exec rspec.*/, "bundle exec rake test");
-          }
-        }
-        if (!hasRubocop) {
-          delete comp["lint"];
-        }
-      }
-    }
-  }
-
-  return config;
 }
 
 function customizeAgentsMd(baseTemplate: string, fragment: string, projectName: string): string {
@@ -208,14 +398,18 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
     errors: [],
   };
 
-  let detection: DetectionResult | null = null;
+  let detection: DetectionResult | null = detectStack(targetDir);
   let packName: PackName;
 
   if (options.pack) {
     packName = options.pack;
-    detection = detectStack(targetDir);
+    if (!detection) {
+      detection = createDefaultDetection(packName, targetDir);
+    } else if (detection.pack !== packName) {
+      detection = { ...detection, pack: packName };
+      detection = createDefaultDetection(packName, targetDir);
+    }
   } else {
-    detection = detectStack(targetDir);
     if (!detection) {
       result.errors.push(
         "Could not detect project stack. Use --pack <node|next|rails> to specify."
@@ -248,16 +442,7 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
     }
   }
 
-  let harnessConfig: Record<string, unknown>;
-  try {
-    harnessConfig = loadPackConfig(packName);
-    if (detection) {
-      harnessConfig = customizeHarnessConfig(harnessConfig, detection, targetDir);
-    }
-  } catch (err) {
-    result.errors.push(`Failed to load pack config: ${err instanceof Error ? err.message : String(err)}`);
-    return result;
-  }
+  const harnessConfig = buildConfig(detection);
 
   const validation = validateConfig(harnessConfig);
   if (!validation.valid) {
@@ -290,6 +475,47 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
   }
 
   return result;
+}
+
+function createDefaultDetection(packName: PackName, targetDir: string): DetectionResult {
+  switch (packName) {
+    case "rails":
+      return {
+        pack: "rails",
+        reason: "Pack override",
+        details: {
+          testRunner: "rspec",
+          linter: existsSync(join(targetDir, "bin", "rubocop")) ? "bin_rubocop" : null,
+          hasBinRails: existsSync(join(targetDir, "bin", "rails")),
+        },
+      };
+    case "next":
+      return {
+        pack: "next",
+        reason: "Pack override",
+        details: {
+          testRunner: null,
+          hasLintScript: false,
+          hasTypecheckScript: false,
+          hasTypeScript: false,
+          hasTsConfig: existsSync(join(targetDir, "tsconfig.json")),
+          orm: null,
+          e2e: null,
+        },
+      };
+    case "node":
+      return {
+        pack: "node",
+        reason: "Pack override",
+        details: {
+          testRunner: null,
+          hasLintScript: false,
+          hasTypecheckScript: false,
+          hasTypeScript: false,
+          hasTsConfig: existsSync(join(targetDir, "tsconfig.json")),
+        },
+      };
+  }
 }
 
 function getProjectName(targetDir: string): string {

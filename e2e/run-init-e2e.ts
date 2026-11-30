@@ -146,6 +146,38 @@ end
   return dir;
 }
 
+function createFreshRailsFixture(): string {
+  const dir = createFixtureDir("fresh-rails-app");
+  writeFileSync(join(dir, "Gemfile"), `
+source 'https://rubygems.org'
+
+gem 'rails', '~> 8.0'
+gem 'rubocop-rails-omakase', require: false
+`);
+  mkdirSync(join(dir, "config"), { recursive: true });
+  writeFileSync(join(dir, "config", "application.rb"), `
+require_relative 'boot'
+require 'rails/all'
+
+module FreshRailsApp
+  class Application < Rails::Application
+    config.load_defaults 8.0
+  end
+end
+`);
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  writeFileSync(join(dir, "bin", "rails"), "#!/usr/bin/env ruby\n");
+  writeFileSync(join(dir, "bin", "rubocop"), "#!/usr/bin/env ruby\n");
+  mkdirSync(join(dir, "test", "models"), { recursive: true });
+  mkdirSync(join(dir, "test", "controllers"), { recursive: true });
+  mkdirSync(join(dir, "test", "integration"), { recursive: true });
+  mkdirSync(join(dir, "test", "jobs"), { recursive: true });
+  mkdirSync(join(dir, "test", "lib"), { recursive: true });
+  mkdirSync(join(dir, "app", "models"), { recursive: true });
+  writeFileSync(join(dir, "app", "models", "user.rb"), "class User < ApplicationRecord; end");
+  return dir;
+}
+
 async function testNodeInit(): Promise<TestResult> {
   const name = "(a) Init on Node.js fixture repo";
   const dir = createNodeFixture();
@@ -268,6 +300,61 @@ async function testRailsInit(): Promise<TestResult> {
   }
 }
 
+async function testFreshRailsInit(): Promise<TestResult> {
+  const name = "(c2) Init on fresh Rails 8 fixture (minitest + bin/rubocop)";
+  const dir = createFreshRailsFixture();
+
+  try {
+    const result = await runInit(dir);
+
+    if (result.code !== 0) {
+      return { name, passed: false, output: `Exit code ${result.code}`, error: result.stderr };
+    }
+
+    const harnessPath = join(dir, ".pi", "harness.json");
+    if (!existsSync(harnessPath)) {
+      return { name, passed: false, output: "Missing harness.json" };
+    }
+
+    const config = JSON.parse(readFileSync(harnessPath, "utf-8"));
+
+    const models = config.components.find((c: { name: string }) => c.name === "models");
+    const controllers = config.components.find((c: { name: string }) => c.name === "controllers");
+    const services = config.components.find((c: { name: string }) => c.name === "services");
+    const lib = config.components.find((c: { name: string }) => c.name === "lib");
+
+    const checks: string[] = [];
+
+    if (models?.test?.command !== "bin/rails test test/models") {
+      checks.push(`models.test.command: expected "bin/rails test test/models", got "${models?.test?.command}"`);
+    }
+    if (models?.lint?.command !== "bin/rubocop app/models") {
+      checks.push(`models.lint.command: expected "bin/rubocop app/models", got "${models?.lint?.command}"`);
+    }
+    if (controllers?.test?.command !== "bin/rails test test/controllers test/integration") {
+      checks.push(`controllers.test.command: expected "bin/rails test test/controllers test/integration", got "${controllers?.test?.command}"`);
+    }
+    if (services?.test?.command !== "bin/rails test test/jobs") {
+      checks.push(`services.test.command: expected "bin/rails test test/jobs", got "${services?.test?.command}"`);
+    }
+    if (lib?.test?.command !== "bin/rails test test/lib") {
+      checks.push(`lib.test.command: expected "bin/rails test test/lib", got "${lib?.test?.command}"`);
+    }
+
+    if (checks.length === 0) {
+      return {
+        name,
+        passed: true,
+        output: `Fresh Rails 8 config: minitest commands use bin/rails test test/<component>, lint uses bin/rubocop`,
+      };
+    }
+
+    return { name, passed: false, output: checks.join("; ") };
+  } catch (err) {
+    return { name, passed: false, output: "", error: String(err) };
+  }
+}
+
 async function testConfigLoaderIntegration(): Promise<TestResult> {
   const name = "(d) Resulting harness.json loads with config loader";
 
@@ -373,6 +460,7 @@ async function main(): Promise<void> {
     results.push(await testNodeInit());
     results.push(await testNextInit());
     results.push(await testRailsInit());
+    results.push(await testFreshRailsInit());
     results.push(await testConfigLoaderIntegration());
     results.push(await testForceOverwrite());
     results.push(await testPackOverride());

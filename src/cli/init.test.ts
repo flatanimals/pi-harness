@@ -76,7 +76,7 @@ describe("detectStack", () => {
 
     const result = detectStack(tempDir);
     expect(result!.pack).toBe("next");
-    expect(result!.details.orm).toBe("prisma");
+    expect((result!.details as { orm: string }).orm).toBe("prisma");
   });
 
   it("detects Rails from Gemfile + config/application.rb", () => {
@@ -138,7 +138,7 @@ describe("detectStack", () => {
 
     const result = detectStack(tempDir);
     expect(result!.pack).toBe("node");
-    expect(result!.details.hasTypeScript).toBe(true);
+    expect((result!.details as { hasTypeScript: boolean }).hasTypeScript).toBe(true);
   });
 });
 
@@ -313,5 +313,121 @@ describe("scaffold", () => {
 
     const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
     expect(config.components[0].typecheck).toBeUndefined();
+  });
+
+  it("generates correct minitest commands for fresh Rails app", () => {
+    writeFileSync(join(tempDir, "Gemfile"), `
+source 'https://rubygems.org'
+gem 'rails', '~> 8.0'
+gem 'rubocop-rails-omakase', require: false
+    `);
+    mkdirSync(join(tempDir, "config"), { recursive: true });
+    writeFileSync(join(tempDir, "config", "application.rb"), `
+module MyApp
+  class Application < Rails::Application
+    config.load_defaults 8.0
+  end
+end
+    `);
+    mkdirSync(join(tempDir, "bin"), { recursive: true });
+    writeFileSync(join(tempDir, "bin", "rails"), "#!/usr/bin/env ruby\n");
+    writeFileSync(join(tempDir, "bin", "rubocop"), "#!/usr/bin/env ruby\n");
+    mkdirSync(join(tempDir, "test", "models"), { recursive: true });
+    mkdirSync(join(tempDir, "test", "controllers"), { recursive: true });
+    mkdirSync(join(tempDir, "test", "integration"), { recursive: true });
+    mkdirSync(join(tempDir, "test", "jobs"), { recursive: true });
+    mkdirSync(join(tempDir, "test", "lib"), { recursive: true });
+
+    scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+
+    const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+
+    const models = config.components.find((c: { name: string }) => c.name === "models");
+    expect(models.test.command).toBe("bin/rails test test/models");
+    expect(models.lint.command).toBe("bin/rubocop app/models");
+
+    const controllers = config.components.find((c: { name: string }) => c.name === "controllers");
+    expect(controllers.test.command).toBe("bin/rails test test/controllers test/integration");
+    expect(controllers.lint.command).toBe("bin/rubocop app/controllers");
+
+    const services = config.components.find((c: { name: string }) => c.name === "services");
+    expect(services.test.command).toBe("bin/rails test test/jobs");
+    expect(services.lint.command).toBe("bin/rubocop app/services app/jobs");
+
+    const lib = config.components.find((c: { name: string }) => c.name === "lib");
+    expect(lib.test.command).toBe("bin/rails test test/lib");
+    expect(lib.lint.command).toBe("bin/rubocop lib");
+  });
+
+  it("uses bundle exec rubocop when no bin/rubocop exists", () => {
+    writeFileSync(join(tempDir, "Gemfile"), `
+source 'https://rubygems.org'
+gem 'rails', '~> 7.0'
+gem 'rubocop'
+    `);
+    mkdirSync(join(tempDir, "config"), { recursive: true });
+    writeFileSync(join(tempDir, "config", "application.rb"), `
+module MyApp
+  class Application < Rails::Application
+  end
+end
+    `);
+    mkdirSync(join(tempDir, "bin"), { recursive: true });
+    writeFileSync(join(tempDir, "bin", "rails"), "#!/usr/bin/env ruby\n");
+
+    scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+
+    const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+    const models = config.components.find((c: { name: string }) => c.name === "models");
+    expect(models.lint.command).toBe("bundle exec rubocop app/models");
+  });
+
+  it("omits lint when no rubocop in Gemfile", () => {
+    writeFileSync(join(tempDir, "Gemfile"), `
+source 'https://rubygems.org'
+gem 'rails', '~> 7.0'
+    `);
+    mkdirSync(join(tempDir, "config"), { recursive: true });
+    writeFileSync(join(tempDir, "config", "application.rb"), `
+module MyApp
+  class Application < Rails::Application
+  end
+end
+    `);
+    mkdirSync(join(tempDir, "bin"), { recursive: true });
+    writeFileSync(join(tempDir, "bin", "rails"), "#!/usr/bin/env ruby\n");
+
+    scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+
+    const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+    const models = config.components.find((c: { name: string }) => c.name === "models");
+    expect(models.lint).toBeUndefined();
+  });
+
+  it("adds typecheck with npx tsc when TypeScript present but no script", () => {
+    writeFileSync(join(tempDir, "package.json"), JSON.stringify({
+      name: "test",
+      devDependencies: { typescript: "^5.0.0" },
+      scripts: { test: "vitest" },
+    }));
+    writeFileSync(join(tempDir, "tsconfig.json"), "{}");
+
+    scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+
+    const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+    expect(config.components[0].typecheck.command).toBe("npx tsc --noEmit");
+  });
+
+  it("omits test command when no test runner detected", () => {
+    writeFileSync(join(tempDir, "package.json"), JSON.stringify({
+      name: "test",
+      dependencies: {},
+      scripts: {},
+    }));
+
+    scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+
+    const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+    expect(config.components[0].test).toBeUndefined();
   });
 });

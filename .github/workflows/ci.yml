@@ -75,3 +75,9 @@ jobs:
 
       - name: E2E tests (with Pi)
         run: npm run e2e
+
+      - name: Approval gate RPC E2E tests
+        run: npm run e2e:approval
+
+      - name: Git-install verification (with Pi)
+        run: ./scripts/test-git-install.sh
