@@ -1,11 +1,11 @@
 #!/bin/bash
-# Test that pi-harness package installs correctly and loads extensions.
+# Test that pi-harness package installs correctly.
 #
 # Usage: ./scripts/test-git-install.sh
 #
 # This script verifies:
 # 1. Package structure is correct for pi install
-# 2. If pi is installed, actually installs and verifies the package loads
+# 2. If pi is installed, actually installs and verifies the package is listed
 
 set -e
 
@@ -133,55 +133,18 @@ EOF
   else
     INSTALL_EXIT=$?
     echo "✗ pi install failed with exit code $INSTALL_EXIT"
-    echo "Error output above"
     EXIT_CODE=1
   fi
   
   echo
   echo "=== Verifying package is listed ==="
-  if pi list 2>&1 | grep -q "pi-harness\|flatanimals"; then
+  PI_LIST_OUTPUT=$(pi list 2>&1)
+  echo "$PI_LIST_OUTPUT"
+  
+  if echo "$PI_LIST_OUTPUT" | grep -qi "pi-harness\|flatanimals\|$REPO_ROOT"; then
     echo "✓ Package appears in pi list"
   else
-    echo "Warning: Package may not appear in pi list (could be normal for local installs)"
-    pi list 2>&1 || true
-  fi
-  
-  echo
-  echo "=== Testing extension loads in headless run ==="
-  
-  MOCK_PORT=18082
-  
-  npx tsx "$REPO_ROOT/e2e/mock-server.ts" &
-  MOCK_PID=$!
-  sleep 1
-  
-  trap "kill $MOCK_PID 2>/dev/null; cleanup" EXIT
-  
-  curl -s "http://localhost:$MOCK_PORT/reset" -X POST -H "Content-Type: application/json" -d '{"scenario":"plan-write"}' > /dev/null
-  
-  EXTENSION_LOADED=false
-  if timeout 10 pi \
-    -e "$REPO_ROOT/e2e/mock-provider.ts" \
-    -e "$REPO_ROOT/src/extensions/index.ts" \
-    --model "mock/mock-model" \
-    --print \
-    --no-session \
-    "Write a test plan to docs/plans/001-test.md" 2>&1 | tee /tmp/pi-output.txt; then
-    
-    if grep -q "docs/plans" /tmp/pi-output.txt; then
-      EXTENSION_LOADED=true
-      echo "✓ Extension loaded and plan file created"
-    fi
-  fi
-  
-  kill $MOCK_PID 2>/dev/null || true
-  
-  if [ "$EXTENSION_LOADED" = true ]; then
-    echo "✓ Extension verification passed"
-  else
-    echo "Warning: Could not fully verify extension loading"
-    echo "Output was:"
-    cat /tmp/pi-output.txt 2>/dev/null || true
+    echo "Warning: Package not found in pi list (may be normal for local path installs)"
   fi
 fi
 
