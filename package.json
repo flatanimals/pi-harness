@@ -14,12 +14,16 @@
   "engines": {
     "node": ">=22"
   },
+  "bin": {
+    "pi-harness": "./src/cli/init.ts"
+  },
   "files": [
     "src",
     "skills",
     "prompts",
     "templates",
-    "schemas"
+    "schemas",
+    "packs"
   ],
   "pi": {
     "extensions": [
@@ -38,6 +42,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "e2e": "npx tsx e2e/run-e2e.ts",
+    "e2e:init": "npx tsx e2e/run-init-e2e.ts",
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run build"
   },

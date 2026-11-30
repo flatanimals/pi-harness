@@ -49,8 +49,29 @@ jobs:
             console.log('Schema title:', schema.title);
           "
 
+      - name: Validate pack configs
+        run: |
+          for pack in packs/*/; do
+            if [ -f "$pack/harness.json" ]; then
+              echo "Validating $pack"
+              node -e "
+                const fs = require('fs');
+                const config = JSON.parse(fs.readFileSync('$pack/harness.json'));
+                console.log('  Pack: $(basename $pack)');
+                console.log('  Components:', config.components.length);
+                console.log('  Protected paths:', config.protectedPaths.length);
+              "
+            fi
+          done
+
+      - name: Test git-install structure
+        run: ./scripts/test-git-install.sh
+
+      - name: Init command E2E tests
+        run: npm run e2e:init
+
       - name: Install Pi
         run: npm install -g @earendil-works/pi-coding-agent
 
-      - name: E2E tests
+      - name: E2E tests (with Pi)
         run: npm run e2e

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+  "components": [
+    {
+      "name": "models",
+      "paths": ["app/models/**"],
+      "test": {
+        "command": "bundle exec rspec spec/models",
+        "timeout": 120000
+      },
+      "lint": {
+        "command": "bundle exec rubocop app/models"
+      }
+    },
+    {
+      "name": "controllers",
+      "paths": ["app/controllers/**"],
+      "test": {
+        "command": "bundle exec rspec spec/controllers spec/requests",
+        "timeout": 120000
+      },
+      "lint": {
+        "command": "bundle exec rubocop app/controllers"
+      }
+    },
+    {
+      "name": "services",
+      "paths": ["app/services/**", "app/jobs/**"],
+      "test": {
+        "command": "bundle exec rspec spec/services spec/jobs",
+        "timeout": 120000
+      },
+      "lint": {
+        "command": "bundle exec rubocop app/services app/jobs"
+      }
+    },
+    {
+      "name": "lib",
+      "paths": ["lib/**"],
+      "test": {
+        "command": "bundle exec rspec spec/lib",
+        "timeout": 60000
+      },
+      "lint": {
+        "command": "bundle exec rubocop lib"
+      }
+    }
+  ],
+  "protectedPaths": [
+    ".env",
+    ".env.*",
+    "config/credentials.yml.enc",
+    "config/credentials/**",
+    "config/master.key",
+    "db/schema.rb",
+    "db/structure.sql",
+    "Gemfile.lock"
+  ],
+  "planDir": "docs/plans",
+  "approval": {
+    "mode": "required",
+    "exemptPaths": []
+  },
+  "checks": {
+    "maxRetries": 2,
+    "defaultTimeout": 180000,
+    "runOn": "settle"
+  },
+  "runLog": {
+    "enabled": true,
+    "dir": ".pi/runs"
+  }
+}
