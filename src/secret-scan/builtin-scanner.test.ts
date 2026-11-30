@@ -88,9 +88,31 @@ describe("BuiltinScanner", () => {
     expect(findings.some((f) => f.ruleId === "dotenv-file")).toBe(true);
   });
 
+  it("flags .env.local and other .env.* variants", async () => {
+    const findings = await scanner.scanContent(".env.local", "FOO=bar");
+    expect(findings.some((f) => f.ruleId === "dotenv-file")).toBe(true);
+  });
+
+  it("does not flag .env.example / .env.sample / .env.template", async () => {
+    for (const name of [".env.example", ".env.sample", ".env.template"]) {
+      const findings = await scanner.scanContent(name, "FOO=bar\nAPI_KEY=placeholder");
+      expect(findings.some((f) => f.ruleId === "dotenv-file")).toBe(false);
+    }
+  });
+
   it("flags master.key files", async () => {
     const findings = await scanner.scanContent("config/master.key", "a".repeat(32));
     expect(findings.some((f) => f.ruleId === "rails-master-key-file")).toBe(true);
+  });
+
+  it("detects secrets embedded in a bash command string", async () => {
+    const token = fakeGithubToken();
+    const findings = await scanner.scanContent(
+      "<bash-command>",
+      `echo 'token=${token}' > .env && curl -H "Authorization: Bearer ${token}" https://example.com`
+    );
+    expect(findings.some((f) => f.ruleId === "github-token")).toBe(true);
+    expect(JSON.stringify(findings)).not.toContain(token);
   });
 
   it("allowlists credentials.yml.enc paths", async () => {

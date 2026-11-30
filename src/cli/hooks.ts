@@ -5,6 +5,9 @@
  * - Respects core.hooksPath
  * - Idempotent (marker comments)
  * - Skipped with --no-hooks
+ *
+ * SECURITY: never falls back to bare `npx pi-harness` (that resolves the
+ * unrelated public npm package). Prefer local node_modules/.bin, then PATH.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync } from "node:fs";
@@ -14,14 +17,36 @@ import { spawnSync } from "node:child_process";
 export const HOOK_BEGIN = "# >>> pi-harness secret-scan >>>";
 export const HOOK_END = "# <<< pi-harness secret-scan <<<";
 
-const HOOK_SNIPPET = `${HOOK_BEGIN}
+/** True when an installed hook still invokes the insecure public-npm fallback. */
+export function hookContainsInsecureNpxFallback(content: string): boolean {
+  // Match a real command invocation, not comments or `npx github:…`.
+  return /^\s*npx\s+(--yes\s+)?pi-harness\b/m.test(content);
+}
+
+/** Exported for tests — must never contain a bare npx invocation of the public package name. */
+export const HOOK_SNIPPET = `${HOOK_BEGIN}
 # Installed by pi-harness init. Runs secret scan on staged changes.
-if command -v pi-harness >/dev/null 2>&1; then
-  pi-harness scan --staged || exit $?
-elif [ -f "$(git rev-parse --show-toplevel)/node_modules/.bin/pi-harness" ]; then
-  "$(git rev-parse --show-toplevel)/node_modules/.bin/pi-harness" scan --staged || exit $?
+# Prefer local node_modules/.bin, then PATH. Never invoke the public npm name via npx
+# (that package is unrelated to @flatanimals/pi-harness).
+if [ "\${PI_HARNESS_SKIP_SCAN:-}" = "1" ]; then
+  echo "WARNING: PI_HARNESS_SKIP_SCAN=1 — skipping pi-harness secret-scan (human escape hatch only)." >&2
+  echo "WARNING: Do not use this from an agent. Rotate any secrets if you proceed." >&2
 else
-  npx --yes pi-harness scan --staged || exit $?
+  _pi_harness_bin=""
+  _repo_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -n "\$_repo_root" ] && [ -x "\$_repo_root/node_modules/.bin/pi-harness" ]; then
+    _pi_harness_bin="\$_repo_root/node_modules/.bin/pi-harness"
+  elif command -v pi-harness >/dev/null 2>&1; then
+    _pi_harness_bin="$(command -v pi-harness)"
+  fi
+  if [ -z "\$_pi_harness_bin" ]; then
+    echo "pi-harness secret-scan: pi-harness not found." >&2
+    echo "Install with: npx github:flatanimals/pi-harness init" >&2
+    echo "or: npm install -D github:flatanimals/pi-harness" >&2
+    echo "To skip as a human only: PI_HARNESS_SKIP_SCAN=1" >&2
+    exit 1
+  fi
+  "\$_pi_harness_bin" scan --staged || exit \$?
 fi
 ${HOOK_END}
 `;
@@ -61,6 +86,24 @@ export function installPreCommitHook(cwd: string): HookInstallResult {
   if (existsSync(hookPath)) {
     const existing = readFileSync(hookPath, "utf-8");
     if (existing.includes(HOOK_BEGIN) && existing.includes(HOOK_END)) {
+      // Upgrade in place if an older insecure snippet is present
+      if (hookContainsInsecureNpxFallback(existing)) {
+        const upgraded = existing.replace(
+          new RegExp(`${HOOK_BEGIN}[\\s\\S]*?${HOOK_END}`),
+          HOOK_SNIPPET.trimEnd()
+        );
+        const tmp = hookPath + ".pi-harness.tmp";
+        writeFileSync(tmp, upgraded, { mode: 0o755 });
+        renameSync(tmp, hookPath);
+        chmodSync(hookPath, 0o755);
+        return {
+          installed: true,
+          path: hookPath,
+          chained: false,
+          skipped: false,
+          message: "Upgraded pre-commit hook (removed insecure npx pi-harness fallback)",
+        };
+      }
       return {
         installed: false,
         path: hookPath,

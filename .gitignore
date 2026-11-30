@@ -24,6 +24,7 @@ coverage/
 # Environment
 .env
 .env.*
+e2e/results.json
 e2e/*-results.json
 .e2e-secret-usage/
 .e2e-test/

@@ -53,5 +53,14 @@ describe("analyzeGitOps", () => {
     expect(r.isCommit).toBe(false);
     expect(r.isPush).toBe(false);
     expect(r.hasHookBypass).toBe(false);
+    expect(r.isGit).toBe(true);
+  });
+
+  it("detects PI_HARNESS_SKIP_SCAN on git commands", () => {
+    const r = analyzeGitOps('PI_HARNESS_SKIP_SCAN=1 git commit -m "x"');
+    expect(r.setsSkipScan).toBe(true);
+    expect(r.isGit).toBe(true);
+    expect(r.isCommit).toBe(true);
+    expect(r.bypassReasons).toContain("PI_HARNESS_SKIP_SCAN");
   });
 });

@@ -90,8 +90,16 @@ function isPathAllowlisted(file: string, paths: string[]): boolean {
   return false;
 }
 
-function isEnvFile(file: string): boolean {
+const ENV_TEMPLATE_NAMES = new Set([
+  ".env.example",
+  ".env.sample",
+  ".env.template",
+]);
+
+/** True for .env / .env.* paths that should never be committed (templates excepted). */
+export function isEnvFile(file: string): boolean {
   const base = file.replace(/^\.\//, "").split("/").pop() ?? file;
+  if (ENV_TEMPLATE_NAMES.has(base)) return false;
   return base === ".env" || base.startsWith(".env.");
 }
 

@@ -3,7 +3,15 @@ import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, chmodSync }
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { installPreCommitHook, uninstallPreCommitHook, HOOK_BEGIN, resolveHooksDir } from "./hooks.js";
+import {
+  installPreCommitHook,
+  uninstallPreCommitHook,
+  HOOK_BEGIN,
+  HOOK_END,
+  HOOK_SNIPPET,
+  hookContainsInsecureNpxFallback,
+  resolveHooksDir,
+} from "./hooks.js";
 
 describe("pre-commit hook installer", () => {
   let dir: string;
@@ -24,7 +32,8 @@ describe("pre-commit hook installer", () => {
     expect(existsSync(result.path)).toBe(true);
     const content = readFileSync(result.path, "utf-8");
     expect(content).toContain(HOOK_BEGIN);
-    expect(content).toContain("pi-harness scan --staged");
+    expect(content).toContain('scan --staged');
+    expect(content).toContain("node_modules/.bin/pi-harness");
   });
 
   it("is idempotent", () => {
@@ -66,5 +75,32 @@ describe("pre-commit hook installer", () => {
     const content = readFileSync(join(hooksDir, "pre-commit"), "utf-8");
     expect(content).toContain("echo keep");
     expect(content).not.toContain(HOOK_BEGIN);
+  });
+
+  it("hook text never calls bare npx pi-harness", () => {
+    expect(hookContainsInsecureNpxFallback(HOOK_SNIPPET)).toBe(false);
+    const result = installPreCommitHook(dir);
+    const content = readFileSync(result.path, "utf-8");
+    expect(hookContainsInsecureNpxFallback(content)).toBe(false);
+    expect(content).toContain("node_modules/.bin/pi-harness");
+    expect(content).toContain("PI_HARNESS_SKIP_SCAN");
+    expect(content).toContain("npx github:flatanimals/pi-harness");
+  });
+
+  it("upgrades an old insecure npx fallback in place", () => {
+    const hooksDir = resolveHooksDir(dir);
+    mkdirSync(hooksDir, { recursive: true });
+    const hookPath = join(hooksDir, "pre-commit");
+    writeFileSync(
+      hookPath,
+      `#!/bin/sh\n${HOOK_BEGIN}\nnpx --yes pi-harness scan --staged || exit $?\n${HOOK_END}\n`,
+      { mode: 0o755 }
+    );
+    expect(hookContainsInsecureNpxFallback(readFileSync(hookPath, "utf-8"))).toBe(true);
+    const result = installPreCommitHook(dir);
+    expect(result.installed).toBe(true);
+    const content = readFileSync(hookPath, "utf-8");
+    expect(hookContainsInsecureNpxFallback(content)).toBe(false);
+    expect(content).toContain("node_modules/.bin/pi-harness");
   });
 });

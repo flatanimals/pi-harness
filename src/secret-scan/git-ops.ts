@@ -6,7 +6,11 @@
 export interface GitOpAnalysis {
   isCommit: boolean;
   isPush: boolean;
+  /** True when the command invokes git at all. */
+  isGit: boolean;
   hasHookBypass: boolean;
+  /** Human-only escape hatch set in the command (agents must never use this). */
+  setsSkipScan: boolean;
   bypassReasons: string[];
   /** Individual git subcommands found (commit, push, …). */
   subcommands: string[];
@@ -179,6 +183,10 @@ function detectBypasses(segment: string, tokens: string[]): string[] {
     reasons.push("HUSKY=0");
   }
 
+  if (/\bPI_HARNESS_SKIP_SCAN=1\b/.test(segment) || /\bPI_HARNESS_SKIP_SCAN=true\b/i.test(segment)) {
+    reasons.push("PI_HARNESS_SKIP_SCAN");
+  }
+
   return reasons;
 }
 
@@ -186,8 +194,15 @@ export function analyzeGitOps(command: string): GitOpAnalysis {
   const segments = splitShellSegments(command);
   let isCommit = false;
   let isPush = false;
+  let isGit = false;
+  let setsSkipScan = false;
   const bypassReasons: string[] = [];
   const subcommands: string[] = [];
+
+  // Whole-command check for the human escape hatch (any segment / env prefix)
+  if (/\bPI_HARNESS_SKIP_SCAN=(1|true)\b/i.test(command)) {
+    setsSkipScan = true;
+  }
 
   for (const segment of segments) {
     // Handle env PREFIX=value git ...
@@ -202,6 +217,7 @@ export function analyzeGitOps(command: string): GitOpAnalysis {
     // Find git token (may be after env vars already stripped)
     const gitIndex = tokens.indexOf("git");
     if (gitIndex === -1) continue;
+    isGit = true;
 
     const gitTokens = tokens.slice(gitIndex);
     const sub = gitSubcommand(gitTokens);
@@ -217,10 +233,16 @@ export function analyzeGitOps(command: string): GitOpAnalysis {
     }
   }
 
+  if (setsSkipScan && !bypassReasons.includes("PI_HARNESS_SKIP_SCAN")) {
+    bypassReasons.push("PI_HARNESS_SKIP_SCAN");
+  }
+
   return {
     isCommit,
     isPush,
-    hasHookBypass: bypassReasons.length > 0 && (isCommit || isPush),
+    isGit,
+    setsSkipScan,
+    hasHookBypass: bypassReasons.length > 0 && (isCommit || isPush || setsSkipScan),
     bypassReasons,
     subcommands,
   };

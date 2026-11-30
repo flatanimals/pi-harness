@@ -210,73 +210,15 @@ export function formatSummary(
   ].join("\n");
 }
 
+/** Re-export official OTLP exporter (lazy optionalDeps). */
 export async function exportOtlp(
   endpoint: string,
   records: TurnUsageRecord[],
   extraToolLabels: string[]
 ): Promise<void> {
-  // Minimal OTLP/HTTP JSON metrics export. Headers from env only.
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  const auth = process.env["OTEL_EXPORTER_OTLP_HEADERS"];
-  if (auth) {
-    // Format: key=value,key2=value2
-    for (const part of auth.split(",")) {
-      const eq = part.indexOf("=");
-      if (eq > 0) {
-        headers[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
-      }
-    }
-  }
-
-  const registry = new MetricsRegistry(extraToolLabels);
-  for (const r of records) registry.recordTurn(r);
-
-  // Build a minimal sum metrics payload (OTLP JSON)
-  const dataPoints: unknown[] = [];
-  for (const [k, value] of registry.getCounterSnapshot()) {
-    const [name, labelStr] = splitKey(k);
-    const attrs = labelStr.split(",").filter(Boolean).map((pair) => {
-      const i = pair.indexOf("=");
-      return {
-        key: pair.slice(0, i),
-        value: { stringValue: pair.slice(i + 1) },
-      };
-    });
-    dataPoints.push({
-      name,
-      sum: {
-        dataPoints: [
-          {
-            asDouble: value,
-            attributes: attrs,
-            timeUnixNano: String(Date.now() * 1e6),
-          },
-        ],
-        aggregationTemporality: 2,
-        isMonotonic: true,
-      },
-    });
-  }
-
-  const body = {
-    resourceMetrics: [
-      {
-        resource: {
-          attributes: [{ key: "service.name", value: { stringValue: "pi-harness" } }],
-        },
-        scopeMetrics: [{ metrics: dataPoints }],
-      },
-    ],
-  };
-
+  const { exportOtlpOfficial } = await import("./otlp.js");
   try {
-    await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-    });
+    await exportOtlpOfficial(endpoint, records, extraToolLabels);
   } catch (err) {
     console.warn(
       `[pi-harness] OTLP export failed: ${err instanceof Error ? err.message : String(err)}`

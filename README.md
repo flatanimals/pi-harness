@@ -233,7 +233,9 @@ sum by (tool) (increase(pi_harness_cost_usd_total[24h]))
 histogram_quantile(0.95, sum by (tool, le) (rate(pi_harness_tokens_per_tool_call_bucket[5m])))
 ```
 
-OTLP headers (if needed) come from `OTEL_EXPORTER_OTLP_HEADERS` only — never from harness.json.
+OTLP uses the official `@opentelemetry/sdk-metrics` + `@opentelemetry/exporter-metrics-otlp-http` packages (optionalDependencies; lazily imported when `usage.otel.enabled`). Install them if you enable OTLP. Headers come from `OTEL_EXPORTER_OTLP_HEADERS` only — never from harness.json.
+
+The pre-commit hook prefers `node_modules/.bin/pi-harness`, then a PATH `pi-harness`; it never runs bare `npx pi-harness` (wrong public package). Humans may set `PI_HARNESS_SKIP_SCAN=1` (loud warning); agents are blocked from setting that env var on git commands.
 
 ## Prompts
 

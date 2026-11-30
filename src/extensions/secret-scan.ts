@@ -2,8 +2,10 @@
  * secret-scan.ts: hard gate against committing/pushing/writing secrets.
  *
  * On bash tool_call for git commit/push: scan staged (or unpushed) diff and block.
+ * On every bash tool_call when blockOn includes write: also scan the command string
+ * itself (heredocs, echo redirects, curl -H tokens) before anything lands.
  * On write/edit: scan new content and block before it lands.
- * Also blocks hook-bypass attempts (--no-verify, core.hooksPath, env tricks).
+ * Also blocks hook-bypass attempts and PI_HARNESS_SKIP_SCAN from agents.
  *
  * Findings report file, line, rule id only — never secret values.
  */
@@ -44,6 +46,18 @@ export default function secretScan(pi: ExtensionAPI): void {
       const command = String((event.input as { command?: unknown }).command ?? "");
       const gitOps = analyzeGitOps(command);
 
+      // Agents must never set the human-only escape hatch on any git command
+      if (gitOps.setsSkipScan && gitOps.isGit) {
+        const reason = redactSecrets(
+          "secret-scan blocked PI_HARNESS_SKIP_SCAN on a git command. " +
+            "That env var is a human-only escape hatch; agents must not use it."
+        );
+        if (ctx.hasUI) {
+          ctx.ui.notify(reason, "warning");
+        }
+        return { block: true, reason };
+      }
+
       if (gitOps.hasHookBypass && (gitOps.isCommit || gitOps.isPush)) {
         const reason = redactSecrets(
           `secret-scan blocked hook bypass: ${gitOps.bypassReasons.join(", ")}. ` +
@@ -53,6 +67,29 @@ export default function secretScan(pi: ExtensionAPI): void {
           ctx.ui.notify(reason, "warning");
         }
         return { block: true, reason };
+      }
+
+      // Scan the bash command string itself (heredocs, echo >, curl -H, …)
+      if (blockOn.has("write") && command.trim()) {
+        try {
+          const { findings } = await scanContent("<bash-command>", command, mode, opts);
+          if (findings.length > 0) {
+            const reason = formatFindingsBlock(findings, "bash command");
+            if (ctx.hasUI) {
+              ctx.ui.notify(
+                redactSecrets(`Blocked bash: ${findings.length} secret finding(s)`),
+                "warning"
+              );
+            }
+            return { block: true, reason: redactSecrets(reason) };
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          return {
+            block: true,
+            reason: redactSecrets(`secret-scan failed to scan bash command (${msg}). Refusing to proceed.`),
+          };
+        }
       }
 
       const shouldScanCommit = gitOps.isCommit && blockOn.has("commit");
