@@ -1,0 +1,128 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/flatanimals/pi-harness/schemas/harness.schema.json",
+  "title": "Pi Harness Configuration",
+  "description": "Configuration for the pi-harness: defines components, checks, approval gates, and protected paths",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference"
+    },
+    "components": {
+      "type": "array",
+      "description": "Components of the codebase, each with path globs and optional check commands",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique name for this component (e.g., 'api', 'ui', 'lib')"
+          },
+          "paths": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1,
+            "description": "Glob patterns that match files in this component (e.g., ['api/**', 'lib/api/**'])"
+          },
+          "test": {
+            "type": "object",
+            "description": "Test command configuration",
+            "properties": {
+              "command": { "type": "string", "minLength": 1, "description": "Command to run tests" },
+              "timeout": { "type": "integer", "minimum": 1000, "description": "Timeout in milliseconds" }
+            },
+            "required": ["command"]
+          },
+          "lint": {
+            "type": "object",
+            "description": "Lint command configuration",
+            "properties": {
+              "command": { "type": "string", "minLength": 1, "description": "Command to run linter" },
+              "timeout": { "type": "integer", "minimum": 1000, "description": "Timeout in milliseconds" }
+            },
+            "required": ["command"]
+          },
+          "typecheck": {
+            "type": "object",
+            "description": "Type check command configuration",
+            "properties": {
+              "command": { "type": "string", "minLength": 1, "description": "Command to run type checker" },
+              "timeout": { "type": "integer", "minimum": 1000, "description": "Timeout in milliseconds" }
+            },
+            "required": ["command"]
+          }
+        },
+        "required": ["name", "paths"],
+        "additionalProperties": false
+      }
+    },
+    "protectedPaths": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Path patterns that the agent must never write to (e.g., ['.env', 'config/secrets/**'])"
+    },
+    "planDir": {
+      "type": "string",
+      "description": "Directory for plan documents, relative to repo root (e.g., 'docs/plans')"
+    },
+    "approval": {
+      "type": "object",
+      "description": "Approval gate configuration",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["required", "off"],
+          "description": "Whether approval is required for code changes"
+        },
+        "exemptPaths": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Glob patterns for paths that don't require approval (e.g., plan directory)"
+        }
+      },
+      "required": ["mode"],
+      "additionalProperties": false
+    },
+    "checks": {
+      "type": "object",
+      "description": "Configuration for the checks gate",
+      "properties": {
+        "maxRetries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Maximum retry attempts when checks fail (0-5)"
+        },
+        "defaultTimeout": {
+          "type": "integer",
+          "minimum": 1000,
+          "description": "Default timeout for check commands in milliseconds"
+        },
+        "runOn": {
+          "type": "string",
+          "enum": ["settle", "off"],
+          "description": "When to run checks: 'settle' (before agent settles) or 'off' (disabled)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "runLog": {
+      "type": "object",
+      "description": "Configuration for run logging",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether to log run summaries"
+        },
+        "dir": {
+          "type": "string",
+          "description": "Directory for run logs, relative to repo root (default: '.pi/runs')"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
