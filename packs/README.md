@@ -1,16 +1,12 @@
 # Stack Packs
 
-Stack packs extend pi-harness with stack-specific skills and harness.json fragments.
+Stack packs provide stack-specific harness.json presets and AGENTS.md fragments.
 
 ## Available packs
 
-(Coming in step 2)
-
-- `rails/` - Ruby on Rails API conventions
-- `next/` - Next.js / React UI conventions
 - `node/` - Node.js / TypeScript backend conventions
-- `python/` - Python / FastAPI / Django conventions
-- `go/` - Go backend conventions
+- `next/` - Next.js / React UI conventions
+- `rails/` - Ruby on Rails API conventions
 
 ## Pack contract
 
@@ -18,14 +14,12 @@ Each pack is a directory containing:
 
 ```
 pack-name/
-├── PACK.md           # Required: pack metadata and description
-├── skills/           # Optional: stack-specific skills
-│   └── skill-name/
-│       └── SKILL.md
-├── fragments/        # Optional: harness.json fragments to merge
-│   └── default.json
-└── templates/        # Optional: stack-specific templates
-    └── ...
+├── PACK.md              # Required: pack metadata and description
+├── harness.json         # Required: harness.json preset (validated against schema)
+├── AGENTS.fragment.md   # Required: AGENTS.md fragment to append
+└── skills/              # Optional: stack-specific skills
+    └── skill-name/
+        └── SKILL.md
 ```
 
 ### PACK.md format
@@ -34,7 +28,7 @@ pack-name/
 ---
 name: pack-name
 description: Short description shown to users
-stack: rails | next | node | python | go | ...
+stack: rails | next | node | ...
 version: 1.0.0
 ---
 
@@ -45,54 +39,53 @@ Longer description of what this pack provides.
 ## Usage
 
 Instructions for using this pack.
-
-## Configuration
-
-What to add to harness.json for this stack.
 ```
 
-### Fragment format
+### harness.json preset
 
-Fragments in `fragments/` are JSON objects that get merged into harness.json:
+A complete harness.json configuration for the stack, validated against
+`schemas/harness.schema.json`. The `init` command may customize it based on
+detected project features (e.g., test runner, TypeScript, ORM).
 
-```json
-{
-  "components": [
-    {
-      "name": "api",
-      "paths": ["app/**", "lib/**"],
-      "test": { "command": "bundle exec rspec" },
-      "lint": { "command": "bundle exec rubocop" }
-    }
-  ],
-  "protectedPaths": ["db/schema.rb", "Gemfile.lock"]
-}
-```
+### AGENTS.fragment.md
 
-The merge strategy:
-- `components`: appended to existing array
-- `protectedPaths`: merged with existing, deduplicated
-- Other fields: pack values override if not set in harness.json
+A markdown fragment appended to the base AGENTS.md template. Contains
+stack-specific conventions, style guides, and rules.
 
 ### Skills
 
-Pack skills follow the same format as core skills. They're automatically
-discovered and loaded when the pack is activated.
+Pack skills follow the same format as core skills. They're discovered when
+the pack is installed.
 
-## Activating a pack
+## Using packs
 
-(The activation mechanism will be added in step 2)
+### Option 1: `pi-harness init` (recommended)
 
-Option 1: Install the pack with pi:
+```bash
+npx pi-harness init                    # Auto-detect stack
+npx pi-harness init --pack next        # Specify pack
+npx pi-harness init --force            # Overwrite existing files
+```
+
+### Option 2: Install the pack with pi
+
 ```bash
 pi install git:github.com/flatanimals/pi-harness#packs/rails
 ```
 
-Option 2: Add to harness.json:
-```json
-{
-  "packs": ["rails", "next"]
-}
-```
+### Option 3: Copy manually
 
-Option 3: Copy the pack's skills and merge its fragments manually.
+Copy the pack's harness.json and merge AGENTS.fragment.md into your AGENTS.md.
+
+## Stack detection
+
+The `init` command detects stacks as follows:
+
+1. **Rails**: `Gemfile` exists AND `config/application.rb` exists
+2. **Next.js**: `package.json` with `next` dependency
+3. **Node.js**: `package.json` (fallback)
+
+Additional detection:
+- **Test runner**: vitest, jest, rspec, minitest
+- **TypeScript**: presence in dependencies
+- **ORM**: Prisma, Drizzle (for Next.js protected paths)

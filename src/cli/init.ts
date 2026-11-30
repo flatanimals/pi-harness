@@ -1,0 +1,676 @@
+#!/usr/bin/env node
+/**
+ * pi-harness init command
+ *
+ * Usage:
+ *   npx pi-harness init [--pack <node|next|rails>] [--yes] [--force] [--dir <path>]
+ *
+ * Detects the stack from project files and scaffolds:
+ * - .pi/harness.json (validated against schema)
+ * - AGENTS.md (from template + pack fragment)
+ * - docs/plans/ directory
+ * - Any pack-specific prompts/skills
+ */
+
+import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
+import { join, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { validateConfig } from "../config/validator.js";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(__dirname, "../..");
+
+type PackName = "node" | "next" | "rails";
+
+interface InitOptions {
+  pack?: PackName;
+  yes: boolean;
+  force: boolean;
+  dir: string;
+}
+
+interface RailsDetection {
+  testRunner: "rspec" | "minitest";
+  linter: "bin_rubocop" | "bundle_rubocop" | null;
+  hasBinRails: boolean;
+}
+
+interface NodeDetection {
+  testRunner: "vitest" | "jest" | null;
+  hasLintScript: boolean;
+  hasTypecheckScript: boolean;
+  hasTypeScript: boolean;
+  hasTsConfig: boolean;
+}
+
+interface NextDetection extends NodeDetection {
+  orm: "prisma" | "drizzle" | null;
+  e2e: "playwright" | null;
+}
+
+interface DetectionResult {
+  pack: PackName;
+  reason: string;
+  details: RailsDetection | NodeDetection | NextDetection;
+}
+
+export function detectStack(targetDir: string): DetectionResult | null {
+  const packageJsonPath = join(targetDir, "package.json");
+  const gemfilePath = join(targetDir, "Gemfile");
+  const railsAppPath = join(targetDir, "config", "application.rb");
+
+  if (existsSync(gemfilePath) && existsSync(railsAppPath)) {
+    return detectRails(targetDir, gemfilePath);
+  }
+
+  if (existsSync(packageJsonPath)) {
+    return detectNode(targetDir, packageJsonPath);
+  }
+
+  return null;
+}
+
+function detectRails(targetDir: string, gemfilePath: string): DetectionResult {
+  const gemfile = readFileSync(gemfilePath, "utf-8");
+  const hasRspec = gemfile.includes("rspec-rails");
+  const hasRubocop = gemfile.includes("rubocop");
+  const hasBinRubocop = existsSync(join(targetDir, "bin", "rubocop"));
+  const hasBinRails = existsSync(join(targetDir, "bin", "rails"));
+
+  let linter: RailsDetection["linter"] = null;
+  if (hasBinRubocop) {
+    linter = "bin_rubocop";
+  } else if (hasRubocop) {
+    linter = "bundle_rubocop";
+  }
+
+  return {
+    pack: "rails",
+    reason: "Detected Gemfile + config/application.rb",
+    details: {
+      testRunner: hasRspec ? "rspec" : "minitest",
+      linter,
+      hasBinRails,
+    },
+  };
+}
+
+function detectNode(targetDir: string, packageJsonPath: string): DetectionResult | null {
+  const pkgContent = readFileSync(packageJsonPath, "utf-8");
+  let pkg: Record<string, unknown>;
+  try {
+    pkg = JSON.parse(pkgContent) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  const deps = {
+    ...(pkg["dependencies"] as Record<string, string> ?? {}),
+    ...(pkg["devDependencies"] as Record<string, string> ?? {}),
+  };
+
+  const scripts = pkg["scripts"] as Record<string, string> ?? {};
+  const hasVitest = "vitest" in deps;
+  const hasJest = "jest" in deps;
+  const hasTypeScript = "typescript" in deps;
+  const hasTsConfig = existsSync(join(targetDir, "tsconfig.json"));
+  const hasLintScript = "lint" in scripts;
+  const hasTypecheckScript = "typecheck" in scripts;
+
+  const baseDetails: NodeDetection = {
+    testRunner: hasVitest ? "vitest" : hasJest ? "jest" : null,
+    hasLintScript,
+    hasTypecheckScript,
+    hasTypeScript,
+    hasTsConfig,
+  };
+
+  if ("next" in deps) {
+    const hasPlaywright = "@playwright/test" in deps;
+    const hasPrisma = "prisma" in deps || "@prisma/client" in deps;
+    const hasDrizzle = "drizzle-orm" in deps;
+
+    const details: NextDetection = {
+      ...baseDetails,
+      e2e: hasPlaywright ? "playwright" : null,
+      orm: hasPrisma ? "prisma" : hasDrizzle ? "drizzle" : null,
+    };
+
+    return {
+      pack: "next",
+      reason: "Detected package.json with next dependency",
+      details,
+    };
+  }
+
+  return {
+    pack: "node",
+    reason: "Detected package.json",
+    details: baseDetails,
+  };
+}
+
+interface PackConfig {
+  components: Array<{
+    name: string;
+    paths: string[];
+    test?: { command: string; timeout?: number };
+    lint?: { command: string };
+    typecheck?: { command: string };
+  }>;
+  protectedPaths: string[];
+  planDir: string;
+  approval: { mode: string; exemptPaths: string[] };
+  checks: { maxRetries: number; defaultTimeout: number; runOn: string };
+  runLog: { enabled: boolean; dir: string };
+  $schema?: string;
+}
+
+function buildRailsConfig(detection: RailsDetection): PackConfig {
+  const { testRunner, linter, hasBinRails } = detection;
+
+  const testPrefix = hasBinRails ? "bin/rails test" : "bundle exec rails test";
+  const rspecPrefix = "bundle exec rspec";
+
+  const lintCommand = (paths: string): string | undefined => {
+    if (!linter) return undefined;
+    return linter === "bin_rubocop" ? `bin/rubocop ${paths}` : `bundle exec rubocop ${paths}`;
+  };
+
+  const components: PackConfig["components"] = [
+    {
+      name: "models",
+      paths: ["app/models/**"],
+      test: {
+        command: testRunner === "rspec" ? `${rspecPrefix} spec/models` : `${testPrefix} test/models`,
+        timeout: 120000,
+      },
+    },
+    {
+      name: "controllers",
+      paths: ["app/controllers/**"],
+      test: {
+        command: testRunner === "rspec"
+          ? `${rspecPrefix} spec/controllers spec/requests`
+          : `${testPrefix} test/controllers test/integration`,
+        timeout: 120000,
+      },
+    },
+    {
+      name: "services",
+      paths: ["app/services/**", "app/jobs/**"],
+      test: {
+        command: testRunner === "rspec"
+          ? `${rspecPrefix} spec/services spec/jobs`
+          : `${testPrefix} test/jobs`,
+        timeout: 120000,
+      },
+    },
+    {
+      name: "lib",
+      paths: ["lib/**"],
+      test: {
+        command: testRunner === "rspec" ? `${rspecPrefix} spec/lib` : `${testPrefix} test/lib`,
+        timeout: 60000,
+      },
+    },
+  ];
+
+  for (const comp of components) {
+    const lintPaths = comp.paths.map(p => p.replace("/**", "")).join(" ");
+    const lint = lintCommand(lintPaths);
+    if (lint) {
+      comp.lint = { command: lint };
+    }
+  }
+
+  return {
+    $schema: "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+    components,
+    protectedPaths: [
+      ".env",
+      ".env.*",
+      "config/credentials.yml.enc",
+      "config/credentials/**",
+      "config/master.key",
+      "db/schema.rb",
+      "db/structure.sql",
+      "Gemfile.lock",
+    ],
+    planDir: "docs/plans",
+    approval: { mode: "required", exemptPaths: [] },
+    checks: { maxRetries: 2, defaultTimeout: 180000, runOn: "settle" },
+    runLog: { enabled: true, dir: ".pi/runs" },
+  };
+}
+
+function buildNodeConfig(detection: NodeDetection): PackConfig {
+  const { testRunner, hasLintScript, hasTypecheckScript, hasTypeScript, hasTsConfig } = detection;
+
+  const component: PackConfig["components"][0] = {
+    name: "app",
+    paths: ["src/**", "lib/**"],
+  };
+
+  if (testRunner) {
+    component.test = { command: "npm test", timeout: 60000 };
+  }
+
+  if (hasLintScript) {
+    component.lint = { command: "npm run lint" };
+  }
+
+  if (hasTypecheckScript) {
+    component.typecheck = { command: "npm run typecheck" };
+  } else if ((hasTypeScript || hasTsConfig) && !hasTypecheckScript) {
+    component.typecheck = { command: "npx tsc --noEmit" };
+  }
+
+  return {
+    $schema: "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+    components: [component],
+    protectedPaths: [
+      ".env",
+      ".env.*",
+      "package-lock.json",
+      "yarn.lock",
+      "pnpm-lock.yaml",
+    ],
+    planDir: "docs/plans",
+    approval: { mode: "required", exemptPaths: [] },
+    checks: { maxRetries: 2, defaultTimeout: 60000, runOn: "settle" },
+    runLog: { enabled: true, dir: ".pi/runs" },
+  };
+}
+
+function buildNextConfig(detection: NextDetection): PackConfig {
+  const { testRunner, hasLintScript, hasTypecheckScript, hasTypeScript, hasTsConfig, orm } = detection;
+
+  const components: PackConfig["components"] = [];
+
+  const componentDefs = [
+    { name: "app", paths: ["app/**", "src/app/**"] },
+    { name: "pages", paths: ["pages/**", "src/pages/**"] },
+    { name: "ui", paths: ["components/**", "src/components/**"] },
+    { name: "lib", paths: ["lib/**", "utils/**", "src/lib/**", "src/utils/**"] },
+  ];
+
+  for (const def of componentDefs) {
+    const comp: PackConfig["components"][0] = {
+      name: def.name,
+      paths: def.paths,
+    };
+    if (testRunner) {
+      comp.test = { command: "npm test", timeout: 60000 };
+    }
+    if (hasLintScript) {
+      comp.lint = { command: "npm run lint" };
+    }
+    if (hasTypecheckScript) {
+      comp.typecheck = { command: "npm run typecheck" };
+    } else if (hasTypeScript || hasTsConfig) {
+      comp.typecheck = { command: "npx tsc --noEmit" };
+    }
+    components.push(comp);
+  }
+
+  const protectedPaths = [
+    ".env",
+    ".env.*",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "next.config.js",
+    "next.config.mjs",
+    "next.config.ts",
+  ];
+
+  if (orm === "prisma") {
+    protectedPaths.push("prisma/migrations/**");
+  }
+  if (orm === "drizzle") {
+    protectedPaths.push("drizzle/**/*.sql");
+  }
+
+  return {
+    $schema: "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+    components,
+    protectedPaths,
+    planDir: "docs/plans",
+    approval: { mode: "required", exemptPaths: [] },
+    checks: { maxRetries: 2, defaultTimeout: 120000, runOn: "settle" },
+    runLog: { enabled: true, dir: ".pi/runs" },
+  };
+}
+
+function buildConfig(detection: DetectionResult): PackConfig {
+  switch (detection.pack) {
+    case "rails":
+      return buildRailsConfig(detection.details as RailsDetection);
+    case "next":
+      return buildNextConfig(detection.details as NextDetection);
+    case "node":
+      return buildNodeConfig(detection.details as NodeDetection);
+  }
+}
+
+function loadPackFragment(packName: PackName): string {
+  const fragmentPath = join(REPO_ROOT, "packs", packName, "AGENTS.fragment.md");
+  if (!existsSync(fragmentPath)) {
+    return "";
+  }
+  return readFileSync(fragmentPath, "utf-8");
+}
+
+function loadBaseTemplate(): string {
+  const templatePath = join(REPO_ROOT, "templates", "AGENTS.md");
+  return readFileSync(templatePath, "utf-8");
+}
+
+function customizeAgentsMd(baseTemplate: string, fragment: string, projectName: string): string {
+  let content = baseTemplate
+    .replace(/\[Project Name\]/g, projectName)
+    .replace(/\[One paragraph describing the project.*?\]/g, "(TODO: Describe your project)")
+    .replace(/\[List the commands.*?\]/g, "(See harness.json for commands)")
+    .replace(/\[command to start the app\]/g, "npm start")
+    .replace(/\[command to run tests\]/g, "npm test")
+    .replace(/\[command to run linter\]/g, "npm run lint")
+    .replace(/\[command to run type checker\]/g, "npm run typecheck")
+    .replace(/\[Project-specific conventions.*?\]/g, "(TODO: Add your conventions)");
+
+  if (fragment) {
+    content += "\n" + fragment;
+  }
+
+  return content;
+}
+
+interface ScaffoldResult {
+  filesWritten: string[];
+  filesSkipped: string[];
+  errors: string[];
+}
+
+export function scaffold(targetDir: string, options: InitOptions): ScaffoldResult {
+  const result: ScaffoldResult = {
+    filesWritten: [],
+    filesSkipped: [],
+    errors: [],
+  };
+
+  let detection: DetectionResult | null = detectStack(targetDir);
+  let packName: PackName;
+
+  if (options.pack) {
+    packName = options.pack;
+    if (!detection) {
+      detection = createDefaultDetection(packName, targetDir);
+    } else if (detection.pack !== packName) {
+      detection = { ...detection, pack: packName };
+      detection = createDefaultDetection(packName, targetDir);
+    }
+  } else {
+    if (!detection) {
+      result.errors.push(
+        "Could not detect project stack. Use --pack <node|next|rails> to specify."
+      );
+      return result;
+    }
+    packName = detection.pack;
+  }
+
+  const piDir = join(targetDir, ".pi");
+  const harnessPath = join(piDir, "harness.json");
+  const agentsPath = join(targetDir, "AGENTS.md");
+  const planDir = join(targetDir, "docs", "plans");
+
+  if (!options.force) {
+    if (existsSync(harnessPath)) {
+      result.filesSkipped.push(harnessPath);
+      result.errors.push(
+        `.pi/harness.json already exists. Use --force to overwrite.`
+      );
+    }
+    if (existsSync(agentsPath)) {
+      result.filesSkipped.push(agentsPath);
+      result.errors.push(
+        `AGENTS.md already exists. Use --force to overwrite.`
+      );
+    }
+    if (result.errors.length > 0) {
+      return result;
+    }
+  }
+
+  const harnessConfig = buildConfig(detection);
+
+  const validation = validateConfig(harnessConfig);
+  if (!validation.valid) {
+    result.errors.push(
+      `Invalid harness.json configuration:\n` +
+      validation.errors.map((e) => `  - ${e.path}: ${e.message}`).join("\n")
+    );
+    return result;
+  }
+
+  mkdirSync(piDir, { recursive: true });
+  writeFileSync(harnessPath, JSON.stringify(harnessConfig, null, 2) + "\n");
+  result.filesWritten.push(harnessPath);
+
+  const baseTemplate = loadBaseTemplate();
+  const fragment = loadPackFragment(packName);
+  const projectName = getProjectName(targetDir);
+  const agentsContent = customizeAgentsMd(baseTemplate, fragment, projectName);
+  writeFileSync(agentsPath, agentsContent);
+  result.filesWritten.push(agentsPath);
+
+  mkdirSync(planDir, { recursive: true });
+  result.filesWritten.push(planDir);
+
+  const planTemplateSrc = join(REPO_ROOT, "templates", "plan-document.md");
+  const planTemplateDst = join(planDir, "000-template.md");
+  if (existsSync(planTemplateSrc) && (!existsSync(planTemplateDst) || options.force)) {
+    copyFileSync(planTemplateSrc, planTemplateDst);
+    result.filesWritten.push(planTemplateDst);
+  }
+
+  return result;
+}
+
+function createDefaultDetection(packName: PackName, targetDir: string): DetectionResult {
+  switch (packName) {
+    case "rails":
+      return {
+        pack: "rails",
+        reason: "Pack override",
+        details: {
+          testRunner: "rspec",
+          linter: existsSync(join(targetDir, "bin", "rubocop")) ? "bin_rubocop" : null,
+          hasBinRails: existsSync(join(targetDir, "bin", "rails")),
+        },
+      };
+    case "next":
+      return {
+        pack: "next",
+        reason: "Pack override",
+        details: {
+          testRunner: null,
+          hasLintScript: false,
+          hasTypecheckScript: false,
+          hasTypeScript: false,
+          hasTsConfig: existsSync(join(targetDir, "tsconfig.json")),
+          orm: null,
+          e2e: null,
+        },
+      };
+    case "node":
+      return {
+        pack: "node",
+        reason: "Pack override",
+        details: {
+          testRunner: null,
+          hasLintScript: false,
+          hasTypecheckScript: false,
+          hasTypeScript: false,
+          hasTsConfig: existsSync(join(targetDir, "tsconfig.json")),
+        },
+      };
+  }
+}
+
+function getProjectName(targetDir: string): string {
+  const pkgPath = join(targetDir, "package.json");
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
+      if (typeof pkg["name"] === "string") {
+        return pkg["name"];
+      }
+    } catch {}
+  }
+
+  const gemfilePath = join(targetDir, "Gemfile");
+  if (existsSync(gemfilePath)) {
+    const appRbPath = join(targetDir, "config", "application.rb");
+    if (existsSync(appRbPath)) {
+      const content = readFileSync(appRbPath, "utf-8");
+      const match = content.match(/module\s+(\w+)/);
+      if (match) {
+        return match[1]!;
+      }
+    }
+  }
+
+  return resolve(targetDir).split("/").pop() ?? "Project";
+}
+
+function parseArgs(args: string[]): InitOptions {
+  const options: InitOptions = {
+    yes: false,
+    force: false,
+    dir: process.cwd(),
+  };
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--pack" || arg === "-p") {
+      const value = args[++i];
+      if (value === "node" || value === "next" || value === "rails") {
+        options.pack = value;
+      } else {
+        console.error(`Invalid pack: ${value}. Must be one of: node, next, rails`);
+        process.exit(1);
+      }
+    } else if (arg === "--yes" || arg === "-y") {
+      options.yes = true;
+    } else if (arg === "--force" || arg === "-f") {
+      options.force = true;
+    } else if (arg === "--dir" || arg === "-d") {
+      options.dir = resolve(args[++i] ?? process.cwd());
+    } else if (arg === "--help" || arg === "-h") {
+      printHelp();
+      process.exit(0);
+    } else if (!arg.startsWith("-")) {
+      options.dir = resolve(arg);
+    }
+  }
+
+  return options;
+}
+
+function printHelp(): void {
+  console.log(`
+pi-harness init - Initialize Pi harness configuration
+
+Usage:
+  npx pi-harness init [options] [directory]
+
+Options:
+  --pack, -p <name>   Stack pack: node, next, or rails (auto-detected if omitted)
+  --yes, -y           Run non-interactively (no prompts)
+  --force, -f         Overwrite existing files
+  --dir, -d <path>    Target directory (default: current directory)
+  --help, -h          Show this help
+
+Examples:
+  npx pi-harness init                    # Detect stack and scaffold in current dir
+  npx pi-harness init --pack next        # Use Next.js pack
+  npx pi-harness init --force ./my-app   # Force overwrite in ./my-app
+
+After init, install the harness:
+  pi install git:github.com/flatanimals/pi-harness
+
+Then enable it in Pi:
+  /trust
+`);
+}
+
+export function run(args: string[]): void {
+  const options = parseArgs(args);
+
+  console.log(`\npi-harness init`);
+  console.log(`Target: ${options.dir}\n`);
+
+  if (!existsSync(options.dir)) {
+    console.error(`Error: Directory does not exist: ${options.dir}`);
+    process.exit(1);
+  }
+
+  const detection = detectStack(options.dir);
+  if (!detection && !options.pack) {
+    console.error("Error: Could not detect project stack.");
+    console.error("Use --pack <node|next|rails> to specify.");
+    process.exit(1);
+  }
+
+  const packName = options.pack ?? detection!.pack;
+  console.log(`Detected stack: ${packName}`);
+  if (detection) {
+    console.log(`  Reason: ${detection.reason}`);
+    console.log(`  Details: ${JSON.stringify(detection.details)}`);
+  }
+  console.log();
+
+  const result = scaffold(options.dir, options);
+
+  if (result.errors.length > 0) {
+    console.error("Errors:");
+    for (const error of result.errors) {
+      console.error(`  - ${error}`);
+    }
+    process.exit(1);
+  }
+
+  console.log("Files written:");
+  for (const file of result.filesWritten) {
+    console.log(`  ✓ ${file}`);
+  }
+
+  if (result.filesSkipped.length > 0) {
+    console.log("\nFiles skipped:");
+    for (const file of result.filesSkipped) {
+      console.log(`  - ${file}`);
+    }
+  }
+
+  console.log(`
+Next steps:
+  1. Review and customize .pi/harness.json and AGENTS.md
+  2. Install the harness: pi install git:github.com/flatanimals/pi-harness
+  3. Enable in Pi: /trust
+`);
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("init.ts") || process.argv[1]?.endsWith("pi-harness")) {
+  const args = process.argv.slice(2);
+  if (args[0] === "init" || !args[0] || args[0].startsWith("-")) {
+    if (args[0] === "init") {
+      args.shift();
+    }
+    run(args);
+  } else {
+    console.error(`Unknown command: ${args[0]}`);
+    console.error("Usage: npx pi-harness init [options]");
+    process.exit(1);
+  }
+}

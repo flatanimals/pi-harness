@@ -1,0 +1,78 @@
+{
+  "$schema": "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+  "components": [
+    {
+      "name": "app",
+      "paths": ["app/**", "src/app/**"],
+      "test": {
+        "command": "npm test",
+        "timeout": 60000
+      },
+      "lint": {
+        "command": "npm run lint"
+      },
+      "typecheck": {
+        "command": "npm run typecheck"
+      }
+    },
+    {
+      "name": "pages",
+      "paths": ["pages/**", "src/pages/**"],
+      "test": {
+        "command": "npm test",
+        "timeout": 60000
+      },
+      "lint": {
+        "command": "npm run lint"
+      }
+    },
+    {
+      "name": "ui",
+      "paths": ["components/**", "src/components/**"],
+      "test": {
+        "command": "npm test",
+        "timeout": 60000
+      },
+      "lint": {
+        "command": "npm run lint"
+      }
+    },
+    {
+      "name": "lib",
+      "paths": ["lib/**", "utils/**", "src/lib/**", "src/utils/**"],
+      "test": {
+        "command": "npm test",
+        "timeout": 60000
+      },
+      "lint": {
+        "command": "npm run lint"
+      }
+    }
+  ],
+  "protectedPaths": [
+    ".env",
+    ".env.*",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "next.config.js",
+    "next.config.mjs",
+    "next.config.ts",
+    "prisma/migrations/**",
+    "drizzle/**/*.sql"
+  ],
+  "planDir": "docs/plans",
+  "approval": {
+    "mode": "required",
+    "exemptPaths": []
+  },
+  "checks": {
+    "maxRetries": 2,
+    "defaultTimeout": 120000,
+    "runOn": "settle"
+  },
+  "runLog": {
+    "enabled": true,
+    "dir": ".pi/runs"
+  }
+}
