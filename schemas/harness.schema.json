@@ -17,18 +17,20 @@
         "properties": {
           "name": {
             "type": "string",
+            "minLength": 1,
             "description": "Unique name for this component (e.g., 'api', 'ui', 'lib')"
           },
           "paths": {
             "type": "array",
             "items": { "type": "string" },
+            "minItems": 1,
             "description": "Glob patterns that match files in this component (e.g., ['api/**', 'lib/api/**'])"
           },
           "test": {
             "type": "object",
             "description": "Test command configuration",
             "properties": {
-              "command": { "type": "string", "description": "Command to run tests" },
+              "command": { "type": "string", "minLength": 1, "description": "Command to run tests" },
               "timeout": { "type": "integer", "minimum": 1000, "description": "Timeout in milliseconds" }
             },
             "required": ["command"]
@@ -37,7 +39,7 @@
             "type": "object",
             "description": "Lint command configuration",
             "properties": {
-              "command": { "type": "string", "description": "Command to run linter" },
+              "command": { "type": "string", "minLength": 1, "description": "Command to run linter" },
               "timeout": { "type": "integer", "minimum": 1000, "description": "Timeout in milliseconds" }
             },
             "required": ["command"]
@@ -46,7 +48,7 @@
             "type": "object",
             "description": "Type check command configuration",
             "properties": {
-              "command": { "type": "string", "description": "Command to run type checker" },
+              "command": { "type": "string", "minLength": 1, "description": "Command to run type checker" },
               "timeout": { "type": "integer", "minimum": 1000, "description": "Timeout in milliseconds" }
             },
             "required": ["command"]

@@ -7,16 +7,18 @@
  * - planDir: automatically exempt (plan-first workflow)
  *
  * Behavior:
- * - Holds the FIRST write/edit of each agent run
+ * - Holds the FIRST write/edit/mutating-bash of each agent run
  * - Shows the plan and proposed change, blocks until user approves
  * - After approval, the rest of that run goes through
  * - Headless mode (no UI) fails closed
+ * - Read-only bash commands (ls, cat, grep, git status/diff/log, etc.) pass
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { getConfig, clearConfigCache } from "../config/loader.js";
 import { isPathExempt } from "../utils/path-matcher.js";
+import { analyzeBashCommand } from "../utils/bash-analyzer.js";
 
 export default function approvalGate(pi: ExtensionAPI): void {
   let approved = false;
@@ -43,6 +45,53 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
     if (config.approval.mode === "off") return undefined;
     if (approved) return undefined;
+
+    if (event.toolName === "bash") {
+      const command = String((event.input as { command?: unknown }).command ?? "");
+      const analysis = analyzeBashCommand(command);
+
+      if (analysis.isReadOnly) {
+        return undefined;
+      }
+
+      if (!analysis.isMutating) {
+        return undefined;
+      }
+
+      const allExempt = analysis.referencedPaths.length > 0 &&
+        analysis.referencedPaths.every((p) => isPathExempt(p, config.approval.exemptPaths));
+      if (allExempt) {
+        return undefined;
+      }
+
+      if (!ctx.hasUI) {
+        return {
+          block: true,
+          reason: `Approval gate: mutating bash command blocked in headless mode (${analysis.reason}). Re-run interactively or set approval.mode to 'off'.`,
+        };
+      }
+
+      const choice = await ctx.ui.select(
+        `Agent wants to run a mutating command before approval.\n\nPLAN:\n${lastPlan.slice(0, 2000) || "(no plan stated)"}\n\nCOMMAND:\n${command.slice(0, 1500)}\n\nReason: ${analysis.reason}\n\nApprove?`,
+        ["Approve this run", "Reject with feedback", "Abort"]
+      );
+
+      if (choice === "Approve this run") {
+        approved = true;
+        return undefined;
+      }
+
+      if (choice === "Reject with feedback") {
+        const note = await ctx.ui.editor("Tell the agent what to change:", "");
+        return {
+          block: true,
+          reason: `User rejected the command. Feedback: ${note ?? "(none)"}. Revise and ask again.`,
+        };
+      }
+
+      return { block: true, reason: "User aborted.", terminate: true };
+    }
+
     if (event.toolName !== "write" && event.toolName !== "edit") return undefined;
 
     const path = String((event.input as { path?: unknown }).path ?? "");

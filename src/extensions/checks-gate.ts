@@ -2,7 +2,8 @@
  * checks-gate.ts: before the agent settles, run checks for changed components.
  *
  * Config-driven version that:
- * - Maps changed files to components via harness.json
+ * - Snapshots dirty files at agent_start
+ * - Maps files changed DURING the run to components
  * - Runs test/lint/typecheck commands for affected components
  * - Sends failures back to the agent for fixing (up to maxRetries)
  *
@@ -11,7 +12,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getConfig, clearConfigCache } from "../config/loader.js";
-import { getComponentsWithChecks } from "../utils/component-matcher.js";
+import { getComponentsWithChecks, matchGlob } from "../utils/component-matcher.js";
 import type { Component } from "../config/types.js";
 
 interface CheckResult {
@@ -23,10 +24,12 @@ interface CheckResult {
 
 export default function checksGate(pi: ExtensionAPI): void {
   let retries = 0;
+  let baselineFiles = new Set<string>();
 
   pi.on("agent_start", async () => {
     retries = 0;
     clearConfigCache();
+    baselineFiles = await getGitStatus(pi);
   });
 
   pi.on("agent_before_settle", async (event) => {
@@ -40,13 +43,10 @@ export default function checksGate(pi: ExtensionAPI): void {
       return;
     }
 
-    const gitResult = await pi.exec("git", ["status", "--porcelain"]);
-    const changedFiles = gitResult.stdout
-      .split("\n")
-      .map((line) => line.slice(3).trim())
-      .filter(Boolean);
+    const currentFiles = await getGitStatus(pi);
+    const changedDuringRun = [...currentFiles].filter((f) => !baselineFiles.has(f));
 
-    const codeFiles = changedFiles.filter((f) => !f.startsWith(config.planDir + "/"));
+    const codeFiles = changedDuringRun.filter((f) => !isInPlanDir(f, config.planDir));
 
     if (codeFiles.length === 0) {
       return;
@@ -82,7 +82,7 @@ export default function checksGate(pi: ExtensionAPI): void {
           type: "custom_message" as const,
           customType: "checks-gate",
           display: true,
-          content: `Checks are failing. Fix the code, not the tests (don't skip, delete, or loosen them):\n\n${failures.join("\n\n")}`,
+          content: `Checks are failing (retry ${retries}/${config.checks.maxRetries}). Fix the code, not the tests:\n\n${failures.join("\n\n")}`,
         },
       ],
       continue: true,
@@ -99,6 +99,50 @@ export default function checksGate(pi: ExtensionAPI): void {
       );
     },
   });
+}
+
+async function getGitStatus(pi: ExtensionAPI): Promise<Set<string>> {
+  const result = await pi.exec("git", ["status", "--porcelain=v1", "-z", "-uall"]);
+  const files = new Set<string>();
+
+  if (result.code !== 0) {
+    return files;
+  }
+
+  const entries = result.stdout.split("\0").filter(Boolean);
+
+  for (const entry of entries) {
+    if (entry.length < 4) continue;
+
+    const statusCode = entry.slice(0, 2);
+    let filePath = entry.slice(3);
+
+    if (statusCode.startsWith("R") || statusCode.startsWith("C")) {
+      const arrowIndex = filePath.indexOf(" -> ");
+      if (arrowIndex !== -1) {
+        filePath = filePath.slice(arrowIndex + 4);
+      }
+    }
+
+    if (filePath.startsWith('"') && filePath.endsWith('"')) {
+      filePath = JSON.parse(filePath) as string;
+    }
+
+    files.add(filePath);
+  }
+
+  return files;
+}
+
+function isInPlanDir(file: string, planDir: string): boolean {
+  const normalizedFile = file.startsWith("./") ? file.slice(2) : file;
+  const normalizedPlanDir = planDir.startsWith("./") ? planDir.slice(2) : planDir;
+
+  if (matchGlob(normalizedFile, `${normalizedPlanDir}/**`)) {
+    return true;
+  }
+
+  return normalizedFile.startsWith(normalizedPlanDir + "/");
 }
 
 async function runComponentChecks(

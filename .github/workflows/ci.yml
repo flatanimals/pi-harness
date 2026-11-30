@@ -48,3 +48,9 @@ jobs:
             console.log('Schema is valid JSON');
             console.log('Schema title:', schema.title);
           "
+
+      - name: Install Pi
+        run: npm install -g @earendil-works/pi-coding-agent
+
+      - name: E2E tests
+        run: npm run e2e

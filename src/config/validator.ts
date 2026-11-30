@@ -1,9 +1,15 @@
 /**
- * JSON Schema-style validation for harness.json.
- * Keeps dependencies minimal by implementing validation directly.
+ * JSON Schema validation for harness.json using ajv.
+ * Validates against schemas/harness.schema.json with clear error messages.
  */
 
-// Types are validated dynamically, not via imports
+import Ajv, { type ValidateFunction, type ErrorObject } from "ajv";
+import addFormats from "ajv-formats";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export interface ValidationError {
   path: string;
@@ -15,233 +21,80 @@ export interface ValidationResult {
   errors: ValidationError[];
 }
 
-export function validateConfig(data: unknown): ValidationResult {
-  const errors: ValidationError[] = [];
+let cachedValidator: ValidateFunction | null = null;
 
+function getValidator(): ValidateFunction {
+  if (cachedValidator) return cachedValidator;
+
+  const schemaPath = join(__dirname, "../../schemas/harness.schema.json");
+  const schema = JSON.parse(readFileSync(schemaPath, "utf-8")) as object;
+
+  const ajv = new Ajv.default({ allErrors: true, verbose: true });
+  addFormats.default(ajv);
+
+  cachedValidator = ajv.compile(schema);
+  return cachedValidator;
+}
+
+export function validateConfig(data: unknown): ValidationResult {
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
     return { valid: false, errors: [{ path: "", message: "Config must be an object" }] };
   }
 
-  const config = data as Record<string, unknown>;
+  const validate = getValidator();
+  const valid = validate(data);
 
-  if ("components" in config) {
-    validateComponents(config["components"], errors);
+  if (valid) {
+    const errors = checkDuplicateComponentNames(data as Record<string, unknown>);
+    return { valid: errors.length === 0, errors };
   }
 
-  if ("protectedPaths" in config) {
-    validateStringArray(config["protectedPaths"], "protectedPaths", errors);
-  }
+  const errors: ValidationError[] = (validate.errors ?? []).map((err: ErrorObject) => {
+    const path = err.instancePath ? err.instancePath.slice(1).replace(/\//g, ".") : "";
+    let message = err.message ?? "Invalid value";
 
-  if ("planDir" in config && typeof config["planDir"] !== "string") {
-    errors.push({ path: "planDir", message: "must be a string" });
-  }
-
-  if ("approval" in config) {
-    validateApproval(config["approval"], errors);
-  }
-
-  if ("checks" in config) {
-    validateChecks(config["checks"], errors);
-  }
-
-  if ("runLog" in config) {
-    validateRunLog(config["runLog"], errors);
-  }
-
-  const allowedKeys = new Set([
-    "$schema",
-    "components",
-    "protectedPaths",
-    "planDir",
-    "approval",
-    "checks",
-    "runLog",
-  ]);
-  for (const key of Object.keys(config)) {
-    if (!allowedKeys.has(key)) {
-      errors.push({ path: key, message: `unknown property "${key}"` });
+    if (err.keyword === "additionalProperties") {
+      message = `unknown property "${err.params.additionalProperty}"`;
+    } else if (err.keyword === "enum") {
+      message = `must be one of: ${(err.params.allowedValues as string[]).join(", ")}`;
+    } else if (err.keyword === "required") {
+      message = `missing required property "${err.params.missingProperty}"`;
+    } else if (err.keyword === "type") {
+      message = `must be ${err.params.type}`;
+    } else if (err.keyword === "minimum") {
+      message = `must be >= ${err.params.limit}`;
+    } else if (err.keyword === "maximum") {
+      message = `must be <= ${err.params.limit}`;
+    } else if (err.keyword === "minItems") {
+      message = `must have at least ${err.params.limit} item(s)`;
     }
-  }
 
-  return { valid: errors.length === 0, errors };
+    return { path: path || err.params.missingProperty || "", message };
+  });
+
+  return { valid: false, errors };
 }
 
-function validateComponents(value: unknown, errors: ValidationError[]): void {
-  if (!Array.isArray(value)) {
-    errors.push({ path: "components", message: "must be an array" });
-    return;
-  }
+function checkDuplicateComponentNames(config: Record<string, unknown>): ValidationError[] {
+  const errors: ValidationError[] = [];
+  const components = config["components"];
+
+  if (!Array.isArray(components)) return errors;
 
   const names = new Set<string>();
-  for (let i = 0; i < value.length; i++) {
-    const component = value[i];
-    const path = `components[${i}]`;
-
-    if (typeof component !== "object" || component === null || Array.isArray(component)) {
-      errors.push({ path, message: "must be an object" });
-      continue;
-    }
-
-    const c = component as Record<string, unknown>;
-
-    if (typeof c["name"] !== "string" || c["name"].length === 0) {
-      errors.push({ path: `${path}.name`, message: "must be a non-empty string" });
-    } else if (names.has(c["name"])) {
-      errors.push({ path: `${path}.name`, message: `duplicate component name "${c["name"]}"` });
-    } else {
-      names.add(c["name"]);
-    }
-
-    if (!Array.isArray(c["paths"]) || c["paths"].length === 0) {
-      errors.push({ path: `${path}.paths`, message: "must be a non-empty array of strings" });
-    } else {
-      for (let j = 0; j < c["paths"].length; j++) {
-        if (typeof c["paths"][j] !== "string") {
-          errors.push({ path: `${path}.paths[${j}]`, message: "must be a string" });
-        }
+  for (let i = 0; i < components.length; i++) {
+    const component = components[i] as { name?: string } | undefined;
+    const name = component?.name;
+    if (typeof name === "string") {
+      if (names.has(name)) {
+        errors.push({
+          path: `components[${i}].name`,
+          message: `duplicate component name "${name}"`,
+        });
       }
-    }
-
-    if ("test" in c) {
-      validateCheckCommand(c["test"], `${path}.test`, errors);
-    }
-    if ("lint" in c) {
-      validateCheckCommand(c["lint"], `${path}.lint`, errors);
-    }
-    if ("typecheck" in c) {
-      validateCheckCommand(c["typecheck"], `${path}.typecheck`, errors);
-    }
-
-    const allowedComponentKeys = new Set(["name", "paths", "test", "lint", "typecheck"]);
-    for (const key of Object.keys(c)) {
-      if (!allowedComponentKeys.has(key)) {
-        errors.push({ path: `${path}.${key}`, message: `unknown property "${key}"` });
-      }
-    }
-  }
-}
-
-function validateCheckCommand(value: unknown, path: string, errors: ValidationError[]): void {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    errors.push({ path, message: "must be an object" });
-    return;
-  }
-
-  const cmd = value as Record<string, unknown>;
-
-  if (typeof cmd["command"] !== "string" || cmd["command"].length === 0) {
-    errors.push({ path: `${path}.command`, message: "must be a non-empty string" });
-  }
-
-  if ("timeout" in cmd) {
-    if (typeof cmd["timeout"] !== "number" || cmd["timeout"] < 1000) {
-      errors.push({ path: `${path}.timeout`, message: "must be a number >= 1000" });
+      names.add(name);
     }
   }
 
-  const allowedKeys = new Set(["command", "timeout"]);
-  for (const key of Object.keys(cmd)) {
-    if (!allowedKeys.has(key)) {
-      errors.push({ path: `${path}.${key}`, message: `unknown property "${key}"` });
-    }
-  }
-}
-
-function validateApproval(value: unknown, errors: ValidationError[]): void {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    errors.push({ path: "approval", message: "must be an object" });
-    return;
-  }
-
-  const approval = value as Record<string, unknown>;
-
-  if (!("mode" in approval)) {
-    errors.push({ path: "approval.mode", message: "is required" });
-  } else if (approval["mode"] !== "required" && approval["mode"] !== "off") {
-    errors.push({ path: "approval.mode", message: 'must be "required" or "off"' });
-  }
-
-  if ("exemptPaths" in approval) {
-    validateStringArray(approval["exemptPaths"], "approval.exemptPaths", errors);
-  }
-
-  const allowedKeys = new Set(["mode", "exemptPaths"]);
-  for (const key of Object.keys(approval)) {
-    if (!allowedKeys.has(key)) {
-      errors.push({ path: `approval.${key}`, message: `unknown property "${key}"` });
-    }
-  }
-}
-
-function validateChecks(value: unknown, errors: ValidationError[]): void {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    errors.push({ path: "checks", message: "must be an object" });
-    return;
-  }
-
-  const checks = value as Record<string, unknown>;
-
-  if ("maxRetries" in checks) {
-    const val = checks["maxRetries"];
-    if (typeof val !== "number" || val < 0 || val > 5 || !Number.isInteger(val)) {
-      errors.push({ path: "checks.maxRetries", message: "must be an integer 0-5" });
-    }
-  }
-
-  if ("defaultTimeout" in checks) {
-    const val = checks["defaultTimeout"];
-    if (typeof val !== "number" || val < 1000) {
-      errors.push({ path: "checks.defaultTimeout", message: "must be a number >= 1000" });
-    }
-  }
-
-  if ("runOn" in checks) {
-    if (checks["runOn"] !== "settle" && checks["runOn"] !== "off") {
-      errors.push({ path: "checks.runOn", message: 'must be "settle" or "off"' });
-    }
-  }
-
-  const allowedKeys = new Set(["maxRetries", "defaultTimeout", "runOn"]);
-  for (const key of Object.keys(checks)) {
-    if (!allowedKeys.has(key)) {
-      errors.push({ path: `checks.${key}`, message: `unknown property "${key}"` });
-    }
-  }
-}
-
-function validateRunLog(value: unknown, errors: ValidationError[]): void {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    errors.push({ path: "runLog", message: "must be an object" });
-    return;
-  }
-
-  const runLog = value as Record<string, unknown>;
-
-  if ("enabled" in runLog && typeof runLog["enabled"] !== "boolean") {
-    errors.push({ path: "runLog.enabled", message: "must be a boolean" });
-  }
-
-  if ("dir" in runLog && typeof runLog["dir"] !== "string") {
-    errors.push({ path: "runLog.dir", message: "must be a string" });
-  }
-
-  const allowedKeys = new Set(["enabled", "dir"]);
-  for (const key of Object.keys(runLog)) {
-    if (!allowedKeys.has(key)) {
-      errors.push({ path: `runLog.${key}`, message: `unknown property "${key}"` });
-    }
-  }
-}
-
-function validateStringArray(value: unknown, path: string, errors: ValidationError[]): void {
-  if (!Array.isArray(value)) {
-    errors.push({ path, message: "must be an array" });
-    return;
-  }
-
-  for (let i = 0; i < value.length; i++) {
-    if (typeof value[i] !== "string") {
-      errors.push({ path: `${path}[${i}]`, message: "must be a string" });
-    }
-  }
+  return errors;
 }
