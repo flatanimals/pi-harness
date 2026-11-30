@@ -12,12 +12,13 @@
     "url": "https://github.com/flatanimals/pi-harness.git"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=20"
   },
   "bin": {
-    "pi-harness": "./src/cli/init.ts"
+    "pi-harness": "./bin/pi-harness.mjs"
   },
   "files": [
+    "bin",
     "src",
     "skills",
     "prompts",
@@ -58,6 +59,7 @@
   },
   "dependencies": {
     "ajv": "^8.20.0",
-    "ajv-formats": "^3.0.1"
+    "ajv-formats": "^3.0.1",
+    "jiti": "^2.4.2"
   }
 }

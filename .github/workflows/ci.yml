@@ -31,6 +31,65 @@ jobs:
       - name: Test
         run: npm test
 
+  cli-node20:
+    runs-on: ubuntu-latest
+    name: CLI on Node 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test CLI bin on Node 20
+        run: |
+          set -e
+          tmpdir=$(mktemp -d)
+          
+          # Create a minimal Node.js fixture
+          cat > "$tmpdir/package.json" << 'EOF'
+          {
+            "name": "test-node-app",
+            "type": "module",
+            "scripts": {
+              "test": "echo test",
+              "lint": "echo lint"
+            },
+            "devDependencies": {
+              "typescript": "^5.0.0"
+            }
+          }
+          EOF
+          mkdir -p "$tmpdir/src"
+          echo "export const main = () => 'hello';" > "$tmpdir/src/index.ts"
+          
+          echo "Running: node bin/pi-harness.mjs init --dir $tmpdir --yes"
+          node bin/pi-harness.mjs init --dir "$tmpdir" --yes
+          
+          echo "Verifying output files..."
+          test -f "$tmpdir/.pi/harness.json" || (echo "Missing .pi/harness.json" && exit 1)
+          test -f "$tmpdir/AGENTS.md" || (echo "Missing AGENTS.md" && exit 1)
+          test -d "$tmpdir/docs/plans" || (echo "Missing docs/plans/" && exit 1)
+          
+          echo "Validating harness.json..."
+          node -e "
+            const fs = require('fs');
+            const config = JSON.parse(fs.readFileSync('$tmpdir/.pi/harness.json'));
+            if (!config.components || config.components.length === 0) {
+              throw new Error('No components in harness.json');
+            }
+            console.log('✓ harness.json has', config.components.length, 'component(s)');
+          "
+          
+          echo "✓ CLI works on Node 20"
+          rm -rf "$tmpdir"
+
       - name: Validate example config
         run: |
           node -e "
