@@ -45,6 +45,7 @@
     "e2e": "npx tsx e2e/run-e2e.ts",
     "e2e:init": "npx tsx e2e/run-init-e2e.ts",
     "e2e:approval": "npx tsx e2e/run-approval-e2e.ts",
+    "e2e:secret-usage": "npx tsx e2e/run-secret-usage-e2e.ts",
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run build"
   },

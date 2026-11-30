@@ -32,6 +32,29 @@ export interface RunLogConfig {
   dir?: string;
 }
 
+export interface SecretScanConfig {
+  enabled?: boolean;
+  scanner?: "auto" | "gitleaks" | "builtin";
+  allowlist?: {
+    paths?: string[];
+    rules?: string[];
+    fingerprints?: string[];
+  };
+  blockOn?: Array<"commit" | "push" | "write">;
+}
+
+export interface UsageConfig {
+  enabled?: boolean;
+  jsonl?: boolean;
+  summary?: boolean;
+  otel?: {
+    enabled?: boolean;
+    endpoint?: string;
+  };
+  prometheusTextfile?: string;
+  extraToolLabels?: string[];
+}
+
 export interface HarnessConfig {
   $schema?: string;
   components?: Component[];
@@ -40,6 +63,8 @@ export interface HarnessConfig {
   approval?: ApprovalConfig;
   checks?: ChecksConfig;
   runLog?: RunLogConfig;
+  secretScan?: SecretScanConfig;
+  usage?: UsageConfig;
 }
 
 export interface HarnessConfigWithDefaults {
@@ -49,4 +74,25 @@ export interface HarnessConfigWithDefaults {
   approval: Required<ApprovalConfig>;
   checks: Required<ChecksConfig>;
   runLog: Required<RunLogConfig>;
+  secretScan: {
+    enabled: boolean;
+    scanner: "auto" | "gitleaks" | "builtin";
+    allowlist: {
+      paths: string[];
+      rules: string[];
+      fingerprints: string[];
+    };
+    blockOn: Array<"commit" | "push" | "write">;
+  };
+  usage: {
+    enabled: boolean;
+    jsonl: boolean;
+    summary: boolean;
+    otel: {
+      enabled: boolean;
+      endpoint: string;
+    };
+    prometheusTextfile: string;
+    extraToolLabels: string[];
+  };
 }

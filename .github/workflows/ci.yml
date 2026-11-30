@@ -31,6 +31,23 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Validate pack configs
+        run: |
+          node -e "
+            const fs = require('fs');
+            for (const pack of ['node', 'next', 'rails']) {
+              const cfg = JSON.parse(fs.readFileSync('packs/' + pack + '/harness.json', 'utf8'));
+              if (!cfg.secretScan || !cfg.usage) throw new Error(pack + ' missing secretScan/usage');
+              console.log('ok', pack);
+            }
+          "
+
+      - name: Install Pi (for e2e)
+        run: npm install -g @earendil-works/pi-coding-agent
+
+      - name: Secret-scan + usage e2e
+        run: npm run e2e:secret-usage
+
   cli-node20:
     runs-on: ubuntu-latest
     name: CLI on Node 20

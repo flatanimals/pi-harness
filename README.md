@@ -166,6 +166,75 @@ Audit logging for agent runs.
 
 Logs are written as JSONL files, one per day.
 
+### secretScan
+
+Hard gate against committing, pushing, or writing secrets. Uses gitleaks when on PATH, otherwise a built-in ruleset.
+
+```json
+{
+  "secretScan": {
+    "enabled": true,
+    "scanner": "auto",
+    "allowlist": {
+      "paths": ["config/credentials.yml.enc"],
+      "rules": [],
+      "fingerprints": []
+    },
+    "blockOn": ["commit", "push", "write"]
+  }
+}
+```
+
+- Findings report **file, line, rule id only** — never secret values
+- Blocks `--no-verify`, `core.hooksPath` overrides, and related env tricks on git commit/push
+- `pi-harness init` installs a chaining pre-commit hook (`pi-harness scan --staged`); use `--no-hooks` to skip
+- Rails pack allowlists `credentials.yml.enc`; `master.key` is always blocked
+
+### usage
+
+Token usage accounting with JSONL, end-of-session summary, and optional exporters.
+
+```json
+{
+  "usage": {
+    "enabled": true,
+    "jsonl": true,
+    "summary": true,
+    "otel": { "enabled": false, "endpoint": "http://localhost:4318/v1/metrics" },
+    "prometheusTextfile": "",
+    "extraToolLabels": []
+  }
+}
+```
+
+Metric labels are cardinality-bounded: `model`, `provider`, `tool`, `token_type`, `phase`, `outcome` only.
+
+#### Grafana / Prometheus
+
+Metrics (when Prometheus textfile or OTLP is enabled):
+
+| Metric | Type | Labels |
+|--------|------|--------|
+| `pi_harness_tokens_total` | counter | model, provider, tool, token_type, phase, outcome |
+| `pi_harness_cost_usd_total` | counter | model, provider, tool, phase, outcome |
+| `pi_harness_tool_calls_total` | counter | model, provider, tool, phase, outcome |
+| `pi_harness_tokens_per_tool_call` | histogram | model, provider, tool, phase, outcome |
+
+Example PromQL:
+
+```promql
+# Tokens by model over the last hour
+sum by (model, token_type) (increase(pi_harness_tokens_total[1h]))
+
+# Cost by tool
+sum by (tool) (increase(pi_harness_cost_usd_total[24h]))
+
+# p95 tokens per tool call
+histogram_quantile(0.95, sum by (tool, le) (rate(pi_harness_tokens_per_tool_call_bucket[5m])))
+```
+
+OTLP headers (if needed) come from `OTEL_EXPORTER_OTLP_HEADERS` only — never from harness.json.
+
 ## Prompts
 
 | Command | Description |
@@ -184,6 +253,7 @@ Logs are written as JSONL files, one per day.
 | `test-first` | When implementing features |
 | `careful-refactor` | When refactoring existing code |
 | `review-ai-diff` | When reviewing AI-generated code |
+| `secret-hygiene` | When secret-scan blocks a change |
 
 ## Extending for your codebase
 
@@ -263,7 +333,12 @@ pi-harness/
 │   │   ├── approval-gate.ts
 │   │   ├── protected-paths.ts
 │   │   ├── checks-gate.ts
-│   │   └── run-log.ts
+│   │   ├── run-log.ts
+│   │   ├── secret-scan.ts
+│   │   └── usage-meter.ts
+│   ├── secret-scan/      # Credential-leak scanner
+│   ├── usage/            # Token usage accounting
+│   ├── cli/              # init + scan
 │   └── utils/            # Shared utilities
 │       ├── component-matcher.ts
 │       ├── path-matcher.ts

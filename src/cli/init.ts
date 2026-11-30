@@ -3,12 +3,13 @@
  * pi-harness init command
  *
  * Usage:
- *   npx pi-harness init [--pack <node|next|rails>] [--yes] [--force] [--dir <path>]
+ *   npx pi-harness init [--pack <node|next|rails>] [--yes] [--force] [--dir <path>] [--no-hooks]
  *
  * Detects the stack from project files and scaffolds:
  * - .pi/harness.json (validated against schema)
  * - AGENTS.md (from template + pack fragment)
  * - docs/plans/ directory
+ * - Git pre-commit hook for secret-scan (unless --no-hooks)
  * - Any pack-specific prompts/skills
  */
 
@@ -16,6 +17,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateConfig } from "../config/validator.js";
+import { installPreCommitHook } from "./hooks.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "../..");
@@ -27,6 +29,8 @@ interface InitOptions {
   yes: boolean;
   force: boolean;
   dir: string;
+  /** When true, skip pre-commit hook install. Default false. */
+  noHooks?: boolean;
 }
 
 interface RailsDetection {
@@ -163,7 +167,48 @@ interface PackConfig {
   approval: { mode: string; exemptPaths: string[] };
   checks: { maxRetries: number; defaultTimeout: number; runOn: string };
   runLog: { enabled: boolean; dir: string };
+  secretScan?: {
+    enabled: boolean;
+    scanner: string;
+    allowlist?: { paths?: string[]; rules?: string[]; fingerprints?: string[] };
+    blockOn: string[];
+  };
+  usage?: {
+    enabled: boolean;
+    jsonl: boolean;
+    summary: boolean;
+    otel?: { enabled: boolean; endpoint?: string };
+  };
   $schema?: string;
+}
+
+function defaultSecretScan(pack: PackName): NonNullable<PackConfig["secretScan"]> {
+  if (pack === "rails") {
+    return {
+      enabled: true,
+      scanner: "auto",
+      allowlist: {
+        // Encrypted credentials are expected; master.key is always blocked by scanner rules
+        paths: ["config/credentials.yml.enc", "config/credentials/**/*.yml.enc"],
+      },
+      blockOn: ["commit", "push", "write"],
+    };
+  }
+  return {
+    enabled: true,
+    scanner: "auto",
+    allowlist: { paths: [] },
+    blockOn: ["commit", "push", "write"],
+  };
+}
+
+function defaultUsage(): NonNullable<PackConfig["usage"]> {
+  return {
+    enabled: true,
+    jsonl: true,
+    summary: true,
+    otel: { enabled: false },
+  };
 }
 
 function buildRailsConfig(detection: RailsDetection): PackConfig {
@@ -241,6 +286,8 @@ function buildRailsConfig(detection: RailsDetection): PackConfig {
     approval: { mode: "required", exemptPaths: [] },
     checks: { maxRetries: 2, defaultTimeout: 180000, runOn: "settle" },
     runLog: { enabled: true, dir: ".pi/runs" },
+    secretScan: defaultSecretScan("rails"),
+    usage: defaultUsage(),
   };
 }
 
@@ -280,6 +327,8 @@ function buildNodeConfig(detection: NodeDetection): PackConfig {
     approval: { mode: "required", exemptPaths: [] },
     checks: { maxRetries: 2, defaultTimeout: 60000, runOn: "settle" },
     runLog: { enabled: true, dir: ".pi/runs" },
+    secretScan: defaultSecretScan("node"),
+    usage: defaultUsage(),
   };
 }
 
@@ -340,6 +389,8 @@ function buildNextConfig(detection: NextDetection): PackConfig {
     approval: { mode: "required", exemptPaths: [] },
     checks: { maxRetries: 2, defaultTimeout: 120000, runOn: "settle" },
     runLog: { enabled: true, dir: ".pi/runs" },
+    secretScan: defaultSecretScan("next"),
+    usage: defaultUsage(),
   };
 }
 
@@ -389,6 +440,7 @@ interface ScaffoldResult {
   filesWritten: string[];
   filesSkipped: string[];
   errors: string[];
+  hookMessage?: string;
 }
 
 export function scaffold(targetDir: string, options: InitOptions): ScaffoldResult {
@@ -474,6 +526,25 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
     result.filesWritten.push(planTemplateDst);
   }
 
+  if (!options.noHooks) { // default: install hooks
+    const gitDir = join(targetDir, ".git");
+    if (existsSync(gitDir)) {
+      try {
+        const hookResult = installPreCommitHook(targetDir);
+        result.hookMessage = hookResult.message;
+        if (hookResult.installed) {
+          result.filesWritten.push(hookResult.path);
+        }
+      } catch (err) {
+        result.hookMessage = `Hook install skipped: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    } else {
+      result.hookMessage = "No .git directory; skipped pre-commit hook install";
+    }
+  } else {
+    result.hookMessage = "Skipped pre-commit hook (--no-hooks)";
+  }
+
   return result;
 }
 
@@ -549,6 +620,7 @@ function parseArgs(args: string[]): InitOptions {
     yes: false,
     force: false,
     dir: process.cwd(),
+    noHooks: false,
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -565,6 +637,8 @@ function parseArgs(args: string[]): InitOptions {
       options.yes = true;
     } else if (arg === "--force" || arg === "-f") {
       options.force = true;
+    } else if (arg === "--no-hooks") {
+      options.noHooks = true;
     } else if (arg === "--dir" || arg === "-d") {
       options.dir = resolve(args[++i] ?? process.cwd());
     } else if (arg === "--help" || arg === "-h") {
@@ -589,6 +663,7 @@ Options:
   --pack, -p <name>   Stack pack: node, next, or rails (auto-detected if omitted)
   --yes, -y           Run non-interactively (no prompts)
   --force, -f         Overwrite existing files
+  --no-hooks          Skip installing the secret-scan pre-commit hook
   --dir, -d <path>    Target directory (default: current directory)
   --help, -h          Show this help
 
@@ -651,6 +726,10 @@ export function run(args: string[]): void {
     for (const file of result.filesSkipped) {
       console.log(`  - ${file}`);
     }
+  }
+
+  if (result.hookMessage) {
+    console.log(`\nHook: ${result.hookMessage}`);
   }
 
   console.log(`

@@ -89,3 +89,12 @@ Additional detection:
 - **Test runner**: vitest, jest, rspec, minitest
 - **TypeScript**: presence in dependencies
 - **ORM**: Prisma, Drizzle (for Next.js protected paths)
+
+## secretScan / usage defaults
+
+All packs enable `secretScan` and `usage` by default:
+
+- **rails**: allowlists `config/credentials.yml.enc` (and nested `*.yml.enc`); `config/master.key` is always blocked
+- **node** / **next**: empty path allowlist; block on commit, push, and write
+
+`pi-harness init` also installs a git pre-commit hook (`pi-harness scan --staged`) unless `--no-hooks` is passed.

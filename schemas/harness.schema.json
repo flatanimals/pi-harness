@@ -122,6 +122,92 @@
         }
       },
       "additionalProperties": false
+    },
+    "secretScan": {
+      "type": "object",
+      "description": "Hard gate: block commits/pushes/writes that contain secrets",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the secret-scan gate is active (default: true)"
+        },
+        "scanner": {
+          "type": "string",
+          "enum": ["auto", "gitleaks", "builtin"],
+          "description": "Scanner backend: auto prefers gitleaks on PATH, else builtin"
+        },
+        "allowlist": {
+          "type": "object",
+          "description": "Allowlist paths, rule ids, or fingerprints (rule:file:line)",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Glob patterns or basenames to skip (e.g. credentials.yml.enc)"
+            },
+            "rules": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Rule ids to ignore"
+            },
+            "fingerprints": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Finding fingerprints (ruleId:file:line)"
+            }
+          },
+          "additionalProperties": false
+        },
+        "blockOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["commit", "push", "write"]
+          },
+          "description": "Operations that trigger a hard block (default: commit, push, write)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "usage": {
+      "type": "object",
+      "description": "Token usage accounting and sinks",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether usage metering is active (default: true)"
+        },
+        "jsonl": {
+          "type": "boolean",
+          "description": "Write per-turn usage JSONL into the run log dir (default: true)"
+        },
+        "summary": {
+          "type": "boolean",
+          "description": "Print an end-of-session usage summary (default: true)"
+        },
+        "otel": {
+          "type": "object",
+          "description": "Optional OTLP/HTTP metrics exporter (off by default; headers via OTEL_EXPORTER_OTLP_HEADERS)",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "endpoint": {
+              "type": "string",
+              "description": "OTLP HTTP metrics endpoint URL"
+            }
+          },
+          "additionalProperties": false
+        },
+        "prometheusTextfile": {
+          "type": "string",
+          "description": "Optional path for Prometheus textfile collector output"
+        },
+        "extraToolLabels": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Additional tool names allowed as metric labels (closed set otherwise)"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

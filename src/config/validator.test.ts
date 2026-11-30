@@ -39,6 +39,19 @@ describe("validateConfig", () => {
         enabled: true,
         dir: ".pi/runs",
       },
+      secretScan: {
+        enabled: true,
+        scanner: "auto",
+        allowlist: { paths: ["credentials.yml.enc"] },
+        blockOn: ["commit", "push", "write"],
+      },
+      usage: {
+        enabled: true,
+        jsonl: true,
+        summary: true,
+        otel: { enabled: false },
+        extraToolLabels: ["my_tool"],
+      },
     });
     expect(result.valid).toBe(true);
     expect(result.errors).toHaveLength(0);

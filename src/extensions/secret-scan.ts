@@ -1,0 +1,146 @@
+/**
+ * secret-scan.ts: hard gate against committing/pushing/writing secrets.
+ *
+ * On bash tool_call for git commit/push: scan staged (or unpushed) diff and block.
+ * On write/edit: scan new content and block before it lands.
+ * Also blocks hook-bypass attempts (--no-verify, core.hooksPath, env tricks).
+ *
+ * Findings report file, line, rule id only — never secret values.
+ */
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getConfig, clearConfigCache } from "../config/loader.js";
+import {
+  analyzeGitOps,
+  scanContent,
+  scanDiff,
+  getStagedDiff,
+  getUnpushedDiff,
+  formatFindingsBlock,
+  redactSecrets,
+  type SecretFinding,
+} from "../secret-scan/index.js";
+
+function allowlistOptions(config: ReturnType<typeof getConfig>) {
+  return { allowlist: config.secretScan.allowlist };
+}
+
+export default function secretScan(pi: ExtensionAPI): void {
+  pi.on("agent_start", async () => {
+    clearConfigCache();
+  });
+
+  pi.on("tool_call", async (event, ctx) => {
+    const config = getConfig(process.cwd());
+    if (!config.secretScan.enabled) {
+      return undefined;
+    }
+
+    const blockOn = new Set(config.secretScan.blockOn);
+    const mode = config.secretScan.scanner;
+    const opts = allowlistOptions(config);
+
+    if (event.toolName === "bash") {
+      const command = String((event.input as { command?: unknown }).command ?? "");
+      const gitOps = analyzeGitOps(command);
+
+      if (gitOps.hasHookBypass && (gitOps.isCommit || gitOps.isPush)) {
+        const reason = redactSecrets(
+          `secret-scan blocked hook bypass: ${gitOps.bypassReasons.join(", ")}. ` +
+            `Do not use --no-verify, core.hooksPath overrides, or env tricks to skip hooks.`
+        );
+        if (ctx.hasUI) {
+          ctx.ui.notify(reason, "warning");
+        }
+        return { block: true, reason };
+      }
+
+      const shouldScanCommit = gitOps.isCommit && blockOn.has("commit");
+      const shouldScanPush = gitOps.isPush && blockOn.has("push");
+
+      if (!shouldScanCommit && !shouldScanPush) {
+        return undefined;
+      }
+
+      let findings: SecretFinding[] = [];
+      let context = "commit";
+
+      try {
+        if (shouldScanCommit) {
+          const diff = getStagedDiff(process.cwd());
+          if (diff.trim()) {
+            const result = await scanDiff(diff, mode, opts);
+            findings = result.findings;
+            context = "commit (staged diff)";
+          }
+        }
+        if (shouldScanPush && findings.length === 0) {
+          const diff = getUnpushedDiff(process.cwd());
+          if (diff.trim()) {
+            const result = await scanDiff(diff, mode, opts);
+            findings = result.findings;
+            context = "push (unpushed commits)";
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return {
+          block: true,
+          reason: redactSecrets(`secret-scan failed to scan (${msg}). Refusing to proceed.`),
+        };
+      }
+
+      if (findings.length > 0) {
+        const reason = formatFindingsBlock(findings, context);
+        if (ctx.hasUI) {
+          ctx.ui.notify(redactSecrets(`Blocked: ${findings.length} secret finding(s)`), "warning");
+        }
+        return { block: true, reason: redactSecrets(reason) };
+      }
+
+      return undefined;
+    }
+
+    if ((event.toolName === "write" || event.toolName === "edit") && blockOn.has("write")) {
+      const path = String((event.input as { path?: unknown }).path ?? "");
+      let content = "";
+
+      if (event.toolName === "write") {
+        content = String((event.input as { content?: unknown }).content ?? "");
+      } else {
+        const input = event.input as {
+          newText?: string;
+          edits?: Array<{ newText?: string }>;
+        };
+        if (input.edits && Array.isArray(input.edits)) {
+          content = input.edits.map((e) => e.newText ?? "").join("\n");
+        } else {
+          content = String(input.newText ?? "");
+        }
+      }
+
+      if (!content) {
+        return undefined;
+      }
+
+      try {
+        const { findings } = await scanContent(path, content, mode, opts);
+        if (findings.length > 0) {
+          const reason = formatFindingsBlock(findings, `write to ${path}`);
+          if (ctx.hasUI) {
+            ctx.ui.notify(redactSecrets(`Blocked write: ${findings.length} secret finding(s)`), "warning");
+          }
+          return { block: true, reason: redactSecrets(reason) };
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return {
+          block: true,
+          reason: redactSecrets(`secret-scan failed to scan write (${msg}). Refusing to proceed.`),
+        };
+      }
+    }
+
+    return undefined;
+  });
+}
