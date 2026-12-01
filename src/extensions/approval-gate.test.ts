@@ -348,6 +348,78 @@ describe("approval-gate extension", () => {
     expect(ctx.ui.select).not.toHaveBeenCalled();
   });
 
+  it("prompts for unrecognized commands (treated as mutating)", async () => {
+    setupHarnessConfig(tempDir, { mode: "required" });
+
+    const { default: approvalGate } = await import("./approval-gate.js");
+    const api = createMockApi();
+    approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
+    await api.handlers.get("agent_start")!({}, {});
+
+    const ctx = { hasUI: true, ui: { select: vi.fn().mockResolvedValue("Approve this run") } };
+    await api.handlers.get("tool_call")!({ toolName: "bash", input: { command: "python gen.py" } }, ctx);
+
+    expect(ctx.ui.select).toHaveBeenCalledWith(expect.stringContaining("unrecognized command"), expect.any(Array));
+  });
+
+  it("blocks unrecognized commands in headless mode", async () => {
+    setupHarnessConfig(tempDir, { mode: "required" });
+
+    const { default: approvalGate } = await import("./approval-gate.js");
+    const api = createMockApi();
+    approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
+    await api.handlers.get("agent_start")!({}, {});
+
+    const result = await api.handlers.get("tool_call")!(
+      { toolName: "bash", input: { command: "node -e \"require('fs').writeFileSync('a','b')\"" } },
+      { hasUI: false, ui: { select: vi.fn() } }
+    );
+
+    expect(result).toEqual(expect.objectContaining({ block: true }));
+  });
+
+  it("allows configured check commands without approval", async () => {
+    mkdirSync(join(tempDir, ".pi"), { recursive: true });
+    writeFileSync(join(tempDir, ".pi", "harness.json"), JSON.stringify({
+      components: [{ name: "app", paths: ["src/**"], test: { command: "npx vitest run" }, lint: { command: "npm run lint" } }],
+      approval: { mode: "required" },
+    }));
+
+    const { default: approvalGate } = await import("./approval-gate.js");
+    const api = createMockApi();
+    approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
+    await api.handlers.get("agent_start")!({}, {});
+
+    const ctx = { hasUI: true, ui: { select: vi.fn() } };
+    for (const command of ["npx vitest run", "  npm run   lint "]) {
+      const result = await api.handlers.get("tool_call")!({ toolName: "bash", input: { command } }, ctx);
+      expect(result).toBeUndefined();
+    }
+    expect(ctx.ui.select).not.toHaveBeenCalled();
+  });
+
+  it("still prompts when a check command is chained with something else", async () => {
+    mkdirSync(join(tempDir, ".pi"), { recursive: true });
+    writeFileSync(join(tempDir, ".pi", "harness.json"), JSON.stringify({
+      components: [{ name: "app", paths: ["src/**"], test: { command: "npx vitest run" } }],
+      approval: { mode: "required" },
+    }));
+
+    const { default: approvalGate } = await import("./approval-gate.js");
+    const api = createMockApi();
+    approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
+    await api.handlers.get("agent_start")!({}, {});
+
+    const ctx = { hasUI: true, ui: { select: vi.fn().mockResolvedValue("Abort") } };
+    const result = await api.handlers.get("tool_call")!(
+      { toolName: "bash", input: { command: "npx vitest run && rm -rf src" } },
+      ctx
+    );
+
+    expect(ctx.ui.select).toHaveBeenCalled();
+    expect(result).toEqual(expect.objectContaining({ block: true }));
+  });
+
   it("resets approval state on agent_start", async () => {
     setupHarnessConfig(tempDir, { mode: "required" });
 

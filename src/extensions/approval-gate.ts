@@ -12,6 +12,8 @@
  * - After approval, the rest of that run goes through
  * - Headless mode (no UI) fails closed
  * - Read-only bash commands (ls, cat, grep, git status/diff/log, etc.) pass
+ * - Unrecognized commands are treated as mutating and need approval
+ * - Commands exactly matching a configured component check (test/lint/typecheck) pass
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -19,6 +21,16 @@ import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { getConfig, clearConfigCache } from "../config/loader.js";
 import { isPathExempt } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
+import type { HarnessConfigWithDefaults } from "../config/types.js";
+
+/** True when `command` is exactly one of the test/lint/typecheck commands in harness.json. */
+export function isConfiguredCheckCommand(command: string, config: HarnessConfigWithDefaults): boolean {
+  const normalized = command.trim().replace(/\s+/g, " ");
+  if (!normalized) return false;
+  return config.components.some((c) =>
+    [c.test, c.lint, c.typecheck].some((check) => check?.command.trim().replace(/\s+/g, " ") === normalized)
+  );
+}
 
 export default function approvalGate(pi: ExtensionAPI): void {
   let approved = false;
@@ -48,6 +60,12 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
     if (event.toolName === "bash") {
       const command = String((event.input as { command?: unknown }).command ?? "");
+
+      // Check commands declared in harness.json are trusted by the user already
+      if (isConfiguredCheckCommand(command, config)) {
+        return undefined;
+      }
+
       const analysis = analyzeBashCommand(command);
 
       if (analysis.isReadOnly) {

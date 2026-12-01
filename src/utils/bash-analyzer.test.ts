@@ -351,10 +351,43 @@ describe("analyzeBashCommand", () => {
   });
 
   describe("unknown commands", () => {
-    it("marks unknown commands as not mutating (conservative)", () => {
-      const result = analyzeBashCommand("my-custom-script --arg");
-      expect(result.isMutating).toBe(false);
+    it.each([
+      "my-custom-script --arg",
+      "python gen.py",
+      "node -e \"require('fs').writeFileSync('a','b')\"",
+      "perl -pi -e s/a/b/ f.txt",
+      "ruby -e 'File.write(\"x\", 1)'",
+      "./scripts/deploy.sh",
+      "source ./env.sh",
+    ])("treats %j as mutating (unsure means ask)", (cmd) => {
+      const result = analyzeBashCommand(cmd);
+      expect(result.isMutating).toBe(true);
       expect(result.isReadOnly).toBe(false);
+      expect(result.reason).toContain("unrecognized command");
+    });
+
+    it("reports path-like arguments of unknown commands", () => {
+      expect(analyzeBashCommand("perl -pi -e s/a/b/ f.txt").referencedPaths).toContain("f.txt");
+    });
+
+    it.each([
+      "for f in *.ts; do cat $f; done",
+      "if test -f a.txt; then cat a.txt; fi",
+      "export FOO=bar && echo $FOO",
+      "set -euo pipefail; ls",
+      "case $x in a) ls ;; esac",
+    ])("keeps shell control flow around read-only commands read-only: %j", (cmd) => {
+      expect(analyzeBashCommand(cmd).isReadOnly).toBe(true);
+    });
+
+    it.each([
+      "for f in *.ts; do rm $f; done",
+      "if true; then touch a.txt; fi",
+      "case $x in a) rm a.txt ;; esac",
+      "case $x in a) ls ;; b) rm b.txt ;; esac",
+      "while read l; do rm $l; done < list",
+    ])("still sees mutating commands inside control flow: %j", (cmd) => {
+      expect(analyzeBashCommand(cmd).isMutating).toBe(true);
     });
   });
 });

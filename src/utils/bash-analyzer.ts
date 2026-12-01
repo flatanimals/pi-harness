@@ -99,6 +99,22 @@ const READ_ONLY_COMMANDS = new Set([
   "true",
   "false",
   "read",
+  // Shell builtins and control-flow words that do not write files on their own
+  "export",
+  "set",
+  "unset",
+  "local",
+  "declare",
+  "shift",
+  "exit",
+  "return",
+  "wait",
+  "for",
+  "select",
+  "case",
+  "esac",
+  "done",
+  "fi",
 ]);
 
 /** Multi-word read-only package-manager queries (matched as a token prefix). */
@@ -212,13 +228,12 @@ function mutating(reason: string, paths: string[] = []): SegmentAnalysis {
   return { isMutating: true, isReadOnly: false, referencedPaths: unique(paths), reason };
 }
 
+/**
+ * Commands we cannot classify (interpreters, scripts, build tools) are treated
+ * as mutating: a gate that is unsure should ask, not allow.
+ */
 function unknown(tokens: string[]): SegmentAnalysis {
-  return {
-    isMutating: false,
-    isReadOnly: false,
-    referencedPaths: extractPaths(tokens.slice(1)),
-    reason: "unknown command (conservative: not blocked)",
-  };
+  return mutating(`unrecognized command treated as mutating: ${tokens[0] ?? ""}`, extractPaths(tokens.slice(1)));
 }
 
 /**
@@ -284,6 +299,15 @@ function analyzeSegment(segment: string): SegmentAnalysis {
 function classify(input: string[]): SegmentAnalysis {
   const tokens = stripEnvAssignments(input);
   if (tokens.length === 0) return { ...READ_ONLY };
+
+  // `case WORD in PATTERN) cmd` and `PATTERN) cmd`: classify the command after the pattern
+  if (tokens[0] === "case") {
+    const pattern = tokens.findIndex((t) => t.endsWith(")"));
+    return pattern >= 0 ? classify(tokens.slice(pattern + 1)) : { ...READ_ONLY };
+  }
+  if (tokens.length > 1 && /^[^(]*\)$/.test(tokens[0]!)) {
+    return classify(tokens.slice(1));
+  }
 
   const name = commandName(tokens[0]!);
   const args = tokens.slice(1);
