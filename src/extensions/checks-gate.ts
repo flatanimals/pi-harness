@@ -2,15 +2,25 @@
  * checks-gate.ts: before the agent settles, run checks for changed components.
  *
  * Config-driven version that:
- * - Snapshots dirty files at agent_start
- * - Maps files changed DURING the run to components
+ * - Snapshots dirty files (path + content hash) at agent_start
+ * - Maps files changed DURING the run to components (new dirty files, and
+ *   already-dirty files whose content changed)
  * - Runs test/lint/typecheck commands for affected components
- * - Sends failures back to the agent for fixing (up to maxRetries)
+ * - Sends failures back to the agent for fixing (up to maxRetries), with
+ *   secrets redacted from the output
+ *
+ * SECURITY: check commands come from harness.json and run via `sh -c`.
+ * They are only run when Pi reports the project as trusted
+ * (ctx.isProjectTrusted()); otherwise the gate is skipped with a warning.
  *
  * Uses agent_before_settle to intercept before the agent says it's done.
  */
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { redactSecrets } from "../secret-scan/redact.js";
 import { getConfig } from "../config/loader.js";
 import { getComponentsWithChecks, matchGlob } from "../utils/component-matcher.js";
 import type { Component } from "../config/types.js";
@@ -26,11 +36,11 @@ interface CheckResult {
 
 export default function checksGate(pi: ExtensionAPI): void {
   let retries = 0;
-  let baselineFiles = new Set<string>();
+  let baseline = new Map<string, string>();
 
   pi.on("agent_start", async (_event, ctx) => {
     retries = 0;
-    baselineFiles = await getGitStatus(pi, ctx.cwd);
+    baseline = await snapshotDirtyFiles(pi, ctx.cwd);
   });
 
   pi.on("agent_before_settle", async (event, ctx) => {
@@ -44,8 +54,8 @@ export default function checksGate(pi: ExtensionAPI): void {
       return;
     }
 
-    const currentFiles = await getGitStatus(pi, ctx.cwd);
-    const changedDuringRun = [...currentFiles].filter((f) => !baselineFiles.has(f));
+    const current = await snapshotDirtyFiles(pi, ctx.cwd);
+    const changedDuringRun = [...current].filter(([f, hash]) => baseline.get(f) !== hash).map(([f]) => f);
 
     const codeFiles = changedDuringRun.filter((f) => !isInPlanDir(f, config.planDir));
 
@@ -59,6 +69,16 @@ export default function checksGate(pi: ExtensionAPI): void {
       return;
     }
 
+    if (!ctx.isProjectTrusted()) {
+      if (ctx.hasUI) {
+        ctx.ui.notify(
+          "Checks gate skipped: this project is not trusted, so check commands from harness.json were not run.",
+          "warning"
+        );
+      }
+      return;
+    }
+
     const failures: string[] = [];
 
     for (const component of components) {
@@ -67,7 +87,7 @@ export default function checksGate(pi: ExtensionAPI): void {
         const payload: CheckEvent = { component: result.component, checkType: result.checkType, success: result.success };
         pi.events.emit(HARNESS_EVENTS.check, payload);
         if (!result.success) {
-          failures.push(`${result.component} ${result.checkType} failed:\n${result.output.slice(-3000)}`);
+          failures.push(redactSecrets(`${result.component} ${result.checkType} failed:\n${result.output.slice(-3000)}`));
         }
       }
     }
@@ -104,9 +124,19 @@ export default function checksGate(pi: ExtensionAPI): void {
   });
 }
 
-async function getGitStatus(pi: ExtensionAPI, cwd: string): Promise<Set<string>> {
+/** Dirty files (per git status) mapped to a hash of their current content. */
+async function snapshotDirtyFiles(pi: ExtensionAPI, cwd: string): Promise<Map<string, string>> {
   const result = await pi.exec("git", GIT_STATUS_ARGS, { cwd });
-  return new Set(result.code === 0 ? parsePorcelainZ(result.stdout) : []);
+  const files = result.code === 0 ? parsePorcelainZ(result.stdout) : [];
+  return new Map(files.map((f) => [f, hashFile(resolve(cwd, f))]));
+}
+
+function hashFile(path: string): string {
+  try {
+    return createHash("sha1").update(readFileSync(path)).digest("hex");
+  } catch {
+    return "<missing>";
+  }
 }
 
 function isInPlanDir(file: string, planDir: string): boolean {
