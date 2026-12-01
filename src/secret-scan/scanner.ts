@@ -6,18 +6,31 @@ import type { Scanner, ScannerMode, ScanOptions, SecretFinding } from "./types.j
 import { BuiltinScanner } from "./builtin-scanner.js";
 import { GitleaksScanner, detectGitleaks } from "./gitleaks-scanner.js";
 
+let gitleaksAvailable: boolean | undefined;
+
+/** Whether gitleaks is on PATH. Probed once per process (it spawns a subprocess). */
+function hasGitleaks(): boolean {
+  gitleaksAvailable ??= detectGitleaks();
+  return gitleaksAvailable;
+}
+
+/** Forget the cached gitleaks probe (tests, or after installing gitleaks). */
+export function resetScannerCache(): void {
+  gitleaksAvailable = undefined;
+}
+
 export function createScanner(mode: ScannerMode = "auto"): Scanner {
   if (mode === "builtin") {
     return new BuiltinScanner();
   }
   if (mode === "gitleaks") {
-    if (!detectGitleaks()) {
+    if (!hasGitleaks()) {
       throw new Error("gitleaks requested but not found on PATH");
     }
     return new GitleaksScanner();
   }
   // auto
-  if (detectGitleaks()) {
+  if (hasGitleaks()) {
     return new GitleaksScanner();
   }
   return new BuiltinScanner();
