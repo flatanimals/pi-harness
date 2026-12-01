@@ -19,7 +19,7 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
   planDir: "docs/plans",
   approval: {
     mode: "required",
-    exemptPaths: [],
+    exemptPaths: ["docs/plans/**"],
   },
   checks: {
     maxRetries: 2,
@@ -140,8 +140,11 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     exemptPaths: userConfig.approval?.exemptPaths ?? [],
   };
 
-  if (userConfig.planDir && !approval.exemptPaths.includes(`${userConfig.planDir}/**`)) {
-    approval.exemptPaths = [...approval.exemptPaths, `${userConfig.planDir}/**`];
+  // planDir (explicit or default) is always exempt: plan-first workflow
+  const planDir = (userConfig.planDir ?? DEFAULT_CONFIG.planDir).replace(/^\.\//, "").replace(/\/+$/, "");
+  const planExempt = `${planDir}/**`;
+  if (!approval.exemptPaths.includes(planExempt)) {
+    approval.exemptPaths = [...approval.exemptPaths, planExempt];
   }
 
   const checks: Required<ChecksConfig> = {
@@ -187,7 +190,7 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
   return {
     components: userConfig.components ?? [],
     protectedPaths: [...new Set(protectedPaths)],
-    planDir: userConfig.planDir ?? DEFAULT_CONFIG.planDir,
+    planDir,
     approval,
     checks,
     runLog,

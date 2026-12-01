@@ -158,6 +158,28 @@ describe("config loader", () => {
       }
     });
 
+    it("auto-exempts the default planDir when planDir is not set", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(join(testDir, ".pi", "harness.json"), JSON.stringify({ approval: { mode: "required" } }));
+      const result = loadConfig(testDir);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.config.planDir).toBe("docs/plans");
+        expect(result.config.approval.exemptPaths).toContain("docs/plans/**");
+      }
+    });
+
+    it("auto-exempts planDir in the no-config defaults", () => {
+      expect(getConfig(testDir).approval.exemptPaths).toContain("docs/plans/**");
+    });
+
+    it("normalizes a trailing slash on planDir", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(join(testDir, ".pi", "harness.json"), JSON.stringify({ planDir: "plans/" }));
+      const result = loadConfig(testDir);
+      expect(result.success && result.config.approval.exemptPaths).toEqual(["plans/**"]);
+    });
+
     it("does not duplicate planDir exemption if already present", () => {
       mkdirSync(join(testDir, ".pi"));
       writeFileSync(
