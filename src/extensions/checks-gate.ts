@@ -26,13 +26,13 @@ export default function checksGate(pi: ExtensionAPI): void {
   let retries = 0;
   let baselineFiles = new Set<string>();
 
-  pi.on("agent_start", async () => {
+  pi.on("agent_start", async (_event, ctx) => {
     retries = 0;
-    baselineFiles = await getGitStatus(pi);
+    baselineFiles = await getGitStatus(pi, ctx.cwd);
   });
 
-  pi.on("agent_before_settle", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("agent_before_settle", async (event, ctx) => {
+    const config = getConfig(ctx.cwd);
 
     if (config.checks.runOn === "off") {
       return;
@@ -42,7 +42,7 @@ export default function checksGate(pi: ExtensionAPI): void {
       return;
     }
 
-    const currentFiles = await getGitStatus(pi);
+    const currentFiles = await getGitStatus(pi, ctx.cwd);
     const changedDuringRun = [...currentFiles].filter((f) => !baselineFiles.has(f));
 
     const codeFiles = changedDuringRun.filter((f) => !isInPlanDir(f, config.planDir));
@@ -60,7 +60,7 @@ export default function checksGate(pi: ExtensionAPI): void {
     const failures: string[] = [];
 
     for (const component of components) {
-      const results = await runComponentChecks(pi, component, config.checks.defaultTimeout);
+      const results = await runComponentChecks(pi, ctx.cwd, component, config.checks.defaultTimeout);
       for (const result of results) {
         if (!result.success) {
           failures.push(`${result.component} ${result.checkType} failed:\n${result.output.slice(-3000)}`);
@@ -91,7 +91,7 @@ export default function checksGate(pi: ExtensionAPI): void {
   pi.registerCommand("checks-status", {
     description: "Show checks-gate status and retry count",
     handler: async (_args, ctx) => {
-      const config = getConfig(process.cwd());
+      const config = getConfig(ctx.cwd);
       ctx.ui.notify(
         `Checks gate: ${config.checks.runOn}, retries: ${retries}/${config.checks.maxRetries}`,
         "info"
@@ -100,8 +100,8 @@ export default function checksGate(pi: ExtensionAPI): void {
   });
 }
 
-async function getGitStatus(pi: ExtensionAPI): Promise<Set<string>> {
-  const result = await pi.exec("git", ["status", "--porcelain=v1", "-z", "-uall"]);
+async function getGitStatus(pi: ExtensionAPI, cwd: string): Promise<Set<string>> {
+  const result = await pi.exec("git", ["status", "--porcelain=v1", "-z", "-uall"], { cwd });
   const files = new Set<string>();
 
   if (result.code !== 0) {
@@ -146,6 +146,7 @@ function isInPlanDir(file: string, planDir: string): boolean {
 
 async function runComponentChecks(
   pi: ExtensionAPI,
+  cwd: string,
   component: Component,
   defaultTimeout: number
 ): Promise<CheckResult[]> {
@@ -161,7 +162,7 @@ async function runComponentChecks(
     if (!check.cmd) continue;
 
     const timeout = check.cmd.timeout ?? defaultTimeout;
-    const result = await pi.exec("sh", ["-c", check.cmd.command], { timeout });
+    const result = await pi.exec("sh", ["-c", check.cmd.command], { cwd, timeout });
 
     results.push({
       component: component.name,

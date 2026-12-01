@@ -3,7 +3,7 @@
  */
 
 import { appendFileSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { boundLabels, assertLabelCardinality } from "./labels.js";
 import type { Phase, TokenType, TurnUsageRecord, UsageSnapshot } from "./types.js";
@@ -140,9 +140,9 @@ function splitKey(k: string): [string, string] {
   return [k.slice(0, idx), k.slice(idx + 1)];
 }
 
-export function writeJsonl(dir: string, runId: string, record: TurnUsageRecord): void {
+export function writeJsonl(cwd: string, dir: string, runId: string, record: TurnUsageRecord): void {
   try {
-    const logDir = join(process.cwd(), dir);
+    const logDir = resolve(cwd, dir);
     mkdirSync(logDir, { recursive: true });
     const file = join(logDir, `${runId.slice(0, 8)}.usage.jsonl`);
     const safe = JSON.parse(redactSecrets(JSON.stringify({

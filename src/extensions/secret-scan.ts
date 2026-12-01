@@ -29,7 +29,7 @@ function allowlistOptions(config: ReturnType<typeof getConfig>) {
 
 export default function secretScan(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event, ctx) => {
-    const config = getConfig(process.cwd());
+    const config = getConfig(ctx.cwd);
     if (!config.secretScan.enabled) {
       return undefined;
     }
@@ -100,7 +100,7 @@ export default function secretScan(pi: ExtensionAPI): void {
 
       try {
         if (shouldScanCommit) {
-          const diff = getStagedDiff(process.cwd());
+          const diff = getStagedDiff(ctx.cwd);
           if (diff.trim()) {
             const result = await scanDiff(diff, mode, opts);
             findings = result.findings;
@@ -108,7 +108,7 @@ export default function secretScan(pi: ExtensionAPI): void {
           }
         }
         if (shouldScanPush && findings.length === 0) {
-          const diff = getUnpushedDiff(process.cwd());
+          const diff = getUnpushedDiff(ctx.cwd);
           if (diff.trim()) {
             const result = await scanDiff(diff, mode, opts);
             findings = result.findings;

@@ -95,7 +95,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: { select: vi.fn() },
     };
 
@@ -118,7 +118,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: false,
+      cwd: tempDir, hasUI: false,
       ui: { select: vi.fn() },
     };
 
@@ -143,7 +143,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: { select: vi.fn() },
     };
 
@@ -166,7 +166,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 
@@ -192,7 +192,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 
@@ -222,7 +222,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: {
         select: vi.fn().mockResolvedValue("Reject with feedback"),
         editor: vi.fn().mockResolvedValue("Please add error handling"),
@@ -251,7 +251,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: {
         select: vi.fn().mockResolvedValue("Abort"),
       },
@@ -285,7 +285,7 @@ describe("approval-gate extension", () => {
     }, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 
@@ -310,7 +310,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 
@@ -335,7 +335,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: { select: vi.fn() },
     };
 
@@ -356,7 +356,7 @@ describe("approval-gate extension", () => {
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
     await api.handlers.get("agent_start")!({}, {});
 
-    const ctx = { hasUI: true, ui: { select: vi.fn().mockResolvedValue("Approve this run") } };
+    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn().mockResolvedValue("Approve this run") } };
     await api.handlers.get("tool_call")!({ toolName: "bash", input: { command: "python gen.py" } }, ctx);
 
     expect(ctx.ui.select).toHaveBeenCalledWith(expect.stringContaining("unrecognized command"), expect.any(Array));
@@ -372,7 +372,7 @@ describe("approval-gate extension", () => {
 
     const result = await api.handlers.get("tool_call")!(
       { toolName: "bash", input: { command: "node -e \"require('fs').writeFileSync('a','b')\"" } },
-      { hasUI: false, ui: { select: vi.fn() } }
+      { cwd: tempDir, hasUI: false, ui: { select: vi.fn() } }
     );
 
     expect(result).toEqual(expect.objectContaining({ block: true }));
@@ -390,7 +390,7 @@ describe("approval-gate extension", () => {
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
     await api.handlers.get("agent_start")!({}, {});
 
-    const ctx = { hasUI: true, ui: { select: vi.fn() } };
+    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn() } };
     for (const command of ["npx vitest run", "  npm run   lint "]) {
       const result = await api.handlers.get("tool_call")!({ toolName: "bash", input: { command } }, ctx);
       expect(result).toBeUndefined();
@@ -410,7 +410,7 @@ describe("approval-gate extension", () => {
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
     await api.handlers.get("agent_start")!({}, {});
 
-    const ctx = { hasUI: true, ui: { select: vi.fn().mockResolvedValue("Abort") } };
+    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn().mockResolvedValue("Abort") } };
     const result = await api.handlers.get("tool_call")!(
       { toolName: "bash", input: { command: "npx vitest run && rm -rf src" } },
       ctx
@@ -418,6 +418,32 @@ describe("approval-gate extension", () => {
 
     expect(ctx.ui.select).toHaveBeenCalled();
     expect(result).toEqual(expect.objectContaining({ block: true }));
+  });
+
+  it("reads config from ctx.cwd, not process.cwd()", async () => {
+    setupHarnessConfig(tempDir, { mode: "off" });
+    const elsewhere = createTempDir();
+    setupHarnessConfig(elsewhere, { mode: "required" });
+    process.chdir(elsewhere);
+
+    try {
+      const { default: approvalGate } = await import("./approval-gate.js");
+      const api = createMockApi();
+      approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
+      await api.handlers.get("agent_start")!({}, {});
+
+      const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn() } };
+      const result = await api.handlers.get("tool_call")!(
+        { toolName: "write", input: { path: "src/index.ts", content: "code" } },
+        ctx
+      );
+
+      expect(result).toBeUndefined();
+      expect(ctx.ui.select).not.toHaveBeenCalled();
+    } finally {
+      process.chdir(tempDir);
+      cleanupTempDir(elsewhere);
+    }
   });
 
   it("resets approval state on agent_start", async () => {
@@ -430,7 +456,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      hasUI: true,
+      cwd: tempDir, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 

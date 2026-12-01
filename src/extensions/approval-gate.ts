@@ -52,7 +52,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    const config = getConfig(process.cwd());
+    const config = getConfig(ctx.cwd);
 
     if (config.approval.mode === "off") return undefined;
     if (approved) return undefined;

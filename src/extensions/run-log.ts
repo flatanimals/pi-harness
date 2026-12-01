@@ -14,7 +14,7 @@
  */
 
 import { mkdirSync, appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getConfig, getConfigPath } from "../config/loader.js";
 import { redactSecrets } from "../secret-scan/redact.js";
@@ -32,8 +32,8 @@ let approvalDecisions: Array<{ path: string; decision: string; timestamp: string
 let checkResults: Array<{ component: string; checkType: string; success: boolean; timestamp: string }> = [];
 
 export default function runLog(pi: ExtensionAPI): void {
-  pi.on("agent_start", async () => {
-    const config = getConfig(process.cwd());
+  pi.on("agent_start", async (_event, ctx) => {
+    const config = getConfig(ctx.cwd);
 
     if (!config.runLog.enabled) return;
 
@@ -42,19 +42,19 @@ export default function runLog(pi: ExtensionAPI): void {
     approvalDecisions = [];
     checkResults = [];
 
-    writeLogEntry(config.runLog.dir, {
+    writeLogEntry(ctx.cwd, config.runLog.dir, {
       timestamp: runStartTime,
       runId,
       event: "start",
       data: {
-        cwd: process.cwd(),
-        configPath: getConfigPath(process.cwd()),
+        cwd: ctx.cwd,
+        configPath: getConfigPath(ctx.cwd),
       },
     });
   });
 
-  pi.on("tool_call", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("tool_call", async (event, ctx) => {
+    const config = getConfig(ctx.cwd);
     if (!config.runLog.enabled) return;
 
     if (event.toolName !== "write" && event.toolName !== "edit") return;
@@ -67,17 +67,17 @@ export default function runLog(pi: ExtensionAPI): void {
     });
   });
 
-  pi.on("agent_settled", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("agent_settled", async (event, ctx) => {
+    const config = getConfig(ctx.cwd);
     if (!config.runLog.enabled) return;
 
-    const gitResult = await pi.exec("git", ["status", "--porcelain"]);
+    const gitResult = await pi.exec("git", ["status", "--porcelain"], { cwd: ctx.cwd });
     const changedFiles = gitResult.stdout
       .split("\n")
       .map((line) => line.slice(3).trim())
       .filter(Boolean);
 
-    writeLogEntry(config.runLog.dir, {
+    writeLogEntry(ctx.cwd, config.runLog.dir, {
       timestamp: new Date().toISOString(),
       runId,
       event: "end",
@@ -95,7 +95,7 @@ export default function runLog(pi: ExtensionAPI): void {
   pi.registerCommand("run-log-show", {
     description: "Show the current run log status",
     handler: async (_args, ctx) => {
-      const config = getConfig(process.cwd());
+      const config = getConfig(ctx.cwd);
       ctx.ui.notify(
         `Run log: ${config.runLog.enabled ? "enabled" : "disabled"}, dir: ${config.runLog.dir}, runId: ${runId || "(no active run)"}`,
         "info"
@@ -112,9 +112,9 @@ function generateRunId(): string {
   return `${date}-${time}-${random}`;
 }
 
-function writeLogEntry(dir: string, entry: RunLogEntry): void {
+function writeLogEntry(cwd: string, dir: string, entry: RunLogEntry): void {
   try {
-    const logDir = join(process.cwd(), dir);
+    const logDir = resolve(cwd, dir);
     mkdirSync(logDir, { recursive: true });
 
     const logFile = join(logDir, `${entry.runId.slice(0, 8)}.jsonl`);

@@ -24,7 +24,7 @@ import { analyzeBashCommand, pathReferencedInCommand } from "../utils/bash-analy
 
 export default function protectedPaths(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event, ctx) => {
-    const config = getConfig(process.cwd());
+    const config = getConfig(ctx.cwd);
 
     if (event.toolName === "bash") {
       const command = String((event.input as { command?: unknown }).command ?? "");
