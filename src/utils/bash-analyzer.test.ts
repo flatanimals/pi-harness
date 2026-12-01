@@ -186,6 +186,170 @@ describe("analyzeBashCommand", () => {
     });
   });
 
+  describe("wrappers run the command they wrap", () => {
+    it.each([
+      "sudo rm -rf /tmp/x",
+      "env rm -rf src",
+      "env -i FOO=1 rm a.txt",
+      "command rm a.txt",
+      "nohup rm a.txt",
+      "nice -n 10 rm a.txt",
+      "timeout 5 rm a.txt",
+      "timeout -s KILL 5 rm a.txt",
+      "xargs rm < list",
+      "find . -name '*.tmp' | xargs -0 -n 1 rm",
+      "/bin/rm a.txt",
+      "sh -c 'rm a.txt'",
+      "bash -lc \"touch b.txt\"",
+      "eval rm a.txt",
+    ])("flags %j as mutating", (cmd) => {
+      expect(analyzeBashCommand(cmd).isMutating).toBe(true);
+    });
+
+    it.each([
+      "env",
+      "env FOO=1 ls",
+      "sudo ls /root",
+      "command -v node",
+      "xargs",
+      "ls | xargs echo",
+      "xargs -n 1 grep foo",
+      "sh -c 'ls && git status'",
+      "timeout 5 cat a.txt",
+    ])("keeps %j read-only", (cmd) => {
+      const result = analyzeBashCommand(cmd);
+      expect(result.isMutating).toBe(false);
+      expect(result.isReadOnly).toBe(true);
+    });
+
+    it("reports paths from the wrapped command", () => {
+      expect(analyzeBashCommand("sudo rm -rf build").referencedPaths).toContain("build");
+    });
+
+    it("does not treat a shell running a script file as read-only", () => {
+      expect(analyzeBashCommand("bash deploy.sh").isReadOnly).toBe(false);
+    });
+  });
+
+  describe("git subcommands", () => {
+    it.each([
+      "git branch -D main",
+      "git branch --delete feature",
+      "git branch new-feature",
+      "git branch -m old new",
+      "git tag v1.0",
+      "git tag -d v1.0",
+      "git remote add origin url",
+      "git remote remove origin",
+      "git config user.name Someone",
+      "git config --unset user.name",
+      "git config set user.name x",
+      "git stash",
+      "git stash pop",
+      "git fetch",
+      "git push --force",
+      "git reflog expire --all",
+      "git -C sub add .",
+      "git -c core.pager=cat commit -m x",
+      "git worktree add ../wt",
+    ])("flags %j as mutating", (cmd) => {
+      expect(analyzeBashCommand(cmd).isMutating).toBe(true);
+    });
+
+    it.each([
+      "git",
+      "git --version",
+      "git branch",
+      "git branch -a",
+      "git branch -vv",
+      "git branch --list 'feat/*'",
+      "git branch --contains abc123",
+      "git branch --show-current",
+      "git tag",
+      "git tag -l 'v*'",
+      "git remote",
+      "git remote -v",
+      "git remote get-url origin",
+      "git config user.name",
+      "git config --get user.name",
+      "git config --list",
+      "git config get user.name",
+      "git stash list",
+      "git stash show -p",
+      "git worktree list",
+      "git reflog",
+      "git grep foo",
+      "git blame src/a.ts",
+      "git -C sub status",
+      "git --no-pager log -5",
+    ])("keeps %j read-only", (cmd) => {
+      expect(analyzeBashCommand(cmd).isReadOnly).toBe(true);
+    });
+
+    it("reports paths for git checkout", () => {
+      expect(analyzeBashCommand("git checkout -- src/a.ts").referencedPaths).toContain("src/a.ts");
+    });
+  });
+
+  describe("argument-dependent tools", () => {
+    it.each([
+      ["find . -delete", "."],
+      ["find build -name '*.o' -delete", "build"],
+      ["find . -name '*.tmp' -exec rm {} \\;", undefined],
+      ["find . -execdir mv {} {}.bak +", undefined],
+      ["find . -fprint out.txt", undefined],
+      ["curl -o out.bin http://x", "out.bin"],
+      ["curl --output=out.bin http://x", "out.bin"],
+      ["curl -O http://x/file.tgz", undefined],
+      ["curl -fsSLo out.sh http://x", "out.sh"],
+      ["curl -fsSLO http://x/a.sh", undefined],
+      ["wget http://x/file", undefined],
+      ["wget -O out.html http://x", "out.html"],
+      ["awk '{ system(\"rm \" $1) }' list", undefined],
+      ["awk '{ print $1 > \"out.txt\" }' in.txt", undefined],
+      ["awk '{ print | \"sh\" }' in.txt", undefined],
+      ["gawk -i inplace '{print}' f.txt", "f.txt"],
+      ["awk -f prog.awk in.txt", undefined],
+      ["sed -i 's/a/b/' f.txt", "f.txt"],
+      ["sed -Ei 's/a/b/' f.txt", "f.txt"],
+      ["sed -i.bak 's/a/b/' f.txt", "f.txt"],
+      ["sed -n 'w out.txt' in.txt", undefined],
+      ["sed 's/a/b/w out.txt' in.txt", undefined],
+      ["sort -o sorted.txt in.txt", "sorted.txt"],
+      ["uniq in.txt out.txt", "out.txt"],
+      ["yq -i '.a = 1' f.yaml", "f.yaml"],
+      ["npm audit fix", undefined],
+    ])("flags %j as mutating", (cmd, path) => {
+      const result = analyzeBashCommand(cmd);
+      expect(result.isMutating).toBe(true);
+      if (path) expect(result.referencedPaths).toContain(path);
+    });
+
+    it.each([
+      "find . -name '*.ts'",
+      "find . -type f -exec grep -l foo {} +",
+      "find . -print0",
+      "curl http://x",
+      "curl -fsSL http://x",
+      "curl -o /dev/null -w '%{http_code}' http://x",
+      "curl -o - http://x",
+      "wget --spider http://x",
+      "wget -qO- http://x",
+      "wget -O - http://x",
+      "awk '{ print $1 }' f.txt",
+      "awk -F: '$3 > 1000 { print $1 }' /etc/passwd",
+      "sed 's/a/b/' f.txt",
+      "sed -n '1,5p' f.txt",
+      "sed -e 's/a/b/' -e 's/c/d/' f.txt",
+      "sort -u f.txt",
+      "uniq -c f.txt",
+      "yq '.a' f.yaml",
+      "npm audit",
+    ])("keeps %j read-only", (cmd) => {
+      expect(analyzeBashCommand(cmd).isReadOnly).toBe(true);
+    });
+  });
+
   describe("unknown commands", () => {
     it("marks unknown commands as not mutating (conservative)", () => {
       const result = analyzeBashCommand("my-custom-script --arg");
