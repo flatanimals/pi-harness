@@ -1,0 +1,343 @@
+/**
+ * Minimal, quote-aware shell parsing helpers for best-effort command analysis.
+ *
+ * This is NOT a full POSIX shell parser. It does not expand variables, globs,
+ * aliases, or functions. It exists so the analyzers can look at every command
+ * in a line (`a && b; c | d`), not just the first word.
+ */
+
+/** Placeholder left where a command substitution was removed. Never looks like a path. */
+export const SUBST_PLACEHOLDER = "$__PI_SUBST__";
+
+/**
+ * Remove heredoc bodies (the data lines between `<<DELIM` and `DELIM`).
+ * The operator line itself is kept so redirects/commands on it are still analyzed.
+ */
+export function stripHeredocBodies(command: string): string {
+  const lines = command.split("\n");
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+    out.push(line);
+    i++;
+
+    for (const { delim, stripTabs } of findHeredocDelimiters(line)) {
+      while (i < lines.length) {
+        const body = lines[i]!;
+        i++;
+        const candidate = stripTabs ? body.replace(/^\t+/, "") : body;
+        if (candidate === delim) break;
+      }
+    }
+  }
+
+  return out.join("\n");
+}
+
+function findHeredocDelimiters(line: string): Array<{ delim: string; stripTabs: boolean }> {
+  const found: Array<{ delim: string; stripTabs: boolean }> = [];
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === "\\" && !inSingle) {
+      i++;
+      continue;
+    }
+    if (c === "'" && !inDouble) inSingle = !inSingle;
+    else if (c === '"' && !inSingle) inDouble = !inDouble;
+    else if (!inSingle && !inDouble && line.startsWith("<<<", i)) {
+      i += 2; // here-string, not a heredoc
+    } else if (!inSingle && !inDouble && c === "<" && line[i + 1] === "<") {
+      let j = i + 2;
+      let stripTabs = false;
+      if (line[j] === "-") {
+        stripTabs = true;
+        j++;
+      }
+      while (line[j] === " " || line[j] === "\t") j++;
+      let delim = "";
+      while (j < line.length && !/[\s;&|<>()]/.test(line[j]!)) {
+        const d = line[j]!;
+        if (d === "'" || d === '"') {
+          const close = line.indexOf(d, j + 1);
+          if (close === -1) break;
+          delim += line.slice(j + 1, close);
+          j = close + 1;
+          continue;
+        }
+        if (d === "\\") {
+          j++;
+          continue;
+        }
+        delim += d;
+        j++;
+      }
+      if (delim) found.push({ delim, stripTabs });
+      i = j - 1;
+    }
+  }
+
+  return found;
+}
+
+/**
+ * Pull out `$(...)`, backtick, `<(...)` and `>(...)` substitutions.
+ * Returns the outer command (with placeholders) and the inner commands,
+ * which callers should analyze recursively.
+ */
+export function extractSubstitutions(command: string): { outer: string; inner: string[] } {
+  const inner: string[] = [];
+  let outer = "";
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    const next = command[i + 1];
+
+    if (c === "\\" && !inSingle) {
+      outer += c + (next ?? "");
+      i++;
+      continue;
+    }
+    if (c === "'" && !inDouble) {
+      inSingle = !inSingle;
+      outer += c;
+      continue;
+    }
+    if (c === '"' && !inSingle) {
+      inDouble = !inDouble;
+      outer += c;
+      continue;
+    }
+    if (inSingle) {
+      outer += c;
+      continue;
+    }
+
+    // $(( arithmetic )) — leave alone
+    if (c === "$" && next === "(" && command[i + 2] === "(") {
+      const end = findClosingParen(command, i + 2);
+      outer += command.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+
+    const isDollarParen = c === "$" && next === "(";
+    const isProcSubst = !inDouble && (c === "<" || c === ">") && next === "(";
+    if (isDollarParen || isProcSubst) {
+      const end = findClosingParen(command, i + 1);
+      inner.push(command.slice(i + 2, end));
+      outer += SUBST_PLACEHOLDER;
+      i = end;
+      continue;
+    }
+
+    if (c === "`") {
+      let end = i + 1;
+      while (end < command.length && command[end] !== "`") {
+        if (command[end] === "\\") end++;
+        end++;
+      }
+      inner.push(command.slice(i + 1, end));
+      outer += SUBST_PLACEHOLDER;
+      i = end;
+      continue;
+    }
+
+    outer += c;
+  }
+
+  return { outer, inner };
+}
+
+/** Index of the `)` matching the `(` at openIndex (or end of string). */
+function findClosingParen(s: string, openIndex: number): number {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = openIndex; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === "\\" && !inSingle) {
+      i++;
+      continue;
+    }
+    if (c === "'" && !inDouble) inSingle = !inSingle;
+    else if (c === '"' && !inSingle) inDouble = !inDouble;
+    else if (!inSingle && !inDouble) {
+      if (c === "(") depth++;
+      else if (c === ")") {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+  }
+  return s.length - 1;
+}
+
+/**
+ * Split into simple commands on `;`, `&&`, `||`, `|`, `|&`, `&` and newlines,
+ * respecting quotes and escapes. `&` inside redirections (`2>&1`, `&>`, `>&2`)
+ * is not a separator.
+ */
+export function splitCommands(command: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  const src = command.replace(/\\\r?\n/g, " ");
+
+  const push = () => {
+    const trimmed = current.trim();
+    if (trimmed) segments.push(trimmed);
+    current = "";
+  };
+
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
+    const next = src[i + 1];
+    const prev = src[i - 1];
+
+    if (c === "\\" && !inSingle) {
+      current += c + (next ?? "");
+      i++;
+      continue;
+    }
+    if (c === "'" && !inDouble) {
+      inSingle = !inSingle;
+      current += c;
+      continue;
+    }
+    if (c === '"' && !inSingle) {
+      inDouble = !inDouble;
+      current += c;
+      continue;
+    }
+    if (inSingle || inDouble) {
+      current += c;
+      continue;
+    }
+
+    if (c === "&") {
+      // Part of a redirection: >&, <&, &>, &>>
+      if (prev === ">" || prev === "<" || next === ">") {
+        current += c;
+        continue;
+      }
+      if (next === "&") i++;
+      push();
+      continue;
+    }
+    if (c === "|") {
+      // >| is a clobbering redirect, not a pipe
+      if (prev === ">") {
+        current += c;
+        continue;
+      }
+      if (next === "|" || next === "&") i++;
+      push();
+      continue;
+    }
+    if (c === ";" || c === "\n") {
+      if (c === ";" && next === ";") i++;
+      push();
+      continue;
+    }
+
+    current += c;
+  }
+
+  push();
+  return segments;
+}
+
+/** Split a simple command into words, removing quotes and escapes. */
+export function tokenize(segment: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let inToken = false;
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < segment.length; i++) {
+    const c = segment[i]!;
+
+    if (inSingle) {
+      if (c === "'") inSingle = false;
+      else current += c;
+      continue;
+    }
+    if (c === "\\") {
+      const next = segment[i + 1];
+      if (next !== undefined) current += next;
+      inToken = true;
+      i++;
+      continue;
+    }
+    if (inDouble) {
+      if (c === '"') inDouble = false;
+      else current += c;
+      continue;
+    }
+    if (c === "'") {
+      inSingle = true;
+      inToken = true;
+      continue;
+    }
+    if (c === '"') {
+      inDouble = true;
+      inToken = true;
+      continue;
+    }
+    if (/\s/.test(c)) {
+      if (inToken) tokens.push(current);
+      current = "";
+      inToken = false;
+      continue;
+    }
+    current += c;
+    inToken = true;
+  }
+
+  if (inToken) tokens.push(current);
+  return tokens;
+}
+
+/** Shell grouping/keyword tokens that carry no command of their own. */
+const LEADING_KEYWORDS = new Set(["(", "{", "!", "then", "do", "else", "elif", "if", "while", "until", "time"]);
+const TRAILING_KEYWORDS = new Set([")", "}"]);
+
+/** Drop leading grouping/control keywords and trailing `)`/`}`; strip `(`/`)` glued to words. */
+export function stripShellKeywords(tokens: string[]): string[] {
+  let start = 0;
+  let end = tokens.length;
+  while (start < end) {
+    const t = tokens[start]!;
+    if (LEADING_KEYWORDS.has(t)) {
+      start++;
+    } else if (t.startsWith("(") && t.length > 1) {
+      tokens = [...tokens];
+      tokens[start] = t.slice(1);
+    } else {
+      break;
+    }
+  }
+  while (end > start && TRAILING_KEYWORDS.has(tokens[end - 1]!)) end--;
+  const out = tokens.slice(start, end);
+  if (out.length > 0) {
+    const last = out[out.length - 1]!;
+    if (last.endsWith(")") && !last.includes("(")) out[out.length - 1] = last.slice(0, -1);
+  }
+  return out.filter((t) => t !== "");
+}
+
+/** Leading `NAME=value` assignments before a command. */
+export function stripEnvAssignments(tokens: string[]): string[] {
+  let i = 0;
+  while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]!)) i++;
+  return tokens.slice(i);
+}

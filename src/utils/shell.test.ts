@@ -1,0 +1,125 @@
+import { describe, it, expect } from "vitest";
+import {
+  splitCommands,
+  tokenize,
+  extractSubstitutions,
+  stripHeredocBodies,
+  stripShellKeywords,
+  stripEnvAssignments,
+  SUBST_PLACEHOLDER,
+} from "./shell.js";
+
+describe("splitCommands", () => {
+  it("returns a single simple command unchanged", () => {
+    expect(splitCommands("ls -la")).toEqual(["ls -la"]);
+  });
+
+  it("splits on ; && || | & and newlines", () => {
+    expect(splitCommands("a; b && c || d | e & f\ng")).toEqual(["a", "b", "c", "d", "e", "f", "g"]);
+  });
+
+  it("splits on |& (pipe stderr)", () => {
+    expect(splitCommands("make |& tee log")).toEqual(["make", "tee log"]);
+  });
+
+  it("does not split inside quotes", () => {
+    expect(splitCommands(`echo "a; b && c" 'd | e'`)).toEqual([`echo "a; b && c" 'd | e'`]);
+  });
+
+  it("does not split on escaped separators", () => {
+    expect(splitCommands("find . -exec rm {} \\;")).toEqual(["find . -exec rm {} \\;"]);
+  });
+
+  it("keeps fd redirections intact", () => {
+    expect(splitCommands("npm test 2>&1")).toEqual(["npm test 2>&1"]);
+    expect(splitCommands("echo hi >&2")).toEqual(["echo hi >&2"]);
+    expect(splitCommands("cmd &> out.log")).toEqual(["cmd &> out.log"]);
+    expect(splitCommands("cmd >| out.log")).toEqual(["cmd >| out.log"]);
+  });
+
+  it("joins backslash-newline continuations", () => {
+    expect(splitCommands("rm \\\n  file.txt")).toEqual(["rm    file.txt"]);
+  });
+
+  it("drops empty segments", () => {
+    expect(splitCommands(" ; ;; a ;")).toEqual(["a"]);
+  });
+});
+
+describe("tokenize", () => {
+  it("splits on whitespace and removes quotes", () => {
+    expect(tokenize(`git commit -m "fix: a b" 'c d'`)).toEqual(["git", "commit", "-m", "fix: a b", "c d"]);
+  });
+
+  it("handles escapes outside single quotes", () => {
+    expect(tokenize("rm my\\ file.txt")).toEqual(["rm", "my file.txt"]);
+  });
+
+  it("keeps empty quoted strings as tokens", () => {
+    expect(tokenize(`echo ""`)).toEqual(["echo", ""]);
+  });
+});
+
+describe("extractSubstitutions", () => {
+  it("extracts $(...) and backticks", () => {
+    const { outer, inner } = extractSubstitutions("echo $(rm -rf x) `touch y`");
+    expect(inner).toEqual(["rm -rf x", "touch y"]);
+    expect(outer).toBe(`echo ${SUBST_PLACEHOLDER} ${SUBST_PLACEHOLDER}`);
+  });
+
+  it("extracts substitutions inside double quotes", () => {
+    expect(extractSubstitutions(`echo "$(rm x)"`).inner).toEqual(["rm x"]);
+  });
+
+  it("ignores substitutions inside single quotes", () => {
+    expect(extractSubstitutions(`echo '$(rm x)'`).inner).toEqual([]);
+  });
+
+  it("handles nested parentheses", () => {
+    expect(extractSubstitutions("echo $(cat $(ls))").inner).toEqual(["cat $(ls)"]);
+  });
+
+  it("extracts process substitution", () => {
+    expect(extractSubstitutions("diff <(ls a) <(ls b)").inner).toEqual(["ls a", "ls b"]);
+  });
+
+  it("leaves arithmetic expansion alone", () => {
+    const { outer, inner } = extractSubstitutions("echo $((1 + 2))");
+    expect(inner).toEqual([]);
+    expect(outer).toBe("echo $((1 + 2))");
+  });
+});
+
+describe("stripHeredocBodies", () => {
+  it("removes the body and terminator", () => {
+    const cmd = "cat > f.txt <<EOF\nline > 1\nrm -rf /\nEOF\nls";
+    expect(stripHeredocBodies(cmd)).toBe("cat > f.txt <<EOF\nls");
+  });
+
+  it("supports quoted delimiters and <<- tab stripping", () => {
+    expect(stripHeredocBodies("cat <<'END'\nbody\nEND")).toBe("cat <<'END'");
+    expect(stripHeredocBodies("cat <<-END\n\tbody\n\tEND\nls")).toBe("cat <<-END\nls");
+  });
+
+  it("does not treat here-strings as heredocs", () => {
+    expect(stripHeredocBodies("grep x <<< 'abc'\nls")).toBe("grep x <<< 'abc'\nls");
+  });
+
+  it("ignores << inside quotes", () => {
+    expect(stripHeredocBodies(`echo "<<EOF"\nls`)).toBe(`echo "<<EOF"\nls`);
+  });
+});
+
+describe("stripShellKeywords / stripEnvAssignments", () => {
+  it("strips grouping and control keywords", () => {
+    expect(stripShellKeywords(["(", "cd", "x"])).toEqual(["cd", "x"]);
+    expect(stripShellKeywords(["(cd", "x"])).toEqual(["cd", "x"]);
+    expect(stripShellKeywords(["rm", "y)"])).toEqual(["rm", "y"]);
+    expect(stripShellKeywords(["do", "rm", "$f"])).toEqual(["rm", "$f"]);
+    expect(stripShellKeywords(["{", "ls", "}"])).toEqual(["ls"]);
+  });
+
+  it("strips leading env assignments only", () => {
+    expect(stripEnvAssignments(["A=1", "B=2", "rm", "C=3"])).toEqual(["rm", "C=3"]);
+  });
+});

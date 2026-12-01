@@ -10,6 +10,15 @@
  * This is a conservative best-effort defense, not a security boundary.
  */
 
+import {
+  extractSubstitutions,
+  splitCommands,
+  stripEnvAssignments,
+  stripHeredocBodies,
+  stripShellKeywords,
+  tokenize,
+} from "./shell.js";
+
 const READ_ONLY_COMMANDS = new Set([
   "cat",
   "head",
@@ -201,28 +210,82 @@ export interface BashAnalysis {
   reason?: string;
 }
 
-export function analyzeBashCommand(command: string): BashAnalysis {
-  const trimmed = command.trim();
+interface SegmentAnalysis {
+  isMutating: boolean;
+  isReadOnly: boolean;
+  referencedPaths: string[];
+  reason?: string;
+}
 
-  if (!trimmed) {
+/**
+ * Analyze every simple command in `command` (chains, pipes, subshells,
+ * command substitutions). The whole line is read-only only if every part is,
+ * and mutating if any part is.
+ */
+export function analyzeBashCommand(command: string): BashAnalysis {
+  const segments = collectSegments(command);
+
+  if (segments.length === 0) {
     return { isMutating: false, isReadOnly: true, referencedPaths: [] };
   }
 
-  if (hasRedirect(trimmed)) {
-    const paths = extractPathsFromRedirect(trimmed);
+  const results = segments.map(analyzeSegment);
+  const mutating = results.filter((r) => r.isMutating);
+  const nonReadOnly = results.filter((r) => !r.isReadOnly);
+
+  if (mutating.length > 0) {
     return {
       isMutating: true,
       isReadOnly: false,
-      referencedPaths: paths,
+      referencedPaths: unique(mutating.flatMap((r) => r.referencedPaths)),
+      reason: unique(mutating.map((r) => r.reason ?? "")).filter(Boolean).join("; "),
+    };
+  }
+
+  if (nonReadOnly.length > 0) {
+    const reason = nonReadOnly[0]!.reason;
+    return {
+      isMutating: false,
+      isReadOnly: false,
+      referencedPaths: unique(nonReadOnly.flatMap((r) => r.referencedPaths)),
+      ...(reason ? { reason } : {}),
+    };
+  }
+
+  return { isMutating: false, isReadOnly: true, referencedPaths: [] };
+}
+
+/** Flatten a command line into simple commands, including substitutions. */
+function collectSegments(command: string): string[] {
+  const { outer, inner } = extractSubstitutions(stripHeredocBodies(command));
+  const segments = splitCommands(outer);
+  for (const sub of inner) {
+    segments.push(...collectSegments(sub));
+  }
+  return segments;
+}
+
+function analyzeSegment(segment: string): SegmentAnalysis {
+  if (hasRedirect(segment)) {
+    return {
+      isMutating: true,
+      isReadOnly: false,
+      referencedPaths: extractPathsFromRedirect(segment),
       reason: "output redirection",
     };
   }
 
-  const firstWord = getFirstCommand(trimmed);
+  const tokens = stripEnvAssignments(stripShellKeywords(tokenize(segment)));
+  if (tokens.length === 0) {
+    return { isMutating: false, isReadOnly: true, referencedPaths: [] };
+  }
+
+  const firstWord = tokens[0]!;
+  const joined = tokens.join(" ");
 
   for (const readCmd of READ_ONLY_COMMANDS) {
     if (readCmd.includes(" ")) {
-      if (trimmed.startsWith(readCmd + " ") || trimmed === readCmd) {
+      if (joined.startsWith(readCmd + " ") || joined === readCmd) {
         return { isMutating: false, isReadOnly: true, referencedPaths: [] };
       }
     } else if (firstWord === readCmd) {
@@ -231,30 +294,24 @@ export function analyzeBashCommand(command: string): BashAnalysis {
   }
 
   for (const mutCmd of MUTATING_COMMANDS) {
-    if (mutCmd.includes(" ")) {
-      if (trimmed.startsWith(mutCmd + " ") || trimmed === mutCmd) {
-        return {
-          isMutating: true,
-          isReadOnly: false,
-          referencedPaths: extractPaths(trimmed),
-          reason: `mutating command: ${mutCmd}`,
-        };
-      }
-    } else if (firstWord === mutCmd) {
+    const matches = mutCmd.includes(" ")
+      ? joined.startsWith(mutCmd + " ") || joined === mutCmd
+      : firstWord === mutCmd;
+    if (matches) {
       return {
         isMutating: true,
         isReadOnly: false,
-        referencedPaths: extractPaths(trimmed),
+        referencedPaths: extractPaths(tokens),
         reason: `mutating command: ${mutCmd}`,
       };
     }
   }
 
-  if (isSedInPlace(trimmed)) {
+  if (isSedInPlace(tokens)) {
     return {
       isMutating: true,
       isReadOnly: false,
-      referencedPaths: extractPaths(trimmed),
+      referencedPaths: extractPaths(tokens),
       reason: "sed in-place edit",
     };
   }
@@ -262,9 +319,13 @@ export function analyzeBashCommand(command: string): BashAnalysis {
   return {
     isMutating: false,
     isReadOnly: false,
-    referencedPaths: extractPaths(trimmed),
+    referencedPaths: extractPaths(tokens),
     reason: "unknown command (conservative: not blocked)",
   };
+}
+
+function unique<T>(items: T[]): T[] {
+  return [...new Set(items)];
 }
 
 function hasRedirect(cmd: string): boolean {
@@ -279,29 +340,13 @@ function removeQuotedStrings(s: string): string {
     .replace(/`[^`]*`/g, "``");
 }
 
-function getFirstCommand(cmd: string): string {
-  const parts = cmd.split(/[\s;|&]+/);
-  return parts[0] ?? "";
+function isSedInPlace(tokens: string[]): boolean {
+  if (tokens[0] !== "sed") return false;
+  return tokens.slice(1).some((t) => /^-i/.test(t) || t.startsWith("--in-place"));
 }
 
-function isSedInPlace(cmd: string): boolean {
-  const sedMatch = cmd.match(/^sed\s+(.+)/);
-  if (!sedMatch) return false;
-  const args = sedMatch[1] ?? "";
-  return /-i\b/.test(args) || /--in-place/.test(args);
-}
-
-function extractPaths(cmd: string): string[] {
-  const paths: string[] = [];
-  const tokens = tokenize(cmd);
-
-  for (const token of tokens) {
-    if (looksLikePath(token)) {
-      paths.push(normalizePath(token));
-    }
-  }
-
-  return [...new Set(paths)];
+function extractPaths(tokens: string[]): string[] {
+  return unique(tokens.slice(1).filter(looksLikePath).map(normalizePath));
 }
 
 function extractPathsFromRedirect(cmd: string): string[] {
@@ -315,42 +360,15 @@ function extractPathsFromRedirect(cmd: string): string[] {
     }
   }
 
-  return [...new Set(paths)];
-}
-
-function tokenize(cmd: string): string[] {
-  const tokens: string[] = [];
-  let current = "";
-  let inSingle = false;
-  let inDouble = false;
-
-  for (let i = 0; i < cmd.length; i++) {
-    const c = cmd[i]!;
-
-    if (c === "'" && !inDouble) {
-      inSingle = !inSingle;
-      current += c;
-    } else if (c === '"' && !inSingle) {
-      inDouble = !inDouble;
-      current += c;
-    } else if (/\s/.test(c) && !inSingle && !inDouble) {
-      if (current) {
-        tokens.push(current);
-        current = "";
-      }
-    } else {
-      current += c;
-    }
-  }
-
-  if (current) tokens.push(current);
-  return tokens;
+  return unique(paths);
 }
 
 function looksLikePath(s: string): boolean {
   const cleaned = s.replace(/^["']|["']$/g, "");
 
+  if (!cleaned) return false;
   if (cleaned.startsWith("-")) return false;
+  if (cleaned.startsWith("$")) return false;
   if (/^[a-z]+:\/\//i.test(cleaned)) return false;
 
   if (cleaned.startsWith("/")) return true;

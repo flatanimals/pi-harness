@@ -139,6 +139,53 @@ describe("analyzeBashCommand", () => {
     });
   });
 
+  describe("chained and compound commands", () => {
+    it.each([
+      ["ls && rm -rf src", "src"],
+      ["cat x; git push --force", undefined],
+      ["git status || rm file.txt", "file.txt"],
+      ["ls | xargs echo; touch new.txt", "new.txt"],
+      ["ls\nrm old.txt", "old.txt"],
+      ["ls & rm bg.txt", "bg.txt"],
+      ["(cd src && rm a.ts)", "a.ts"],
+      ["{ ls; rm b.ts; }", "b.ts"],
+      ["for f in *.ts; do rm $f; done", undefined],
+      ["echo $(rm -rf build)", "build"],
+      ["echo `touch y.txt`", "y.txt"],
+      ["FOO=1 rm z.txt", "z.txt"],
+    ])("flags %j as mutating", (cmd, path) => {
+      const result = analyzeBashCommand(cmd);
+      expect(result.isMutating).toBe(true);
+      expect(result.isReadOnly).toBe(false);
+      if (path) expect(result.referencedPaths).toContain(path);
+    });
+
+    it("treats a chain of read-only commands as read-only", () => {
+      const result = analyzeBashCommand("git status && git diff | grep foo; ls -la");
+      expect(result.isReadOnly).toBe(true);
+      expect(result.isMutating).toBe(false);
+    });
+
+    it("only reports paths from the mutating parts", () => {
+      const result = analyzeBashCommand("cat secret.txt && rm other.txt");
+      expect(result.referencedPaths).toEqual(["other.txt"]);
+    });
+
+    it("ignores separators inside quotes", () => {
+      const result = analyzeBashCommand(`grep "a; rm -rf b" file.txt`);
+      expect(result.isReadOnly).toBe(true);
+    });
+
+    it("ignores heredoc bodies", () => {
+      const result = analyzeBashCommand("cat <<EOF\nrm -rf /\nEOF");
+      expect(result.isReadOnly).toBe(true);
+    });
+
+    it("treats an empty command as read-only", () => {
+      expect(analyzeBashCommand("   ").isReadOnly).toBe(true);
+    });
+  });
+
   describe("unknown commands", () => {
     it("marks unknown commands as not mutating (conservative)", () => {
       const result = analyzeBashCommand("my-custom-script --arg");
