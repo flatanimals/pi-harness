@@ -1,0 +1,37 @@
+/**
+ * Events the harness extensions emit on `pi.events` so run-log (or any other
+ * extension) can record what happened without sharing module state.
+ */
+
+export const HARNESS_EVENTS = {
+  approval: "pi-harness:approval",
+  check: "pi-harness:check",
+  block: "pi-harness:block",
+} as const;
+
+export interface ApprovalEvent {
+  tool: string;
+  /** File path for write/edit, command for bash. */
+  target: string;
+  decision: "approved" | "rejected" | "aborted" | "blocked-headless";
+}
+
+export interface CheckEvent {
+  component: string;
+  checkType: "test" | "lint" | "typecheck";
+  success: boolean;
+}
+
+export interface BlockEvent {
+  source: "protected-paths" | "secret-scan";
+  tool: string;
+  /** File path for write/edit, command for bash. */
+  target: string;
+  reason: string;
+}
+
+/** Minimal shape of pi.events used here (keeps tests simple). */
+export interface HarnessEventBus {
+  emit(channel: string, data: unknown): void;
+  on(channel: string, handler: (data: unknown) => void): () => void;
+}

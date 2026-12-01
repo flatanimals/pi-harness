@@ -14,6 +14,7 @@ type EventHandler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
 interface MockExtensionAPI {
   handlers: Map<string, EventHandler>;
+  events: { emit: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn> };
   commands: Map<string, { description: string; handler: (args: unknown[], ctx: unknown) => Promise<void> }>;
   on: (event: string, handler: EventHandler) => void;
   registerCommand: (name: string, config: { description: string; handler: (args: unknown[], ctx: unknown) => Promise<void> }) => void;
@@ -26,6 +27,7 @@ function createMockApi(): MockExtensionAPI {
   return {
     handlers,
     commands,
+    events: { emit: vi.fn(), on: vi.fn() },
     on(event: string, handler: EventHandler) {
       handlers.set(event, handler);
     },
@@ -444,6 +446,50 @@ describe("approval-gate extension", () => {
       process.chdir(tempDir);
       cleanupTempDir(elsewhere);
     }
+  });
+
+  it.each([
+    ["Approve this run", "approved"],
+    ["Reject with feedback", "rejected"],
+    ["Abort", "aborted"],
+  ])("reports the %j decision on pi.events", async (choice, decision) => {
+    setupHarnessConfig(tempDir, { mode: "required" });
+
+    const { default: approvalGate } = await import("./approval-gate.js");
+    const api = createMockApi();
+    approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
+    await api.handlers.get("agent_start")!({}, {});
+
+    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn().mockResolvedValue(choice), editor: vi.fn().mockResolvedValue("note") } };
+    await api.handlers.get("tool_call")!({ toolName: "write", input: { path: "src/a.ts", content: "x" } }, ctx);
+
+    expect(api.events.emit).toHaveBeenCalledWith("pi-harness:approval", { tool: "write", target: "src/a.ts", decision });
+  });
+
+  it("reports headless blocks for bash on pi.events", async () => {
+    setupHarnessConfig(tempDir, { mode: "required" });
+
+    const { default: approvalGate } = await import("./approval-gate.js");
+    const api = createMockApi();
+    approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
+    await api.handlers.get("agent_start")!({}, {});
+
+    await api.handlers.get("tool_call")!({ toolName: "bash", input: { command: "rm a.txt" } }, { cwd: tempDir, hasUI: false, ui: {} });
+
+    expect(api.events.emit).toHaveBeenCalledWith("pi-harness:approval", { tool: "bash", target: "rm a.txt", decision: "blocked-headless" });
+  });
+
+  it("emits nothing when no decision is needed", async () => {
+    setupHarnessConfig(tempDir, { mode: "required" });
+
+    const { default: approvalGate } = await import("./approval-gate.js");
+    const api = createMockApi();
+    approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
+    await api.handlers.get("agent_start")!({}, {});
+
+    await api.handlers.get("tool_call")!({ toolName: "bash", input: { command: "ls" } }, { cwd: tempDir, hasUI: true, ui: {} });
+
+    expect(api.events.emit).not.toHaveBeenCalled();
   });
 
   it("resets approval state on agent_start", async () => {

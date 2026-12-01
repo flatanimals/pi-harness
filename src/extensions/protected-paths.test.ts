@@ -9,11 +9,11 @@ type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
 function setup(repo: string) {
   const handlers = new Map<string, Handler>();
-  const api = { on: (name: string, h: Handler) => handlers.set(name, h) };
+  const api = { on: (name: string, h: Handler) => handlers.set(name, h), events: { emit: vi.fn(), on: vi.fn() } };
   protectedPaths(api as unknown as Parameters<typeof protectedPaths>[0]);
   const ctx = { cwd: repo, hasUI: true, ui: { notify: vi.fn() } };
   const call = (toolName: string, input: Record<string, unknown>) => handlers.get("tool_call")!({ toolName, input }, ctx);
-  return { call, ctx };
+  return { call, ctx, events: api.events };
 }
 
 describe("protected-paths extension", () => {
@@ -57,6 +57,21 @@ describe("protected-paths extension", () => {
     it.each(["src/index.ts", ".env.example", ".gitignore", "docs/schema.rb"])("allows %s", async (path) => {
       const { call } = setup(repo);
       expect(await call("write", { path, content: "x" })).toBeUndefined();
+    });
+
+    it("reports blocks on pi.events", async () => {
+      const { call, events } = setup(repo);
+      await call("write", { path: ".env", content: "x" });
+      expect(events.emit).toHaveBeenCalledWith(
+        "pi-harness:block",
+        expect.objectContaining({ source: "protected-paths", tool: "write", target: ".env" })
+      );
+    });
+
+    it("emits nothing for allowed writes", async () => {
+      const { call, events } = setup(repo);
+      await call("write", { path: "src/a.ts", content: "x" });
+      expect(events.emit).not.toHaveBeenCalled();
     });
 
     it("ignores other tools", async () => {

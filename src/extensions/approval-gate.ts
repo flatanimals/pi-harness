@@ -22,6 +22,7 @@ import { getConfig } from "../config/loader.js";
 import { isPathExempt } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
+import { HARNESS_EVENTS, type ApprovalEvent } from "./events.js";
 
 /** True when `command` is exactly one of the test/lint/typecheck commands in harness.json. */
 export function isConfiguredCheckCommand(command: string, config: HarnessConfigWithDefaults): boolean {
@@ -35,6 +36,11 @@ export function isConfiguredCheckCommand(command: string, config: HarnessConfigW
 export default function approvalGate(pi: ExtensionAPI): void {
   let approved = false;
   let lastPlan = "";
+
+  const report = (tool: string, target: string, decision: ApprovalEvent["decision"]) => {
+    const payload: ApprovalEvent = { tool, target, decision };
+    pi.events.emit(HARNESS_EVENTS.approval, payload);
+  };
 
   pi.on("agent_start", async () => {
     approved = false;
@@ -82,6 +88,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
       }
 
       if (!ctx.hasUI) {
+        report("bash", command, "blocked-headless");
         return {
           block: true,
           reason: `Approval gate: mutating bash command blocked in headless mode (${analysis.reason}). Re-run interactively or set approval.mode to 'off'.`,
@@ -95,17 +102,20 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
       if (choice === "Approve this run") {
         approved = true;
+        report("bash", command, "approved");
         return undefined;
       }
 
       if (choice === "Reject with feedback") {
         const note = await ctx.ui.editor("Tell the agent what to change:", "");
+        report("bash", command, "rejected");
         return {
           block: true,
           reason: `User rejected the command. Feedback: ${note ?? "(none)"}. Revise and ask again.`,
         };
       }
 
+      report("bash", command, "aborted");
       return { block: true, reason: "User aborted.", terminate: true };
     }
 
@@ -118,6 +128,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
     }
 
     if (!ctx.hasUI) {
+      report(event.toolName, path, "blocked-headless");
       return {
         block: true,
         reason:
@@ -147,17 +158,20 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
     if (choice === "Approve this run") {
       approved = true;
+      report(event.toolName, path, "approved");
       return undefined;
     }
 
     if (choice === "Reject with feedback") {
       const note = await ctx.ui.editor("Tell the agent what to change in its plan:", "");
+      report(event.toolName, path, "rejected");
       return {
         block: true,
         reason: `User rejected the change. Feedback: ${note ?? "(none)"}. Revise the plan and ask again.`,
       };
     }
 
+    report(event.toolName, path, "aborted");
     return { block: true, reason: "User aborted.", terminate: true };
   });
 

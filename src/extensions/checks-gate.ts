@@ -14,6 +14,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getConfig } from "../config/loader.js";
 import { getComponentsWithChecks, matchGlob } from "../utils/component-matcher.js";
 import type { Component } from "../config/types.js";
+import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
+import { HARNESS_EVENTS, type CheckEvent } from "./events.js";
 
 interface CheckResult {
   component: string;
@@ -62,6 +64,8 @@ export default function checksGate(pi: ExtensionAPI): void {
     for (const component of components) {
       const results = await runComponentChecks(pi, ctx.cwd, component, config.checks.defaultTimeout);
       for (const result of results) {
+        const payload: CheckEvent = { component: result.component, checkType: result.checkType, success: result.success };
+        pi.events.emit(HARNESS_EVENTS.check, payload);
         if (!result.success) {
           failures.push(`${result.component} ${result.checkType} failed:\n${result.output.slice(-3000)}`);
         }
@@ -101,36 +105,8 @@ export default function checksGate(pi: ExtensionAPI): void {
 }
 
 async function getGitStatus(pi: ExtensionAPI, cwd: string): Promise<Set<string>> {
-  const result = await pi.exec("git", ["status", "--porcelain=v1", "-z", "-uall"], { cwd });
-  const files = new Set<string>();
-
-  if (result.code !== 0) {
-    return files;
-  }
-
-  const entries = result.stdout.split("\0").filter(Boolean);
-
-  for (const entry of entries) {
-    if (entry.length < 4) continue;
-
-    const statusCode = entry.slice(0, 2);
-    let filePath = entry.slice(3);
-
-    if (statusCode.startsWith("R") || statusCode.startsWith("C")) {
-      const arrowIndex = filePath.indexOf(" -> ");
-      if (arrowIndex !== -1) {
-        filePath = filePath.slice(arrowIndex + 4);
-      }
-    }
-
-    if (filePath.startsWith('"') && filePath.endsWith('"')) {
-      filePath = JSON.parse(filePath) as string;
-    }
-
-    files.add(filePath);
-  }
-
-  return files;
+  const result = await pi.exec("git", GIT_STATUS_ARGS, { cwd });
+  return new Set(result.code === 0 ? parsePorcelainZ(result.stdout) : []);
 }
 
 function isInPlanDir(file: string, planDir: string): boolean {
