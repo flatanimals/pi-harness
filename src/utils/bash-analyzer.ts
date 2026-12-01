@@ -10,6 +10,7 @@
  * This is a conservative best-effort defense, not a security boundary.
  */
 
+import { posix } from "node:path";
 import {
   extractSubstitutions,
   parseRedirects,
@@ -241,7 +242,31 @@ export function analyzeBashCommand(command: string): BashAnalysis {
     return { ...READ_ONLY };
   }
 
-  return combine(segments.map(analyzeSegment));
+  // Track simple `cd DIR` / `pushd DIR` so later relative paths resolve against it
+  let dir = "";
+  const results: SegmentAnalysis[] = [];
+  for (const segment of segments) {
+    const result = analyzeSegment(segment);
+    results.push(dir ? { ...result, referencedPaths: result.referencedPaths.map((p) => resolveAgainst(dir, p)) } : result);
+    const next = cdTarget(segment);
+    if (next !== null) dir = next === "" ? "" : resolveAgainst(dir, next);
+  }
+
+  return combine(results);
+}
+
+/** Directory a `cd`/`pushd` segment changes to; "" for unknown targets; null if not a cd. */
+function cdTarget(segment: string): string | null {
+  const tokens = stripShellKeywords(tokenize(segment));
+  if (tokens[0] !== "cd" && tokens[0] !== "pushd") return null;
+  const target = tokens.slice(1).find((t) => !t.startsWith("-"));
+  if (!target || target.startsWith("$") || target.startsWith("~")) return "";
+  return target;
+}
+
+function resolveAgainst(dir: string, p: string): string {
+  if (!dir || p.startsWith("/")) return p;
+  return normalizePath(posix.normalize(posix.join(dir, p)));
 }
 
 function combine(results: SegmentAnalysis[]): BashAnalysis {
@@ -752,19 +777,9 @@ export function pathReferencedInCommand(command: string, protectedPath: string):
     return false;
   }
 
-  for (const refPath of analysis.referencedPaths) {
-    if (pathMatches(refPath, protectedPath)) {
-      return true;
-    }
-  }
-
-  const cmdLower = command.toLowerCase();
-  const pathLower = protectedPath.toLowerCase();
-  if (cmdLower.includes(pathLower.replace(/\/$/, ""))) {
-    return true;
-  }
-
-  return false;
+  // Only parsed path arguments count. A substring match on the raw command
+  // would block e.g. `git add .gitignore` for the protected path `.git/`.
+  return analysis.referencedPaths.some((refPath) => pathMatches(refPath, protectedPath));
 }
 
 function pathMatches(referencedPath: string, protectedPattern: string): boolean {

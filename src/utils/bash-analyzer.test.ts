@@ -177,7 +177,7 @@ describe("analyzeBashCommand", () => {
       ["ls | xargs echo; touch new.txt", "new.txt"],
       ["ls\nrm old.txt", "old.txt"],
       ["ls & rm bg.txt", "bg.txt"],
-      ["(cd src && rm a.ts)", "a.ts"],
+      ["(cd src && rm a.ts)", "src/a.ts"],
       ["{ ls; rm b.ts; }", "b.ts"],
       ["for f in *.ts; do rm $f; done", undefined],
       ["echo $(rm -rf build)", "build"],
@@ -449,5 +449,33 @@ describe("pathReferencedInCommand", () => {
 
   it("matches git checkout targeting file", () => {
     expect(pathReferencedInCommand("git checkout -- .env", ".env")).toBe(true);
+  });
+
+  it.each([
+    ["rm -rf .git", ".git/"],
+    ["mv a.txt .env", ".env"],
+    ["cp x node_modules/foo/index.js", "node_modules/"],
+    ["sh -c 'rm .env'", ".env"],
+    ["ls && rm -rf .git/hooks", ".git/"],
+    ["cd .git && rm config", ".git/"],
+    ["cd .git; cd hooks; rm pre-commit", ".git/"],
+    ["pushd node_modules && rm -rf lodash", "node_modules/"],
+    ["echo x >> .env", ".env"],
+  ])("blocks %j for %j", (cmd, prot) => {
+    expect(pathReferencedInCommand(cmd, prot)).toBe(true);
+  });
+
+  it.each([
+    ["git add .gitignore", ".git/"],
+    ["git commit -m \"fix .github ci\"", ".git/"],
+    ["git commit -m \"remove .env handling\"", ".env"],
+    ["touch .gitignore", ".git/"],
+    ["rm .env.local.bak.txt", ".env"],
+    ["npm install --save-dev env-cmd", ".env"],
+    ["ls node_modules 2>&1", "node_modules/"],
+    ["cd src && rm config", ".git/"],
+    ["cd .git && cd .. && rm config", ".git/"],
+  ])("does not block %j for %j", (cmd, prot) => {
+    expect(pathReferencedInCommand(cmd, prot)).toBe(false);
   });
 });
