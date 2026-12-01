@@ -8,10 +8,14 @@ pi-harness provides a reusable foundation for running Pi in production codebases
 
 - **Approval gate**: Human-in-the-loop for code changes (plan writes are always allowed)
 - **Protected paths**: Block writes to sensitive files (.env, secrets, lockfiles)
+- **Secret scan**: Hard gate against writing, committing or pushing credentials
 - **Checks gate**: Run tests/lint/typecheck before the agent settles; retry on failure
 - **Run logging**: Audit trail of agent runs, decisions, and outcomes
+- **Usage meter**: Token/cost accounting with JSONL, summary, OTLP and Prometheus sinks
 - **Generic prompts**: /plan, /build, /verify, /review, /ship
-- **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff
+- **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff, secret-hygiene
+
+Requires Pi (`@earendil-works/pi-coding-agent`) 1.1.0 or newer.
 
 ## Quickstart
 
@@ -35,7 +39,8 @@ pi -e git:github.com/flatanimals/pi-harness
 
 ```bash
 git clone https://github.com/flatanimals/pi-harness.git
-# Copy extensions/, skills/, prompts/ to your project's .pi/
+# Load the extension directly, or copy skills/ and prompts/ into your project's .pi/
+pi -e ./pi-harness/src/extensions/index.ts
 ```
 
 ### Configure your project
@@ -106,6 +111,22 @@ Path patterns that the agent must never write to.
 
 Default protected paths (always included): `.env`, `.git/`, `node_modules/`
 
+Matching follows gitignore-like rules. Paths are resolved against the session
+working directory (absolute paths, `./`, `..` and symlinks all resolve to the
+same repo-relative path) before matching:
+
+- A pattern without a `/` (other than a trailing one) matches a whole path
+  component at any depth: `.env` matches `.env` and `app/.env`, but not
+  `.env.example` or `.envrc`; `*.lock` matches `yarn.lock` and
+  `packages/a/Gemfile.lock`; `node_modules/` matches nested `node_modules`.
+- A pattern containing a `/` is anchored to the repo root and covers
+  everything inside a matching directory: `db/schema.rb`, `config/secrets/**`,
+  `/build`.
+
+Bash commands are checked too (best effort): every command in a chain,
+pipeline, subshell or `$(...)` is analyzed, wrappers such as `sudo`, `env`,
+`xargs` and `sh -c` are unwrapped, and simple `cd` targets are followed.
+
 ### planDir
 
 Directory for plan documents. Defaults to `docs/plans`.
@@ -131,9 +152,24 @@ Controls the approval gate for code changes.
 }
 ```
 
-- `mode: "required"`: First code edit is held until user approves (default)
+- `mode: "required"`: The first change of each task is held until the user approves (default).
+  A task is one prompt, including any retries and checks-gate continuations until the agent settles.
 - `mode: "off"`: No approval required
-- `exemptPaths`: Glob patterns that don't require approval (planDir is auto-added)
+- `exemptPaths`: Patterns (same rules as `protectedPaths`) that don't require approval.
+  `planDir` (default `docs/plans`) is always added.
+
+What needs approval:
+
+- `write`/`edit` to a non-exempt path.
+- Bash commands that may change files. Read-only commands (`ls`, `cat`, `grep`,
+  `git status/diff/log`, `find` without `-delete`/`-exec`, ...) pass. Commands
+  the analyzer does not recognize (`python script.py`, `node -e`, `./deploy.sh`)
+  are treated as mutating, because a gate that is unsure should ask.
+- Bash commands that exactly match a component's configured `test`, `lint` or
+  `typecheck` command pass without approval (chained variants do not).
+
+Protected-path and secret-scan blocks run before the approval prompt, so you are
+never asked to approve a change that would be blocked anyway.
 
 Headless mode (no UI) fails closed when approval is required.
 
@@ -151,6 +187,15 @@ Configuration for running checks before the agent settles.
 }
 ```
 
+Files changed during the task (new dirty files, and already-dirty files whose
+content changed) are mapped to components, and those components' checks run.
+Failures are sent back to the agent (with secrets redacted) until they pass or
+`maxRetries` continuations have been used.
+
+> **Security:** check commands come from `harness.json` and run via `sh -c`.
+> They only run when Pi reports the project as trusted; in an untrusted
+> project the checks gate is skipped with a warning.
+
 ### runLog
 
 Audit logging for agent runs.
@@ -164,7 +209,13 @@ Audit logging for agent runs.
 }
 ```
 
-Logs are written as JSONL files, one per day.
+Logs are written as JSONL files, one per day, under the session working
+directory. Each task writes a `start` and an `end` entry; the end entry records
+changed files, write attempts, approval decisions, protected-path/secret-scan
+blocks, check results, duration and whether the run was aborted. Entries are
+passed through secret redaction.
+
+`pi-harness init` adds the run-log directory to your `.gitignore`.
 
 ### secretScan
 
@@ -268,12 +319,12 @@ The pre-commit hook prefers `node_modules/.bin/pi-harness`, then a PATH `pi-harn
 
 Stack packs add stack-specific skills and configuration fragments. See `packs/README.md` for the pack contract.
 
-Available packs (coming in step 2):
+Available packs (used by `pi-harness init`):
 - `rails/` - Ruby on Rails API conventions
 - `next/` - Next.js / React UI conventions
 - `node/` - Node.js / TypeScript backend conventions
-- `python/` - Python / FastAPI / Django conventions
-- `go/` - Go backend conventions
+
+Planned: `python/` (FastAPI / Django), `go/`.
 
 ## How Pi loads this package
 
@@ -297,12 +348,14 @@ The package declares entry points in `package.json`:
 ```json
 {
   "pi": {
-    "extensions": ["./dist/extensions/index.js"],
+    "extensions": ["./src/extensions/index.ts"],
     "skills": ["./skills"],
     "prompts": ["./prompts"]
   }
 }
 ```
+
+Pi loads the TypeScript source directly; no build step is needed to use the package.
 
 ## Development
 
@@ -331,19 +384,24 @@ pi-harness/
 │   │   ├── validator.ts
 │   │   └── *.test.ts
 │   ├── extensions/       # Core Pi extensions
-│   │   ├── index.ts      # Main entry point
+│   │   ├── index.ts      # Main entry point (registration order matters)
 │   │   ├── approval-gate.ts
 │   │   ├── protected-paths.ts
 │   │   ├── checks-gate.ts
 │   │   ├── run-log.ts
 │   │   ├── secret-scan.ts
-│   │   └── usage-meter.ts
+│   │   ├── usage-meter.ts
+│   │   ├── events.ts     # pi.events contract between extensions
+│   │   └── lifecycle.ts  # task-level start/settle tracking
 │   ├── secret-scan/      # Credential-leak scanner
 │   ├── usage/            # Token usage accounting
 │   ├── cli/              # init + scan
 │   └── utils/            # Shared utilities
+│       ├── bash-analyzer.ts
+│       ├── shell.ts      # quote-aware shell splitting/redirect parsing
 │       ├── component-matcher.ts
 │       ├── path-matcher.ts
+│       ├── git-status.ts
 │       └── *.test.ts
 ├── schemas/
 │   └── harness.schema.json
@@ -351,7 +409,8 @@ pi-harness/
 │   ├── plan-first/
 │   ├── test-first/
 │   ├── careful-refactor/
-│   └── review-ai-diff/
+│   ├── review-ai-diff/
+│   └── secret-hygiene/
 ├── prompts/
 │   ├── plan.md
 │   ├── build.md
@@ -362,7 +421,10 @@ pi-harness/
 │   ├── AGENTS.md
 │   ├── plan-document.md
 │   └── harness.json
-├── packs/                # Stack packs (step 2)
+├── packs/                # Stack packs
+│   ├── node/
+│   ├── next/
+│   ├── rails/
 │   └── README.md
 └── examples/
     └── sample-node/      # Example project
