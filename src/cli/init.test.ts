@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { detectStack, scaffold } from "./init.js";
+import { detectStack, scaffold, ensureGitignoreEntries } from "./init.js";
 
 function createTempDir(): string {
   const dir = join(tmpdir(), `pi-harness-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -429,5 +429,84 @@ end
 
     const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
     expect(config.components[0].test).toBeUndefined();
+  });
+});
+
+describe("run-log .gitignore entry", () => {
+  let tempDir: string;
+  const gitignore = () => readFileSync(join(tempDir, ".gitignore"), "utf-8");
+  const scaffoldNode = (force = false) => {
+    writeFileSync(join(tempDir, "package.json"), JSON.stringify({ name: "app", scripts: { test: "vitest" } }));
+    return scaffold(tempDir, { yes: true, force, dir: tempDir, noHooks: true });
+  };
+
+  beforeEach(() => {
+    tempDir = createTempDir();
+  });
+
+  afterEach(() => {
+    cleanupTempDir(tempDir);
+  });
+
+  it("creates .gitignore with the run-log dir when none exists", () => {
+    const result = scaffoldNode();
+    expect(gitignore()).toBe("# pi-harness run logs\n.pi/runs/\n");
+    expect(result.filesWritten).toContain(join(tempDir, ".gitignore"));
+  });
+
+  it("appends to an existing .gitignore, preserving its content", () => {
+    writeFileSync(join(tempDir, ".gitignore"), "node_modules/\ndist/");
+    scaffoldNode();
+    expect(gitignore()).toBe("node_modules/\ndist/\n\n# pi-harness run logs\n.pi/runs/\n");
+  });
+
+  it("is idempotent across repeated init --force", () => {
+    scaffoldNode();
+    const result = scaffoldNode(true);
+    expect(gitignore().match(/\.pi\/runs\//g)).toHaveLength(1);
+    expect(result.filesWritten).not.toContain(join(tempDir, ".gitignore"));
+  });
+
+  it.each([".pi/runs", "/.pi/runs/", ".pi/", ".pi"])("does not add an entry already covered by %j", (existing) => {
+    writeFileSync(join(tempDir, ".gitignore"), `${existing}\n`);
+    scaffoldNode();
+    expect(gitignore()).toBe(`${existing}\n`);
+  });
+
+  it("does not treat a commented-out entry as present", () => {
+    writeFileSync(join(tempDir, ".gitignore"), "# .pi/runs/\n");
+    scaffoldNode();
+    expect(gitignore()).toContain("\n.pi/runs/\n");
+  });
+
+  it("does not touch .gitignore when init refuses to overwrite", () => {
+    mkdirSync(join(tempDir, ".pi"), { recursive: true });
+    writeFileSync(join(tempDir, ".pi", "harness.json"), "{}");
+    const result = scaffoldNode();
+    expect(result.errors.length).toBeGreaterThan(0);
+    expect(existsSync(join(tempDir, ".gitignore"))).toBe(false);
+  });
+});
+
+describe("ensureGitignoreEntries", () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = createTempDir();
+  });
+
+  afterEach(() => {
+    cleanupTempDir(tempDir);
+  });
+
+  it("adds only the missing entries", () => {
+    writeFileSync(join(tempDir, ".gitignore"), "logs/\n");
+    expect(ensureGitignoreEntries(tempDir, ["logs/", "tmp/"])).toBe(true);
+    expect(readFileSync(join(tempDir, ".gitignore"), "utf-8")).toBe("logs/\n\n# pi-harness run logs\ntmp/\n");
+  });
+
+  it("returns false when nothing is missing", () => {
+    writeFileSync(join(tempDir, ".gitignore"), "tmp/\n");
+    expect(ensureGitignoreEntries(tempDir, ["tmp/"])).toBe(false);
   });
 });
