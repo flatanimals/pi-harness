@@ -22,17 +22,38 @@ import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { getConfig } from "../config/loader.js";
 import { isPathExempt } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
+import { parseRedirects, splitCommands } from "../utils/shell.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
 import { HARNESS_EVENTS, type ApprovalEvent } from "./events.js";
 import { onTaskStart } from "./lifecycle.js";
 
-/** True when `command` is exactly one of the test/lint/typecheck commands in harness.json. */
+const normalizeCommand = (c: string) => c.trim().replace(/\s+/g, " ");
+
+/**
+ * True when `command` runs one of the test/lint/typecheck commands from
+ * harness.json, optionally with harmless redirects (`2>&1`, `2>/dev/null`)
+ * and read-only pipeline/chain parts (`| tail -20`, `&& git status`).
+ * Anything that writes a file or runs another unrecognized command does not
+ * qualify.
+ */
 export function isConfiguredCheckCommand(command: string, config: HarnessConfigWithDefaults): boolean {
-  const normalized = command.trim().replace(/\s+/g, " ");
-  if (!normalized) return false;
-  return config.components.some((c) =>
-    [c.test, c.lint, c.typecheck].some((check) => check?.command.trim().replace(/\s+/g, " ") === normalized)
+  const configured = new Set(
+    config.components.flatMap((c) => [c.test, c.lint, c.typecheck]).flatMap((check) => (check ? [normalizeCommand(check.command)] : []))
   );
+  if (configured.size === 0 || !normalizeCommand(command)) return false;
+  if (configured.has(normalizeCommand(command))) return true;
+
+  let sawCheck = false;
+  for (const segment of splitCommands(command)) {
+    const { command: bare, writes } = parseRedirects(segment);
+    if (writes.length > 0) return false;
+    if (configured.has(normalizeCommand(bare))) {
+      sawCheck = true;
+    } else if (!analyzeBashCommand(segment).isReadOnly) {
+      return false;
+    }
+  }
+  return sawCheck;
 }
 
 export default function approvalGate(pi: ExtensionAPI): void {

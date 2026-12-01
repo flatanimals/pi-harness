@@ -400,6 +400,38 @@ describe("approval-gate extension", () => {
     expect(ctx.ui.select).not.toHaveBeenCalled();
   });
 
+  describe("isConfiguredCheckCommand", () => {
+    const config = {
+      components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" }, lint: { command: "npm run lint" } }],
+    } as unknown as Parameters<typeof import("./approval-gate.js")["isConfiguredCheckCommand"]>[1];
+
+    it.each([
+      "npm test",
+      "  npm   test ",
+      "npm test 2>&1",
+      "npm test 2>&1 | tail -20",
+      "npm test 2>/dev/null | grep FAIL",
+      "npm test && npm run lint",
+      "git status && npm test",
+    ])("accepts %j", async (command) => {
+      const { isConfiguredCheckCommand } = await import("./approval-gate.js");
+      expect(isConfiguredCheckCommand(command, config)).toBe(true);
+    });
+
+    it.each([
+      "npm test > out.txt",
+      "npm test 2>&1 | tee log.txt",
+      "npm test && rm -rf src",
+      "npm test -- --update-snapshots",
+      "npx vitest run",
+      "ls | tail",
+      "",
+    ])("rejects %j", async (command) => {
+      const { isConfiguredCheckCommand } = await import("./approval-gate.js");
+      expect(isConfiguredCheckCommand(command, config)).toBe(false);
+    });
+  });
+
   it("still prompts when a check command is chained with something else", async () => {
     mkdirSync(join(tempDir, ".pi"), { recursive: true });
     writeFileSync(join(tempDir, ".pi", "harness.json"), JSON.stringify({
