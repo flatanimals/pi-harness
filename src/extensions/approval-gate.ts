@@ -77,7 +77,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
       }
 
       const allExempt = analysis.referencedPaths.length > 0 &&
-        analysis.referencedPaths.every((p) => isPathExempt(p, config.approval.exemptPaths));
+        analysis.referencedPaths.every((p) => isPathExempt(p, config.approval.exemptPaths, ctx.cwd));
       if (allExempt) {
         return undefined;
       }
@@ -114,7 +114,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
     const path = String((event.input as { path?: unknown }).path ?? "");
 
-    if (isPathExempt(path, config.approval.exemptPaths)) {
+    if (isPathExempt(path, config.approval.exemptPaths, ctx.cwd)) {
       return undefined;
     }
 

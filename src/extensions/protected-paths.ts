@@ -35,7 +35,7 @@ export default function protectedPaths(pi: ExtensionAPI): void {
       }
 
       for (const protectedPattern of config.protectedPaths) {
-        if (pathReferencedInCommand(command, protectedPattern)) {
+        if (pathReferencedInCommand(command, protectedPattern, ctx.cwd)) {
           if (ctx.hasUI) {
             ctx.ui.notify(`Blocked bash command touching protected path: ${protectedPattern}`, "warning");
           }
@@ -55,7 +55,7 @@ export default function protectedPaths(pi: ExtensionAPI): void {
     }
 
     const path = String((event.input as { path?: unknown }).path ?? "");
-    const matchedPattern = isPathProtected(path, config.protectedPaths);
+    const matchedPattern = isPathProtected(path, config.protectedPaths, ctx.cwd);
 
     if (!matchedPattern) {
       return undefined;

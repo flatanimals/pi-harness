@@ -11,6 +11,7 @@
  */
 
 import { posix } from "node:path";
+import { pathMatchesPattern } from "./path-matcher.js";
 import {
   extractSubstitutions,
   parseRedirects,
@@ -770,7 +771,11 @@ function normalizePath(s: string): string {
   return cleaned;
 }
 
-export function pathReferencedInCommand(command: string, protectedPath: string): boolean {
+/**
+ * True when a mutating part of `command` references a path matching
+ * `protectedPattern` (see path-matcher.ts for the matching rules).
+ */
+export function pathReferencedInCommand(command: string, protectedPattern: string, cwd: string = process.cwd()): boolean {
   const analysis = analyzeBashCommand(command);
 
   if (!analysis.isMutating) {
@@ -779,23 +784,5 @@ export function pathReferencedInCommand(command: string, protectedPath: string):
 
   // Only parsed path arguments count. A substring match on the raw command
   // would block e.g. `git add .gitignore` for the protected path `.git/`.
-  return analysis.referencedPaths.some((refPath) => pathMatches(refPath, protectedPath));
-}
-
-function pathMatches(referencedPath: string, protectedPattern: string): boolean {
-  const ref = referencedPath.replace(/^\.\//, "");
-  const prot = protectedPattern.replace(/^\.\//, "");
-
-  if (prot.endsWith("/")) {
-    return ref.startsWith(prot) || ref + "/" === prot || ref === prot.slice(0, -1);
-  }
-
-  if (prot.includes("*")) {
-    const regex = new RegExp(
-      "^" + prot.replace(/\./g, "\\.").replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*") + "$"
-    );
-    return regex.test(ref);
-  }
-
-  return ref === prot || ref.startsWith(prot + "/");
+  return analysis.referencedPaths.some((refPath) => pathMatchesPattern(refPath, protectedPattern, cwd));
 }

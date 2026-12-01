@@ -1,41 +1,127 @@
 /**
- * Utility for matching paths against patterns (for protected-paths and exempt paths).
+ * Match file paths against protected/exempt patterns with gitignore-like rules.
+ *
+ * Paths are resolved against the session cwd (following symlinks) and made
+ * repo-relative before matching, so `./x`, `x`, `/abs/repo/x` and a symlink
+ * to `x` all match the same way.
+ *
+ * Pattern rules:
+ * - No `/` except a trailing one (`.env`, `*.lock`, `node_modules/`):
+ *   matches any path component at any depth (`a/.env`, `pkg/node_modules/x`),
+ *   but not partial names (`.env` does not match `.env.example`).
+ * - Contains `/` (`config/secrets/**`, `db/schema.rb`, `/build`):
+ *   anchored to the repo root. A pattern matching a directory also matches
+ *   everything inside it.
+ * - `*` matches within one component, `**` across components, `?` one char.
  */
 
-import { matchGlob } from "./component-matcher.js";
+import { isAbsolute, posix, relative, resolve, sep, dirname, basename, join } from "node:path";
+import { realpathSync } from "node:fs";
 
-export function isPathProtected(path: string, protectedPaths: string[]): string | null {
-  const normalizedPath = path.startsWith("./") ? path.slice(2) : path;
-
+export function isPathProtected(path: string, protectedPaths: string[], cwd: string = process.cwd()): string | null {
+  const target = toMatchTarget(path, cwd);
   for (const pattern of protectedPaths) {
-    if (pathMatchesPattern(normalizedPath, pattern)) {
+    if (matchesTarget(target, pattern)) {
       return pattern;
     }
   }
-
   return null;
 }
 
-export function isPathExempt(path: string, exemptPaths: string[]): boolean {
-  const normalizedPath = path.startsWith("./") ? path.slice(2) : path;
+export function isPathExempt(path: string, exemptPaths: string[], cwd: string = process.cwd()): boolean {
+  const target = toMatchTarget(path, cwd);
+  return exemptPaths.some((pattern) => matchesTarget(target, pattern));
+}
 
-  for (const pattern of exemptPaths) {
-    if (pathMatchesPattern(normalizedPath, pattern)) {
-      return true;
+/** True when `path` matches `pattern` under the rules above. */
+export function pathMatchesPattern(path: string, pattern: string, cwd: string = process.cwd()): boolean {
+  return matchesTarget(toMatchTarget(path, cwd), pattern);
+}
+
+interface MatchTarget {
+  /** Repo-relative POSIX path, or null when the path is outside the repo. */
+  relative: string | null;
+  /** All path components (of the relative path, or of the absolute path when outside). */
+  components: string[];
+}
+
+function toMatchTarget(rawPath: string, cwd: string): MatchTarget {
+  // Pi tools accept an optional leading @ on paths
+  const path = rawPath.startsWith("@") ? rawPath.slice(1) : rawPath;
+  const root = canonical(cwd);
+  const absolute = canonical(isAbsolute(path) ? path : resolve(cwd, path));
+  const rel = relative(root, absolute).split(sep).join("/");
+
+  if (rel === "") {
+    return { relative: ".", components: [] };
+  }
+  if (rel.startsWith("../") || rel === ".." || isAbsolute(rel)) {
+    return { relative: null, components: absolute.split(sep).filter(Boolean) };
+  }
+  return { relative: rel, components: rel.split("/") };
+}
+
+/** Resolve symlinks for the longest existing prefix of `p`. */
+function canonical(p: string): string {
+  const missing: string[] = [];
+  let current = resolve(p);
+  for (;;) {
+    try {
+      return join(realpathSync(current), ...missing.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(p);
+      missing.push(basename(current));
+      current = parent;
     }
   }
+}
 
+function matchesTarget(target: MatchTarget, rawPattern: string): boolean {
+  let pattern = rawPattern.trim();
+  if (!pattern) return false;
+  if (pattern.startsWith("./")) pattern = pattern.slice(2);
+  if (pattern.endsWith("/")) pattern = pattern.slice(0, -1);
+
+  const anchored = pattern.includes("/");
+  if (pattern.startsWith("/")) pattern = pattern.slice(1);
+  if (!pattern) return false;
+
+  if (!anchored) {
+    const re = globToRegExp(pattern);
+    return target.components.some((c) => re.test(c));
+  }
+
+  if (target.relative === null) return false;
+
+  // A pattern that matches a directory also matches everything inside it
+  const re = globToRegExp(posix.normalize(pattern));
+  const parts = target.components;
+  for (let i = 1; i <= parts.length; i++) {
+    if (re.test(parts.slice(0, i).join("/"))) return true;
+  }
   return false;
 }
 
-function pathMatchesPattern(path: string, pattern: string): boolean {
-  if (pattern.includes("*")) {
-    return matchGlob(path, pattern);
+function globToRegExp(glob: string): RegExp {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+    if (c === "*") {
+      if (glob[i + 1] === "*") {
+        const slashAfter = glob[i + 2] === "/";
+        re += slashAfter ? "(?:.*/)?" : ".*";
+        i += slashAfter ? 2 : 1;
+      } else {
+        re += "[^/]*";
+      }
+    } else if (c === "?") {
+      re += "[^/]";
+    } else {
+      re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    }
   }
-
-  if (pattern.endsWith("/")) {
-    return path.startsWith(pattern) || path + "/" === pattern;
-  }
-
-  return path === pattern || path.startsWith(pattern + "/") || path.includes("/" + pattern);
+  // `dir/**` should also match `dir` itself
+  re = re.replace(/\/\.\*$/, "(?:/.*)?");
+  return new RegExp(`^${re}$`);
 }
