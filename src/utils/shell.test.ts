@@ -6,6 +6,7 @@ import {
   stripHeredocBodies,
   stripShellKeywords,
   stripEnvAssignments,
+  parseRedirects,
   SUBST_PLACEHOLDER,
 } from "./shell.js";
 
@@ -121,5 +122,48 @@ describe("stripShellKeywords / stripEnvAssignments", () => {
 
   it("strips leading env assignments only", () => {
     expect(stripEnvAssignments(["A=1", "B=2", "rm", "C=3"])).toEqual(["rm", "C=3"]);
+  });
+});
+
+describe("parseRedirects", () => {
+  it.each([
+    ["echo hi > out.txt", ["out.txt"], "echo hi"],
+    ["echo hi >> out.txt", ["out.txt"], "echo hi"],
+    ["echo hi>out.txt", ["out.txt"], "echo hi"],
+    ["cmd 2> err.log", ["err.log"], "cmd"],
+    ["cmd &> all.log", ["all.log"], "cmd"],
+    ["cmd &>> all.log", ["all.log"], "cmd"],
+    ["cmd >| out.txt", ["out.txt"], "cmd"],
+    ["cmd >&out.txt", ["out.txt"], "cmd"],
+    ["cmd <> rw.txt", ["rw.txt"], "cmd"],
+    ['echo hi > "my file.txt"', ["my file.txt"], "echo hi"],
+    ["cmd > a.txt 2> b.txt", ["a.txt", "b.txt"], "cmd"],
+  ])("reports writes for %j", (segment, writes, command) => {
+    const result = parseRedirects(segment);
+    expect(result.writes).toEqual(writes);
+    expect(result.command).toBe(command);
+  });
+
+  it.each([
+    "ls 2>/dev/null",
+    "npm test 2>&1",
+    "echo hi >&2",
+    "echo hi 1>&2",
+    "cmd >&-",
+    "cmd &>/dev/null",
+    "cmd > /dev/stderr",
+    "cmd > /dev/fd/3",
+    "sort < in.txt",
+    "cat <<EOF",
+    "grep x <<< 'abc'",
+    "echo 'a > b'",
+    'echo "a >> b"',
+    "echo a \\> b",
+  ])("reports no writes for %j", (segment) => {
+    expect(parseRedirects(segment).writes).toEqual([]);
+  });
+
+  it("strips input redirects from the command text", () => {
+    expect(parseRedirects("xargs rm < list.txt").command).toBe("xargs rm");
   });
 });

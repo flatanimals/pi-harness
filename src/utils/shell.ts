@@ -341,3 +341,97 @@ export function stripEnvAssignments(tokens: string[]): string[] {
   while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]!)) i++;
   return tokens.slice(i);
 }
+
+/** Redirect targets that never write a file. */
+const HARMLESS_TARGET = /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/;
+
+export interface RedirectParse {
+  /** The command with all redirections removed. */
+  command: string;
+  /** File targets that are written (`> f`, `>> f`, `&> f`, `2> f`, `>| f`, `<> f`, `>&file`). */
+  writes: string[];
+}
+
+/**
+ * Parse redirections in a simple command. fd duplication (`2>&1`, `>&2`,
+ * `>&-`), `/dev/null`-style targets and input redirects (`<`, `<<`, `<<<`)
+ * are not writes. Quoted `>` characters are ignored.
+ */
+export function parseRedirects(segment: string): RedirectParse {
+  const writes: string[] = [];
+  let command = "";
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < segment.length; i++) {
+    const c = segment[i]!;
+
+    if (c === "\\" && !inSingle) {
+      command += c + (segment[i + 1] ?? "");
+      i++;
+      continue;
+    }
+    if (c === "'" && !inDouble) inSingle = !inSingle;
+    else if (c === '"' && !inSingle) inDouble = !inDouble;
+
+    if (inSingle || inDouble || c === "'" || c === '"' || (c !== ">" && c !== "<")) {
+      command += c;
+      continue;
+    }
+
+    // Unquoted < or >. Pull an fd number / & prefix back off the command text.
+    let isWrite = c === ">";
+    const prefix = /(?:^|\s)(\d+|&)$/.exec(command);
+    if (prefix) command = command.slice(0, command.length - prefix[1]!.length);
+
+    let j = i + 1;
+    let dup = false;
+    if (c === ">") {
+      if (segment[j] === ">" || segment[j] === "|") j++;
+      if (segment[j] === "&") {
+        dup = true;
+        j++;
+      }
+    } else {
+      // <, <<, <<<, <&, <>
+      if (segment[j] === ">") {
+        isWrite = true;
+        j++;
+      } else {
+        while (segment[j] === "<") j++;
+        if (segment[j] === "-") j++;
+        if (segment[j] === "&") {
+          dup = true;
+          j++;
+        }
+      }
+    }
+
+    while (segment[j] === " " || segment[j] === "\t") j++;
+    const start = j;
+    let q: string | null = null;
+    while (j < segment.length) {
+      const d = segment[j]!;
+      if (q) {
+        if (d === q) q = null;
+      } else if (d === "'" || d === '"') {
+        q = d;
+      } else if (d === "\\") {
+        j++;
+      } else if (/[\s;&|<>()]/.test(d)) {
+        break;
+      }
+      j++;
+    }
+    const target = tokenize(segment.slice(start, j))[0] ?? "";
+    i = j - 1;
+    command += " ";
+
+    if (!isWrite || !target) continue;
+    if (dup && /^(\d+|-)$/.test(target)) continue;
+    if (HARMLESS_TARGET.test(target)) continue;
+    writes.push(target);
+  }
+
+  return { command: command.replace(/\s+/g, " ").trim(), writes };
+}

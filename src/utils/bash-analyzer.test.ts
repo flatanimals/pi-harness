@@ -101,6 +101,36 @@ describe("analyzeBashCommand", () => {
       expect(result.isMutating).toBe(true);
       expect(result.referencedPaths).toContain("error.log");
     });
+
+    it.each([
+      "ls 2>/dev/null",
+      "git status 2>&1",
+      "echo hi >&2",
+      "ls node_modules 2>&1 | head -2",
+      "cat a.txt &>/dev/null",
+      "grep -c '>' file.txt",
+      "find . -name x 2>/dev/null | wc -l",
+    ])("does not treat %j as a write", (cmd) => {
+      const result = analyzeBashCommand(cmd);
+      expect(result.isMutating).toBe(false);
+      expect(result.isReadOnly).toBe(true);
+    });
+
+    it("still flags a real write next to an fd redirect", () => {
+      const result = analyzeBashCommand("ls > out.txt 2>&1");
+      expect(result.isMutating).toBe(true);
+      expect(result.referencedPaths).toEqual(["out.txt"]);
+    });
+
+    it("combines a mutating command with its redirect target", () => {
+      const result = analyzeBashCommand("rm a.txt 2> err.log");
+      expect(result.referencedPaths).toEqual(expect.arrayContaining(["a.txt", "err.log"]));
+    });
+
+    it("ignores > inside heredoc bodies", () => {
+      const result = analyzeBashCommand("cat <<'EOF'\na > b\nEOF");
+      expect(result.isReadOnly).toBe(true);
+    });
   });
 
   describe("sed in-place", () => {

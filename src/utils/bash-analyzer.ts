@@ -12,6 +12,7 @@
 
 import {
   extractSubstitutions,
+  parseRedirects,
   splitCommands,
   stripEnvAssignments,
   stripHeredocBodies,
@@ -205,14 +206,6 @@ const MUTATING_PREFIXES = [
   "kubectl create",
 ];
 
-const REDIRECT_PATTERNS = [
-  /\s*>\s*/,      // > file
-  /\s*>>\s*/,     // >> file (append)
-  /\s*2>\s*/,     // 2> file (stderr)
-  /\s*&>\s*/,     // &> file (both)
-  /\s*>\|/,       // >| file (clobber)
-];
-
 export interface BashAnalysis {
   isMutating: boolean;
   isReadOnly: boolean;
@@ -288,11 +281,11 @@ function collectSegments(command: string): string[] {
 }
 
 function analyzeSegment(segment: string): SegmentAnalysis {
-  if (hasRedirect(segment)) {
-    return mutating("output redirection", extractPathsFromRedirect(segment));
-  }
+  const { command, writes } = parseRedirects(segment);
+  const base = classify(stripShellKeywords(tokenize(command)));
 
-  return classify(stripShellKeywords(tokenize(segment)));
+  if (writes.length === 0) return base;
+  return combine([base, mutating("output redirection", writes.map(normalizePath))]);
 }
 
 /** Classify a simple command given as tokens (quotes already removed). */
@@ -718,35 +711,9 @@ function unique<T>(items: T[]): T[] {
   return [...new Set(items)];
 }
 
-function hasRedirect(cmd: string): boolean {
-  const withoutQuotes = removeQuotedStrings(cmd);
-  return REDIRECT_PATTERNS.some((p) => p.test(withoutQuotes));
-}
-
-function removeQuotedStrings(s: string): string {
-  return s
-    .replace(/"[^"]*"/g, '""')
-    .replace(/'[^']*'/g, "''")
-    .replace(/`[^`]*`/g, "``");
-}
-
 /** Path-like arguments (pass arguments only, not the command name). */
 function extractPaths(args: string[]): string[] {
   return unique(args.filter(looksLikePath).map(normalizePath));
-}
-
-function extractPathsFromRedirect(cmd: string): string[] {
-  const paths: string[] = [];
-
-  const redirectMatches = cmd.matchAll(/(?:>>?|2>|&>)\s*([^\s;|&]+)/g);
-  for (const match of redirectMatches) {
-    const path = match[1];
-    if (path && looksLikePath(path)) {
-      paths.push(normalizePath(path));
-    }
-  }
-
-  return unique(paths);
 }
 
 function looksLikePath(s: string): boolean {
