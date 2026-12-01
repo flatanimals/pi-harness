@@ -18,7 +18,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
-import { getConfig, clearConfigCache } from "../config/loader.js";
+import { getConfig } from "../config/loader.js";
 import { isPathExempt } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
@@ -39,7 +39,6 @@ export default function approvalGate(pi: ExtensionAPI): void {
   pi.on("agent_start", async () => {
     approved = false;
     lastPlan = "";
-    clearConfigCache();
   });
 
   pi.on("turn_end", async (event) => {

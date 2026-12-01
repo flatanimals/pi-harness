@@ -11,7 +11,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig, clearConfigCache } from "../config/loader.js";
+import { getConfig } from "../config/loader.js";
 import { getComponentsWithChecks, matchGlob } from "../utils/component-matcher.js";
 import type { Component } from "../config/types.js";
 
@@ -28,7 +28,6 @@ export default function checksGate(pi: ExtensionAPI): void {
 
   pi.on("agent_start", async () => {
     retries = 0;
-    clearConfigCache();
     baselineFiles = await getGitStatus(pi);
   });
 

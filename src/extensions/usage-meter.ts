@@ -6,7 +6,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig, clearConfigCache } from "../config/loader.js";
+import { getConfig } from "../config/loader.js";
 import {
   attributeTools,
   usageFromMessage,
@@ -45,7 +45,6 @@ export default function usageMeter(pi: ExtensionAPI): void {
   let currentTurn = 0;
 
   pi.on("agent_start", async () => {
-    clearConfigCache();
     const config = getConfig(process.cwd());
     if (!config.usage.enabled) return;
 

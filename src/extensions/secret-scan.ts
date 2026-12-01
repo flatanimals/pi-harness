@@ -11,7 +11,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig, clearConfigCache } from "../config/loader.js";
+import { getConfig } from "../config/loader.js";
 import {
   analyzeGitOps,
   scanContent,
@@ -28,10 +28,6 @@ function allowlistOptions(config: ReturnType<typeof getConfig>) {
 }
 
 export default function secretScan(pi: ExtensionAPI): void {
-  pi.on("agent_start", async () => {
-    clearConfigCache();
-  });
-
   pi.on("tool_call", async (event, ctx) => {
     const config = getConfig(process.cwd());
     if (!config.secretScan.enabled) {

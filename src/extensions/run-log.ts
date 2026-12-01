@@ -16,7 +16,7 @@
 import { mkdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig, clearConfigCache, getCachedConfigPath } from "../config/loader.js";
+import { getConfig, getConfigPath } from "../config/loader.js";
 import { redactSecrets } from "../secret-scan/redact.js";
 
 interface RunLogEntry {
@@ -33,7 +33,6 @@ let checkResults: Array<{ component: string; checkType: string; success: boolean
 
 export default function runLog(pi: ExtensionAPI): void {
   pi.on("agent_start", async () => {
-    clearConfigCache();
     const config = getConfig(process.cwd());
 
     if (!config.runLog.enabled) return;
@@ -49,7 +48,7 @@ export default function runLog(pi: ExtensionAPI): void {
       event: "start",
       data: {
         cwd: process.cwd(),
-        configPath: getCachedConfigPath(),
+        configPath: getConfigPath(process.cwd()),
       },
     });
   });

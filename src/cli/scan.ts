@@ -9,7 +9,7 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { getConfig, clearConfigCache } from "../config/loader.js";
+import { getConfig } from "../config/loader.js";
 import {
   scanDiff,
   scanContent,
@@ -72,14 +72,7 @@ Findings print file, line, and rule id only — never secret values.
 
 export async function runScan(args: string[]): Promise<void> {
   const options = parseArgs(args);
-  clearConfigCache();
-
-  let config;
-  try {
-    config = getConfig(options.dir);
-  } catch {
-    config = getConfig(options.dir);
-  }
+  const config = getConfig(options.dir);
 
   const mode = config.secretScan?.scanner ?? "auto";
   const allowlist = config.secretScan?.allowlist;
