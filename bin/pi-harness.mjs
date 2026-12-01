@@ -17,16 +17,21 @@ const jiti = createJiti(import.meta.url, {
   fsCache: false,
 });
 
-const initModule = jiti(join(__dirname, "..", "src", "cli", "init.ts"));
-
 const args = process.argv.slice(2);
-if (args[0] === "init" || !args[0] || args[0].startsWith("-")) {
-  if (args[0] === "init") {
+const command = args[0];
+
+if (command === "scan") {
+  args.shift();
+  const scanModule = jiti(join(__dirname, "..", "src", "cli", "scan.ts"));
+  scanModule.run(args);
+} else if (command === "init" || !command || command.startsWith("-")) {
+  if (command === "init") {
     args.shift();
   }
+  const initModule = jiti(join(__dirname, "..", "src", "cli", "init.ts"));
   initModule.run(args);
 } else {
-  console.error(`Unknown command: ${args[0]}`);
-  console.error("Usage: npx pi-harness init [options]");
+  console.error(`Unknown command: ${command}`);
+  console.error("Usage: npx pi-harness <init|scan> [options]");
   process.exit(1);
 }

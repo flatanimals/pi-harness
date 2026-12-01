@@ -25,7 +25,13 @@
 - Delete, skip, or loosen tests to make them pass
 - Commit, push, or open PRs unless asked
 - Add dependencies without explaining why in the plan
+- Commit secrets, `.env`, `master.key`, or private keys
+- Use `git commit --no-verify`, `core.hooksPath` overrides, or env tricks to skip hooks
+- Echo or log secret values (including in run logs)
+
+## Secret hygiene
+If secret-scan blocks a change: move the value to env/credentials, rotate if it may have leaked, update `.gitignore`, then retry without bypasses. See the `secret-hygiene` skill.
 
 ## See also
-- harness.json for component and check configuration
+- harness.json for component, check, secretScan, and usage configuration
 - docs/plans/ for plan documents

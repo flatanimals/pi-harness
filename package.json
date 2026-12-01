@@ -45,6 +45,7 @@
     "e2e": "npx tsx e2e/run-e2e.ts",
     "e2e:init": "npx tsx e2e/run-init-e2e.ts",
     "e2e:approval": "npx tsx e2e/run-approval-e2e.ts",
+    "e2e:secret-usage": "npx tsx e2e/run-secret-usage-e2e.ts",
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run build"
   },
@@ -61,5 +62,10 @@
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "jiti": "^2.4.2"
+  },
+  "optionalDependencies": {
+    "@opentelemetry/exporter-metrics-otlp-http": "^0.57.0",
+    "@opentelemetry/resources": "^1.30.0",
+    "@opentelemetry/sdk-metrics": "^1.30.0"
   }
 }

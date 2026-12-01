@@ -1,0 +1,295 @@
+/**
+ * usage-meter.ts: capture Pi token usage and attribute it to session/turn/tool.
+ *
+ * Sinks: JSONL (run log), end-of-session summary, optional OTLP, optional Prometheus textfile.
+ * Metric labels are cardinality-bounded (model, provider, tool, token_type, phase, outcome).
+ */
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getConfig, clearConfigCache } from "../config/loader.js";
+import {
+  attributeTools,
+  usageFromMessage,
+  modelProviderFromMessage,
+  type PendingToolCall,
+  type ToolResultInfo,
+  type TurnUsageRecord,
+  type Phase,
+  MetricsRegistry,
+  writeJsonl,
+  formatSummary,
+  exportOtlp,
+  writePrometheusTextfile,
+  detectPhaseFromPrompt,
+  emptyUsage,
+  addUsage,
+} from "../usage/index.js";
+
+function generateRunId(): string {
+  const now = new Date();
+  const date = now.toISOString().slice(0, 10).replace(/-/g, "");
+  const time = now.toISOString().slice(11, 19).replace(/:/g, "");
+  const random = Math.random().toString(36).slice(2, 6);
+  return `${date}-${time}-${random}`;
+}
+
+export default function usageMeter(pi: ExtensionAPI): void {
+  let runId = "";
+  let sessionId = "";
+  let phase: Phase = "none";
+  let pending: PendingToolCall[] = [];
+  let results: ToolResultInfo[] = [];
+  let records: TurnUsageRecord[] = [];
+  let totals = emptyUsage();
+  let registry = new MetricsRegistry();
+  let currentTurn = 0;
+
+  pi.on("agent_start", async () => {
+    clearConfigCache();
+    const config = getConfig(process.cwd());
+    if (!config.usage.enabled) return;
+
+    runId = generateRunId();
+    sessionId = runId;
+    phase = "none";
+    pending = [];
+    results = [];
+    records = [];
+    totals = emptyUsage();
+    registry = new MetricsRegistry(config.usage.extraToolLabels);
+    currentTurn = 0;
+  });
+
+  pi.on("before_agent_start", async (event) => {
+    const config = getConfig(process.cwd());
+    if (!config.usage.enabled) return;
+    if (event.messageType === "user" && "prompt" in event) {
+      phase = detectPhaseFromPrompt(String(event.prompt ?? ""));
+    }
+  });
+
+  pi.on("turn_start", async (event) => {
+    const config = getConfig(process.cwd());
+    if (!config.usage.enabled) return;
+    currentTurn = event.turnIndex;
+    pending = [];
+    results = [];
+  });
+
+  pi.on("tool_execution_start", async (event) => {
+    const config = getConfig(process.cwd());
+    if (!config.usage.enabled) return;
+    pending.push({
+      toolCallId: event.toolCallId,
+      toolName: event.toolName,
+      args: event.args,
+      phase,
+    });
+  });
+
+  pi.on("tool_execution_end", async (event) => {
+    const config = getConfig(process.cwd());
+    if (!config.usage.enabled) return;
+
+    let resultText = "";
+    const result = event.result as { content?: Array<{ type?: string; text?: string }> } | string | undefined;
+    if (typeof result === "string") {
+      resultText = result;
+    } else if (result && Array.isArray(result.content)) {
+      resultText = result.content
+        .filter((c) => c.type === "text" && typeof c.text === "string")
+        .map((c) => c.text!)
+        .join("\n");
+    } else if (result) {
+      try {
+        resultText = JSON.stringify(result);
+      } catch {
+        resultText = "";
+      }
+    }
+
+    results.push({
+      toolCallId: event.toolCallId,
+      toolName: event.toolName,
+      resultText,
+      isError: event.isError,
+    });
+  });
+
+  pi.on("tool_call", async (event) => {
+    // Track blocks for outcome attribution when tool_call handlers block
+    // (we can't know yet; tool_execution_end may not fire). Mark via a weak map after.
+    void event;
+    return undefined;
+  });
+
+  pi.on("tool_result", async (event) => {
+    const config = getConfig(process.cwd());
+    if (!config.usage.enabled) return;
+
+    const existing = results.find((r) => r.toolCallId === event.toolCallId);
+    const exact = event.usage?.input;
+    const text =
+      event.content
+        ?.filter((c): c is { type: "text"; text: string } => c.type === "text" && typeof (c as { text?: string }).text === "string")
+        .map((c) => c.text)
+        .join("\n") ?? "";
+
+    if (existing) {
+      if (exact !== undefined) existing.exactInputTokens = exact;
+      if (text) existing.resultText = text;
+      if (event.isError) existing.isError = true;
+    } else {
+      const info: ToolResultInfo = {
+        toolCallId: event.toolCallId,
+        toolName: event.toolName,
+        resultText: text,
+        isError: event.isError,
+      };
+      if (exact !== undefined) info.exactInputTokens = exact;
+      results.push(info);
+    }
+  });
+
+  pi.on("message_end", async (event) => {
+    const config = getConfig(process.cwd());
+    if (!config.usage.enabled) return;
+
+    const usage = usageFromMessage(event.message);
+    if (!usage) return;
+
+    const { model, provider } = modelProviderFromMessage(event.message);
+    const tools = attributeTools({
+      usage,
+      pending,
+      results,
+      extraToolLabels: config.usage.extraToolLabels,
+      turnCostUsd: usage.cost,
+    });
+
+    const record: TurnUsageRecord = {
+      sessionId,
+      turnIndex: currentTurn,
+      model,
+      provider,
+      usage,
+      tools,
+      phase,
+      timestamp: new Date().toISOString(),
+    };
+
+    records.push(record);
+    totals = addUsage(totals, usage);
+    registry.recordTurn(record);
+
+    if (config.usage.jsonl) {
+      const dir = config.runLog.dir;
+      writeJsonl(dir, runId, record);
+    }
+
+    // Clear pending for next assistant message in the same turn batch
+    pending = [];
+    results = [];
+  });
+
+  pi.on("turn_end", async (event) => {
+    const config = getConfig(process.cwd());
+    if (!config.usage.enabled) return;
+
+    // Fallback: if message_end didn't fire with usage, try turn_end message
+    const usage = usageFromMessage(event.message);
+    if (usage && records.every((r) => r.turnIndex !== event.turnIndex)) {
+      const { model, provider } = modelProviderFromMessage(event.message);
+      const toolResults: ToolResultInfo[] = (event.toolResults ?? []).map((tr) => {
+        const text =
+          tr.content
+            ?.filter((c): c is { type: "text"; text: string } => c.type === "text")
+            .map((c) => c.text)
+            .join("\n") ?? "";
+        const info: ToolResultInfo = {
+          toolCallId: (tr as { toolCallId?: string }).toolCallId ?? "",
+          toolName: tr.toolName,
+          resultText: text,
+          isError: tr.isError,
+        };
+        if (tr.usage?.input !== undefined) info.exactInputTokens = tr.usage.input;
+        return info;
+      });
+
+      const pendingFromResults: PendingToolCall[] = toolResults.map((r) => ({
+        toolCallId: r.toolCallId,
+        toolName: r.toolName,
+        args: {},
+        phase,
+      }));
+
+      const tools = attributeTools({
+        usage,
+        pending: pendingFromResults,
+        results: toolResults,
+        extraToolLabels: config.usage.extraToolLabels,
+        turnCostUsd: usage.cost,
+      });
+
+      const record: TurnUsageRecord = {
+        sessionId,
+        turnIndex: event.turnIndex,
+        model,
+        provider,
+        usage,
+        tools,
+        phase,
+        timestamp: new Date().toISOString(),
+      };
+      records.push(record);
+      totals = addUsage(totals, usage);
+      registry.recordTurn(record);
+      if (config.usage.jsonl) {
+        writeJsonl(config.runLog.dir, runId, record);
+      }
+    }
+  });
+
+  pi.on("agent_settled", async (_event, ctx) => {
+    const config = getConfig(process.cwd());
+    if (!config.usage.enabled) return;
+
+    if (config.usage.summary) {
+      const summary = formatSummary(totals, records);
+      if (ctx.hasUI) {
+        ctx.ui.notify(summary, "info");
+      } else {
+        console.log(summary);
+      }
+      try {
+        writeJsonl(config.runLog.dir, runId, {
+          sessionId,
+          turnIndex: -1,
+          model: "summary",
+          provider: "summary",
+          usage: totals,
+          tools: [],
+          phase,
+          timestamp: new Date().toISOString(),
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    if (config.usage.otel.enabled && config.usage.otel.endpoint) {
+      await exportOtlp(config.usage.otel.endpoint, records, config.usage.extraToolLabels);
+    }
+
+    if (config.usage.prometheusTextfile) {
+      writePrometheusTextfile(config.usage.prometheusTextfile, registry);
+    }
+  });
+
+  pi.registerCommand("usage-show", {
+    description: "Show usage totals for the current run",
+    handler: async (_args, ctx) => {
+      ctx.ui.notify(formatSummary(totals, records), "info");
+    },
+  });
+}

@@ -17,6 +17,7 @@ import { mkdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getConfig, clearConfigCache, getCachedConfigPath } from "../config/loader.js";
+import { redactSecrets } from "../secret-scan/redact.js";
 
 interface RunLogEntry {
   timestamp: string;
@@ -118,7 +119,8 @@ function writeLogEntry(dir: string, entry: RunLogEntry): void {
     mkdirSync(logDir, { recursive: true });
 
     const logFile = join(logDir, `${entry.runId.slice(0, 8)}.jsonl`);
-    appendFileSync(logFile, JSON.stringify(entry) + "\n");
+    const payload = redactSecrets(JSON.stringify(entry));
+    appendFileSync(logFile, payload + "\n");
   } catch (err) {
     console.warn(`[pi-harness] Failed to write run log: ${err instanceof Error ? err.message : String(err)}`);
   }

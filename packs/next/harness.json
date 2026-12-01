@@ -74,5 +74,17 @@
   "runLog": {
     "enabled": true,
     "dir": ".pi/runs"
+  },
+  "secretScan": {
+    "enabled": true,
+    "scanner": "auto",
+    "allowlist": { "paths": [] },
+    "blockOn": ["commit", "push", "write"]
+  },
+  "usage": {
+    "enabled": true,
+    "jsonl": true,
+    "summary": true,
+    "otel": { "enabled": false }
   }
 }

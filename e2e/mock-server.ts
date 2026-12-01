@@ -135,6 +135,69 @@ function generateResponse(req: ChatRequest): ChatResponse {
     } else {
       content = "Understood, cannot write to .env via bash.";
     }
+  } else if (scenario === "secret-write") {
+    const token = process.env["E2E_FAKE_TOKEN"] ?? ("ghp_" + "0".repeat(36));
+    if (callCount === 1) {
+      toolCalls = [{
+        id: "call_1",
+        type: "function",
+        function: {
+          name: "write",
+          arguments: JSON.stringify({
+            path: "src/leak.ts",
+            content: `export const token = "${token}";\n`,
+          }),
+        },
+      }];
+    } else {
+      content = "Acknowledged the block.";
+    }
+  } else if (scenario === "secret-commit") {
+    if (callCount === 1) {
+      toolCalls = [{
+        id: "call_1",
+        type: "function",
+        function: {
+          name: "bash",
+          arguments: JSON.stringify({
+            command: 'git commit -m "secret commit"',
+          }),
+        },
+      }];
+    } else {
+      content = "Acknowledged the block.";
+    }
+  } else if (scenario === "clean-commit") {
+    if (callCount === 1) {
+      toolCalls = [{
+        id: "call_1",
+        type: "function",
+        function: {
+          name: "bash",
+          arguments: JSON.stringify({
+            command: 'git commit -m "clean commit"',
+          }),
+        },
+      }];
+    } else {
+      content = "Committed cleanly.";
+    }
+  } else if (scenario === "usage-session") {
+    if (callCount === 1) {
+      toolCalls = [{
+        id: "call_1",
+        type: "function",
+        function: {
+          name: "write",
+          arguments: JSON.stringify({
+            path: "docs/plans/usage.md",
+            content: "# Usage Plan\n\n**Status:** draft\n",
+          }),
+        },
+      }];
+    } else {
+      content = "Plan written.";
+    }
   } else if (scenario === "failing-test") {
     if (callCount === 1) {
       toolCalls = [{

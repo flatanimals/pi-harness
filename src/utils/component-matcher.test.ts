@@ -15,6 +15,20 @@ const makeConfig = (components: Component[]): HarnessConfigWithDefaults => ({
   approval: { mode: "required", exemptPaths: [] },
   checks: { maxRetries: 2, defaultTimeout: 300000, runOn: "settle" },
   runLog: { enabled: true, dir: ".pi/runs" },
+  secretScan: {
+    enabled: true,
+    scanner: "auto",
+    allowlist: { paths: [], rules: [], fingerprints: [] },
+    blockOn: ["commit", "push", "write"],
+  },
+  usage: {
+    enabled: true,
+    jsonl: true,
+    summary: true,
+    otel: { enabled: false, endpoint: "" },
+    prometheusTextfile: "",
+    extraToolLabels: [],
+  },
 });
 
 describe("matchGlob", () => {

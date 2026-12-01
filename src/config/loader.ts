@@ -30,6 +30,27 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
     enabled: true,
     dir: ".pi/runs",
   },
+  secretScan: {
+    enabled: true,
+    scanner: "auto",
+    allowlist: {
+      paths: [],
+      rules: [],
+      fingerprints: [],
+    },
+    blockOn: ["commit", "push", "write"],
+  },
+  usage: {
+    enabled: true,
+    jsonl: true,
+    summary: true,
+    otel: {
+      enabled: false,
+      endpoint: "",
+    },
+    prometheusTextfile: "",
+    extraToolLabels: [],
+  },
 };
 
 export interface LoadResult {
@@ -134,6 +155,30 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     dir: userConfig.runLog?.dir ?? DEFAULT_CONFIG.runLog.dir,
   };
 
+  const secretScan: HarnessConfigWithDefaults["secretScan"] = {
+    enabled: userConfig.secretScan?.enabled ?? DEFAULT_CONFIG.secretScan.enabled,
+    scanner: userConfig.secretScan?.scanner ?? DEFAULT_CONFIG.secretScan.scanner,
+    allowlist: {
+      paths: userConfig.secretScan?.allowlist?.paths ?? [],
+      rules: userConfig.secretScan?.allowlist?.rules ?? [],
+      fingerprints: userConfig.secretScan?.allowlist?.fingerprints ?? [],
+    },
+    blockOn: userConfig.secretScan?.blockOn ?? [...DEFAULT_CONFIG.secretScan.blockOn],
+  };
+
+  const usage: HarnessConfigWithDefaults["usage"] = {
+    enabled: userConfig.usage?.enabled ?? DEFAULT_CONFIG.usage.enabled,
+    jsonl: userConfig.usage?.jsonl ?? DEFAULT_CONFIG.usage.jsonl,
+    summary: userConfig.usage?.summary ?? DEFAULT_CONFIG.usage.summary,
+    otel: {
+      enabled: userConfig.usage?.otel?.enabled ?? DEFAULT_CONFIG.usage.otel.enabled,
+      endpoint: userConfig.usage?.otel?.endpoint ?? DEFAULT_CONFIG.usage.otel.endpoint,
+    },
+    prometheusTextfile:
+      userConfig.usage?.prometheusTextfile ?? DEFAULT_CONFIG.usage.prometheusTextfile,
+    extraToolLabels: userConfig.usage?.extraToolLabels ?? [],
+  };
+
   const protectedPaths = [
     ...DEFAULT_CONFIG.protectedPaths,
     ...(userConfig.protectedPaths ?? []),
@@ -146,6 +191,8 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     approval,
     checks,
     runLog,
+    secretScan,
+    usage,
   };
 }
 
