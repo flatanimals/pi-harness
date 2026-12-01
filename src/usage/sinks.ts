@@ -30,7 +30,7 @@ export class MetricsRegistry {
     assertLabelCardinality(bounded);
     const parts = Object.keys(bounded)
       .sort()
-      .map((k) => `${k}=${bounded[k]}`);
+      .map((k) => `${k}="${escapeLabelValue(bounded[k]!)}"`);
     return `${name}|${parts.join(",")}`;
   }
 
@@ -126,6 +126,11 @@ export class MetricsRegistry {
   getCounterSnapshot(): Map<string, number> {
     return new Map(this.counters);
   }
+}
+
+/** Escape a label value for the Prometheus text exposition format. */
+function escapeLabelValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
 }
 
 function splitKey(k: string): [string, string] {

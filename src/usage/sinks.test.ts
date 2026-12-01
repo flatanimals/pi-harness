@@ -44,8 +44,9 @@ describe("MetricsRegistry.toPrometheusText", () => {
     expect(counts.at(-1)).toBe(3);
     // Cumulative: never decreasing
     expect(counts).toEqual([...counts].sort((a, b) => a - b));
-    expect(lines).toContain(`pi_harness_tokens_per_tool_call_sum{model=m,outcome=ok,phase=none,provider=p,tool=bash} ${small * 2 + big}`);
-    expect(lines).toContain("pi_harness_tokens_per_tool_call_count{model=m,outcome=ok,phase=none,provider=p,tool=bash} 3");
+    const labels = 'model="m",outcome="ok",phase="none",provider="p",tool="bash"';
+    expect(lines).toContain(`pi_harness_tokens_per_tool_call_sum{${labels}} ${small * 2 + big}`);
+    expect(lines).toContain(`pi_harness_tokens_per_tool_call_count{${labels}} 3`);
   });
 
   it("emits counters for tokens and cost", () => {
@@ -53,6 +54,20 @@ describe("MetricsRegistry.toPrometheusText", () => {
     registry.recordTurn(record([]));
     const text = registry.toPrometheusText();
     expect(text).toContain("pi_harness_cost_usd_total{");
-    expect(text).toMatch(/pi_harness_tokens_total\{[^}]*token_type=input[^}]*\} 10/);
+    expect(text).toMatch(/pi_harness_tokens_total\{[^}]*token_type="input"[^}]*\} 10/);
+  });
+
+  it("produces valid exposition format: quoted label values on every sample", () => {
+    const registry = new MetricsRegistry();
+    registry.recordTurn(record([42]));
+    const samples = registry.toPrometheusText().split("\n").filter((l) => l && !l.startsWith("#"));
+    const sample = /^[a-zA-Z_:][a-zA-Z0-9_:]*\{([a-zA-Z_][a-zA-Z0-9_]*="(?:[^"\\\n]|\\.)*",?)*\} -?[0-9.e+-]+$/;
+    for (const line of samples) expect(line).toMatch(sample);
+  });
+
+  it("escapes quotes, backslashes and newlines in label values", () => {
+    const registry = new MetricsRegistry();
+    registry.recordTurn({ ...record([]), model: 'we"ird\\name\nx' });
+    expect(registry.toPrometheusText()).toContain('model="we\\"ird\\\\name\\nx"');
   });
 });
