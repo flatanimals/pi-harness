@@ -118,13 +118,6 @@ export default function usageMeter(pi: ExtensionAPI): void {
     });
   });
 
-  pi.on("tool_call", async (event) => {
-    // Track blocks for outcome attribution when tool_call handlers block
-    // (we can't know yet; tool_execution_end may not fire). Mark via a weak map after.
-    void event;
-    return undefined;
-  });
-
   pi.on("tool_result", async (event, ctx) => {
     const config = getConfig(ctx.cwd);
     if (!config.usage.enabled) return;

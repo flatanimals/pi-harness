@@ -2,7 +2,7 @@
  * Usage sinks: JSONL run log, end-of-session summary, OTLP, Prometheus textfile.
  */
 
-import { appendFileSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { boundLabels, assertLabelCardinality } from "./labels.js";
@@ -110,17 +110,10 @@ export class MetricsRegistry {
 
     for (const [k, values] of this.histograms) {
       const [name, labelStr] = splitKey(k);
-      const buckets = [...TOKEN_HISTOGRAM_BUCKETS];
-      let cumulative = 0;
-      for (const b of buckets) {
-        cumulative += values.filter((v) => v <= b).length;
-        // recount properly:
-      }
-      // Correct cumulative histogram
-      let running = 0;
-      for (const b of buckets) {
-        running = values.filter((v) => v <= b).length;
-        lines.push(`${name}_bucket{${labelStr},le="${b}"} ${running}`);
+      // Prometheus buckets are cumulative: count of observations <= le
+      for (const b of TOKEN_HISTOGRAM_BUCKETS) {
+        const cumulative = values.filter((v) => v <= b).length;
+        lines.push(`${name}_bucket{${labelStr},le="${b}"} ${cumulative}`);
       }
       lines.push(`${name}_bucket{${labelStr},le="+Inf"} ${values.length}`);
       lines.push(`${name}_sum{${labelStr}} ${values.reduce((a, b) => a + b, 0)}`);
@@ -261,9 +254,4 @@ export function addUsage(a: UsageSnapshot, b: UsageSnapshot): UsageSnapshot {
     total: a.total + b.total,
     cost: a.cost + b.cost,
   };
-}
-
-export function ensureRunLogDir(dir: string): void {
-  const logDir = join(process.cwd(), dir);
-  if (!existsSync(logDir)) mkdirSync(logDir, { recursive: true });
 }
