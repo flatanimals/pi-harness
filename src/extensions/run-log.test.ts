@@ -22,17 +22,20 @@ function createBus() {
 }
 
 function setup(repo: string, gitStdout = "") {
-  const handlers = new Map<string, Handler>();
+  // Pi supports several handlers per event; run them all in order
+  const handlers = new Map<string, Handler[]>();
   const events = createBus();
   const api = {
-    on: (name: string, h: Handler) => handlers.set(name, h),
+    on: (name: string, h: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), h]),
     registerCommand: vi.fn(),
     exec: vi.fn().mockResolvedValue({ code: 0, stdout: gitStdout, stderr: "" }),
     events,
   };
   runLog(api as unknown as Parameters<typeof runLog>[0]);
   const ctx = { cwd: repo, hasUI: false };
-  const emit = (name: string, event: unknown = {}) => handlers.get(name)!(event, ctx);
+  const emit = async (name: string, event: unknown = {}) => {
+    for (const h of handlers.get(name) ?? []) await h(event, ctx);
+  };
   return { emit, events, api };
 }
 
@@ -67,6 +70,19 @@ describe("run-log extension", () => {
     expect(entries.map((e) => e.event)).toEqual(["start", "end"]);
     expect(entries[0]!.runId).toBe(entries[1]!.runId);
     expect(entries[0]!.data["cwd"]).toBe(repo);
+  });
+
+  it("treats continuations within a task as one run", async () => {
+    const { emit, events } = setup(repo);
+    await emit("agent_start");
+    events.emit(HARNESS_EVENTS.check, { component: "app", checkType: "test", success: false });
+    await emit("agent_start"); // continuation
+    events.emit(HARNESS_EVENTS.check, { component: "app", checkType: "test", success: true });
+    await emit("agent_settled", { aborted: false });
+
+    const entries = readEntries(repo);
+    expect(entries.map((e) => e.event)).toEqual(["start", "end"]);
+    expect(entries[1]!.data["checkResults"]).toHaveLength(2);
   });
 
   it("records approval decisions, blocks and check results from pi.events", async () => {

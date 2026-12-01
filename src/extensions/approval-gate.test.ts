@@ -492,6 +492,24 @@ describe("approval-gate extension", () => {
     expect(api.events.emit).not.toHaveBeenCalled();
   });
 
+  it("keeps approval across continuations and retries within the same task", async () => {
+    setupHarnessConfig(tempDir, { mode: "required" });
+
+    const { default: approvalGate } = await import("./approval-gate.js");
+    const api = createMockApi();
+    approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
+
+    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn().mockResolvedValue("Approve this run") } };
+    await api.handlers.get("agent_start")!({}, {});
+    await api.handlers.get("tool_call")!({ toolName: "write", input: { path: "src/a.ts", content: "x" } }, ctx);
+
+    // A continuation (e.g. checks-gate retry) starts a new low-level run without settling
+    await api.handlers.get("agent_start")!({}, {});
+    await api.handlers.get("tool_call")!({ toolName: "write", input: { path: "src/b.ts", content: "x" } }, ctx);
+
+    expect(ctx.ui.select).toHaveBeenCalledTimes(1);
+  });
+
   it("resets approval state on agent_start", async () => {
     setupHarnessConfig(tempDir, { mode: "required" });
 
@@ -514,6 +532,7 @@ describe("approval-gate extension", () => {
     expect(ctx.ui.select).toHaveBeenCalledTimes(1);
     ctx.ui.select.mockClear();
 
+    await api.handlers.get("agent_settled")!({ aborted: false }, {});
     await api.handlers.get("agent_start")!({}, {});
 
     await api.handlers.get("tool_call")!(

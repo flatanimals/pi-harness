@@ -144,6 +144,43 @@ describe("checks-gate extension", () => {
     expect(content).toContain("[REDACTED]");
   });
 
+  it("enforces maxRetries across continuations within one task", async () => {
+    const h = setup(repo);
+    h.setCheckResult("npm test", 1, "FAIL");
+    await h.emit("agent_start");
+    write("src/a.ts", "x");
+    h.setDirty(["src/a.ts"]);
+
+    const outcomes: boolean[] = [];
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const result = (await h.emit("agent_before_settle")) as { continue?: boolean } | undefined;
+      outcomes.push(result?.continue === true);
+      if (!result?.continue) break;
+      await h.emit("agent_start"); // the continuation is a new low-level run
+      write("src/a.ts", `attempt ${attempt}`);
+    }
+
+    expect(outcomes).toEqual([true, true, false]);
+  });
+
+  it("starts a fresh retry budget for the next task", async () => {
+    const h = setup(repo);
+    h.setCheckResult("npm test", 1, "FAIL");
+    await h.emit("agent_start");
+    write("src/a.ts", "x");
+    h.setDirty(["src/a.ts"]);
+    await h.emit("agent_before_settle");
+    await h.emit("agent_start");
+    await h.emit("agent_before_settle");
+    await h.emit("agent_settled", { aborted: false });
+
+    await h.emit("agent_start");
+    write("src/a.ts", "new task edit");
+    const result = (await h.emit("agent_before_settle")) as { continue?: boolean } | undefined;
+
+    expect(result?.continue).toBe(true);
+  });
+
   it("reports each check result on pi.events", async () => {
     const h = setup(repo);
     await h.emit("agent_start");

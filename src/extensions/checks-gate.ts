@@ -26,6 +26,7 @@ import { getComponentsWithChecks, matchGlob } from "../utils/component-matcher.j
 import type { Component } from "../config/types.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
 import { HARNESS_EVENTS, type CheckEvent } from "./events.js";
+import { onTaskStart } from "./lifecycle.js";
 
 interface CheckResult {
   component: string;
@@ -38,7 +39,9 @@ export default function checksGate(pi: ExtensionAPI): void {
   let retries = 0;
   let baseline = new Map<string, string>();
 
-  pi.on("agent_start", async (_event, ctx) => {
+  // Retry budget and baseline span the whole task: each failing check
+  // requests a continuation, which starts a new low-level run
+  onTaskStart(pi, async (_event, ctx) => {
     retries = 0;
     baseline = await snapshotDirtyFiles(pi, ctx.cwd);
   });

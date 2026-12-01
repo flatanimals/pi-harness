@@ -7,7 +7,8 @@
  * - planDir: automatically exempt (plan-first workflow)
  *
  * Behavior:
- * - Holds the FIRST write/edit/mutating-bash of each agent run
+ * - Holds the FIRST write/edit/mutating-bash of each task (a user prompt,
+ *   including any retries and continuations until the agent settles)
  * - Shows the plan and proposed change, blocks until user approves
  * - After approval, the rest of that run goes through
  * - Headless mode (no UI) fails closed
@@ -23,6 +24,7 @@ import { isPathExempt } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
 import { HARNESS_EVENTS, type ApprovalEvent } from "./events.js";
+import { onTaskStart } from "./lifecycle.js";
 
 /** True when `command` is exactly one of the test/lint/typecheck commands in harness.json. */
 export function isConfiguredCheckCommand(command: string, config: HarnessConfigWithDefaults): boolean {
@@ -42,7 +44,8 @@ export default function approvalGate(pi: ExtensionAPI): void {
     pi.events.emit(HARNESS_EVENTS.approval, payload);
   };
 
-  pi.on("agent_start", async () => {
+  // Approval lasts for the whole task, including continuations and retries
+  onTaskStart(pi, () => {
     approved = false;
     lastPlan = "";
   });

@@ -25,6 +25,7 @@ import { getConfig, getConfigPath } from "../config/loader.js";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
 import { HARNESS_EVENTS, type ApprovalEvent, type BlockEvent, type CheckEvent } from "./events.js";
+import { onTaskStart } from "./lifecycle.js";
 
 interface RunLogEntry {
   timestamp: string;
@@ -57,7 +58,8 @@ export default function runLog(pi: ExtensionAPI): void {
   pi.events.on(HARNESS_EVENTS.block, record("blocks"));
   pi.events.on(HARNESS_EVENTS.check, record("checkResults"));
 
-  pi.on("agent_start", async (_event, ctx) => {
+  // One log entry pair per task (continuations and retries are the same run)
+  onTaskStart(pi, async (_event, ctx) => {
     const config = getConfig(ctx.cwd);
     if (!config.runLog.enabled) {
       run = null;

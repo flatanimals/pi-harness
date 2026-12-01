@@ -25,6 +25,7 @@ import {
   emptyUsage,
   addUsage,
 } from "../usage/index.js";
+import { onTaskStart } from "./lifecycle.js";
 
 function generateRunId(): string {
   const now = new Date();
@@ -45,7 +46,8 @@ export default function usageMeter(pi: ExtensionAPI): void {
   let registry = new MetricsRegistry();
   let currentTurn = 0;
 
-  pi.on("agent_start", async (_event, ctx) => {
+  // Totals cover the whole task, including continuations and retries
+  onTaskStart(pi, async (_event, ctx) => {
     const config = getConfig(ctx.cwd);
     if (!config.usage.enabled) return;
 
