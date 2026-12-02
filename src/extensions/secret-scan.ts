@@ -40,7 +40,13 @@ export default function secretScan(pi: ExtensionAPI): void {
     if (result?.block) {
       const input = event.input as { path?: unknown; command?: unknown };
       const target = event.toolName === "bash" ? redactSecrets(String(input.command ?? "")) : String(input.path ?? "");
-      const payload: BlockEvent = { source: "secret-scan", tool: event.toolName, target, reason: result.reason ?? "" };
+      const payload: BlockEvent = {
+        source: "secret-scan",
+        toolCallId: event.toolCallId,
+        tool: event.toolName,
+        target,
+        reason: result.reason ?? "",
+      };
       pi.events.emit(HARNESS_EVENTS.block, payload);
     }
     return result;

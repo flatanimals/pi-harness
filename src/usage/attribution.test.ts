@@ -5,6 +5,7 @@ import {
   estimateTokensFromText,
   hashArgs,
   usageFromMessage,
+  markBlocked,
 } from "./attribution.js";
 
 describe("usage attribution", () => {
@@ -67,5 +68,34 @@ describe("usage attribution", () => {
       total: 18,
       cost: 0.001,
     });
+  });
+});
+
+describe("markBlocked", () => {
+  const pending = [
+    { toolCallId: "a", toolName: "write", args: {}, phase: "none" as const },
+    { toolCallId: "b", toolName: "bash", args: {}, phase: "none" as const },
+  ];
+
+  it("marks existing results of blocked calls", () => {
+    const results = [{ toolCallId: "a", toolName: "write", isError: true }];
+    expect(markBlocked(pending, results, new Set(["a"]))).toEqual([{ toolCallId: "a", toolName: "write", isError: true, blocked: true }]);
+  });
+
+  it("adds a result for blocked calls that produced none", () => {
+    expect(markBlocked(pending, [], new Set(["b"]))).toEqual([{ toolCallId: "b", toolName: "bash", blocked: true }]);
+  });
+
+  it("leaves other calls alone and does not mutate its input", () => {
+    const results = [{ toolCallId: "a", toolName: "write" }];
+    const out = markBlocked(pending, results, new Set(["zzz"]));
+    expect(out).toEqual(results);
+    expect(results[0]).not.toHaveProperty("blocked");
+  });
+
+  it("makes attributeTools report outcome 'blocked' (over 'error')", () => {
+    const results = markBlocked(pending, [{ toolCallId: "a", toolName: "write", isError: true }], new Set(["a"]));
+    const tools = attributeTools({ usage: { input: 0, output: 10, cacheRead: 0, cacheWrite: 0, total: 10, cost: 0 }, pending, results, turnCostUsd: 0 });
+    expect(tools.map((t) => t.outcome)).toEqual(["blocked", "ok"]);
   });
 });

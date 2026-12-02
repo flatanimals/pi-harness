@@ -10,6 +10,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getEffectiveConfig } from "./effective-config.js";
 import {
   attributeTools,
+  markBlocked,
   usageFromMessage,
   modelProviderFromMessage,
   type PendingToolCall,
@@ -26,6 +27,7 @@ import {
   addUsage,
 } from "../usage/index.js";
 import { onTaskStart } from "./lifecycle.js";
+import { HARNESS_EVENTS, type ApprovalEvent } from "./events.js";
 
 function generateRunId(): string {
   const now = new Date();
@@ -45,6 +47,17 @@ export default function usageMeter(pi: ExtensionAPI): void {
   let totals = emptyUsage();
   let registry = new MetricsRegistry();
   let currentTurn = 0;
+  /** Tool calls blocked by a gate (protected paths, secret scan, approval). */
+  let blockedIds = new Set<string>();
+
+  const recordBlocked = (data: unknown) => {
+    const id = (data as { toolCallId?: unknown }).toolCallId;
+    if (typeof id === "string" && id) blockedIds.add(id);
+  };
+  pi.events.on(HARNESS_EVENTS.block, recordBlocked);
+  pi.events.on(HARNESS_EVENTS.approval, (data) => {
+    if ((data as ApprovalEvent).decision !== "approved") recordBlocked(data);
+  });
 
   // Totals cover the whole task, including continuations and retries
   onTaskStart(pi, async (_event, ctx) => {
@@ -60,6 +73,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
     totals = emptyUsage();
     registry = new MetricsRegistry(config.usage.extraToolLabels);
     currentTurn = 0;
+    blockedIds = new Set();
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
@@ -157,7 +171,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
     const tools = attributeTools({
       usage,
       pending,
-      results,
+      results: markBlocked(pending, results, blockedIds),
       extraToolLabels: config.usage.extraToolLabels,
       turnCostUsd: usage.cost,
     });
@@ -220,7 +234,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
       const tools = attributeTools({
         usage,
         pending: pendingFromResults,
-        results: toolResults,
+        results: markBlocked(pendingFromResults, toolResults, blockedIds),
         extraToolLabels: config.usage.extraToolLabels,
         turnCostUsd: usage.cost,
       });

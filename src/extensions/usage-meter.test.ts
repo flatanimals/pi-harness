@@ -7,18 +7,33 @@ import usageMeter from "./usage-meter.js";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
+function createBus() {
+  const listeners = new Map<string, Array<(data: unknown) => void>>();
+  return {
+    on(channel: string, fn: (data: unknown) => void) {
+      listeners.set(channel, [...(listeners.get(channel) ?? []), fn]);
+      return () => {};
+    },
+    emit(channel: string, data: unknown) {
+      for (const fn of listeners.get(channel) ?? []) fn(data);
+    },
+  };
+}
+
 function setup(repo: string) {
   const handlers = new Map<string, Handler[]>();
+  const events = createBus();
   const api = {
     on: (name: string, h: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), h]),
     registerCommand: vi.fn(),
+    events,
   };
   usageMeter(api as unknown as Parameters<typeof usageMeter>[0]);
   const ctx = { cwd: repo, isProjectTrusted: () => true, hasUI: true, ui: { notify: vi.fn() } };
   const emit = async (name: string, event: unknown = {}) => {
     for (const h of handlers.get(name) ?? []) await h(event, ctx);
   };
-  return { emit, ctx };
+  return { emit, ctx, events };
 }
 
 const assistant = (input: number, output: number, cost: number) => ({
@@ -75,6 +90,57 @@ describe("usage-meter extension", () => {
     const file = readdirSync(dir).find((f) => f.endsWith(".usage.jsonl"))!;
     const lines = readFileSync(join(dir, file), "utf-8").trim().split("\n");
     expect(lines.length).toBeGreaterThanOrEqual(2); // one turn + summary
+  });
+
+  describe("blocked outcome", () => {
+    const readTools = () => {
+      const dir = join(repo, ".pi", "runs");
+      const file = readdirSync(dir).find((f) => f.endsWith(".usage.jsonl"))!;
+      return readFileSync(join(dir, file), "utf-8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { tools: Array<{ toolCallId: string; outcome: string }> })
+        .flatMap((r) => r.tools);
+    };
+
+    const runToolCalls = async (
+      h: ReturnType<typeof setup>,
+      between: () => void
+    ) => {
+      await h.emit("agent_start");
+      await h.emit("message_end", assistant(10, 10, 0));
+      for (const id of ["blocked-1", "ok-1", "rejected-1", "approved-1"]) {
+        await h.emit("tool_execution_start", { toolCallId: id, toolName: "write", args: {} });
+      }
+      between();
+      await h.emit("tool_execution_end", { toolCallId: "ok-1", toolName: "write", result: "done", isError: false });
+      await h.emit("message_end", assistant(10, 10, 0));
+      await h.emit("agent_settled", { aborted: false });
+    };
+
+    it("marks calls blocked by a gate or not approved as 'blocked'", async () => {
+      const h = setup(repo);
+      await runToolCalls(h, () => {
+        h.events.emit("pi-harness:block", { source: "protected-paths", toolCallId: "blocked-1", tool: "write", target: ".env", reason: "x" });
+        h.events.emit("pi-harness:approval", { toolCallId: "rejected-1", tool: "write", target: "a", decision: "rejected" });
+        h.events.emit("pi-harness:approval", { toolCallId: "approved-1", tool: "write", target: "b", decision: "approved" });
+      });
+
+      const outcomes = Object.fromEntries(readTools().map((t) => [t.toolCallId, t.outcome]));
+      expect(outcomes).toEqual({ "blocked-1": "blocked", "ok-1": "ok", "rejected-1": "blocked", "approved-1": "ok" });
+    });
+
+    it("forgets blocked calls at the next task", async () => {
+      const h = setup(repo);
+      await runToolCalls(h, () => {
+        h.events.emit("pi-harness:block", { source: "secret-scan", toolCallId: "blocked-1", tool: "write", target: "a", reason: "x" });
+      });
+      rmSync(join(repo, ".pi"), { recursive: true });
+
+      await runToolCalls(h, () => {});
+
+      expect(readTools().every((t) => t.outcome === "ok")).toBe(true);
+    });
   });
 
   it("records nothing when usage is disabled", async () => {

@@ -10,6 +10,8 @@ export const HARNESS_EVENTS = {
 } as const;
 
 export interface ApprovalEvent {
+  /** The tool call the decision applies to. */
+  toolCallId: string;
   tool: string;
   /** File path for write/edit, command for bash. */
   target: string;
@@ -24,6 +26,8 @@ export interface CheckEvent {
 
 export interface BlockEvent {
   source: "protected-paths" | "secret-scan";
+  /** The tool call that was blocked. */
+  toolCallId: string;
   tool: string;
   /** File path for write/edit, command for bash. */
   target: string;

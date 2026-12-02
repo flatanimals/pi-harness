@@ -42,7 +42,7 @@ export default function protectedPaths(pi: ExtensionAPI): void {
           }
 
           const reason = `Bash command references protected path "${protectedPattern}". Use migrations, generators, or manual commands instead.`;
-          reportBlock(pi, "bash", command, reason);
+          reportBlock(pi, event.toolCallId, "bash", command, reason);
           return { block: true, reason };
         }
       }
@@ -66,12 +66,12 @@ export default function protectedPaths(pi: ExtensionAPI): void {
     }
 
     const reason = `"${path}" is protected (matches "${matchedPattern}"). Use migrations, generators, or manual commands instead, or ask the user.`;
-    reportBlock(pi, event.toolName, path, reason);
+    reportBlock(pi, event.toolCallId, event.toolName, path, reason);
     return { block: true, reason };
   });
 }
 
-function reportBlock(pi: ExtensionAPI, tool: string, target: string, reason: string): void {
-  const payload: BlockEvent = { source: "protected-paths", tool, target, reason };
+function reportBlock(pi: ExtensionAPI, toolCallId: string, tool: string, target: string, reason: string): void {
+  const payload: BlockEvent = { source: "protected-paths", toolCallId, tool, target, reason };
   pi.events.emit(HARNESS_EVENTS.block, payload);
 }

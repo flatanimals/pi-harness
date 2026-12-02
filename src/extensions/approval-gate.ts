@@ -60,8 +60,8 @@ export default function approvalGate(pi: ExtensionAPI): void {
   let approved = false;
   let lastPlan = "";
 
-  const report = (tool: string, target: string, decision: ApprovalEvent["decision"]) => {
-    const payload: ApprovalEvent = { tool, target, decision };
+  const report = (toolCallId: string, tool: string, target: string, decision: ApprovalEvent["decision"]) => {
+    const payload: ApprovalEvent = { toolCallId, tool, target, decision };
     pi.events.emit(HARNESS_EVENTS.approval, payload);
   };
 
@@ -112,7 +112,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
       }
 
       if (!ctx.hasUI) {
-        report("bash", command, "blocked-headless");
+        report(event.toolCallId, "bash", command, "blocked-headless");
         return {
           block: true,
           reason: `Approval gate: mutating bash command blocked in headless mode (${analysis.reason}). Re-run interactively or set approval.mode to 'off'.`,
@@ -126,20 +126,20 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
       if (choice === "Approve this run") {
         approved = true;
-        report("bash", command, "approved");
+        report(event.toolCallId, "bash", command, "approved");
         return undefined;
       }
 
       if (choice === "Reject with feedback") {
         const note = await ctx.ui.editor("Tell the agent what to change:", "");
-        report("bash", command, "rejected");
+        report(event.toolCallId, "bash", command, "rejected");
         return {
           block: true,
           reason: `User rejected the command. Feedback: ${note ?? "(none)"}. Revise and ask again.`,
         };
       }
 
-      report("bash", command, "aborted");
+      report(event.toolCallId, "bash", command, "aborted");
       return { block: true, reason: "User aborted.", terminate: true };
     }
 
@@ -152,7 +152,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
     }
 
     if (!ctx.hasUI) {
-      report(event.toolName, path, "blocked-headless");
+      report(event.toolCallId, event.toolName, path, "blocked-headless");
       return {
         block: true,
         reason:
@@ -182,20 +182,20 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
     if (choice === "Approve this run") {
       approved = true;
-      report(event.toolName, path, "approved");
+      report(event.toolCallId, event.toolName, path, "approved");
       return undefined;
     }
 
     if (choice === "Reject with feedback") {
       const note = await ctx.ui.editor("Tell the agent what to change in its plan:", "");
-      report(event.toolName, path, "rejected");
+      report(event.toolCallId, event.toolName, path, "rejected");
       return {
         block: true,
         reason: `User rejected the change. Feedback: ${note ?? "(none)"}. Revise the plan and ask again.`,
       };
     }
 
-    report(event.toolName, path, "aborted");
+    report(event.toolCallId, event.toolName, path, "aborted");
     return { block: true, reason: "User aborted.", terminate: true };
   });
 
