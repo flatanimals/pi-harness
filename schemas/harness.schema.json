@@ -11,7 +11,7 @@
     },
     "components": {
       "type": "array",
-      "description": "Components of the codebase, each with path globs and optional check commands",
+      "description": "Components of the codebase, each with path globs and optional check commands. Check commands run via sh -c and only in projects Pi reports as trusted.",
       "items": {
         "type": "object",
         "properties": {
@@ -61,11 +61,11 @@
     "protectedPaths": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Path patterns that the agent must never write to (e.g., ['.env', 'config/secrets/**'])"
+      "description": "Path patterns that the agent must never write to, added to the defaults (.env, .git/, node_modules/). Gitignore-like: a pattern without a slash matches a path component at any depth ('.env', '*.lock'); a pattern with a slash is anchored to the repo root ('config/secrets/**')."
     },
     "planDir": {
       "type": "string",
-      "description": "Directory for plan documents, relative to repo root (e.g., 'docs/plans')"
+      "description": "Directory for plan documents, relative to repo root (default: 'docs/plans'). Always exempt from approval and from checks. Ignored in untrusted projects."
     },
     "approval": {
       "type": "object",
@@ -74,12 +74,12 @@
         "mode": {
           "type": "string",
           "enum": ["required", "off"],
-          "description": "Whether approval is required for code changes"
+          "description": "Whether the first change of each task (prompt, including retries and continuations) needs approval. Unrecognized bash commands count as changes. 'off' is ignored in untrusted projects."
         },
         "exemptPaths": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Glob patterns for paths that don't require approval (e.g., plan directory)"
+          "description": "Patterns (same rules as protectedPaths) for paths that don't require approval. planDir is added automatically. Ignored in untrusted projects."
         }
       },
       "required": ["mode"],
@@ -118,14 +118,14 @@
         },
         "dir": {
           "type": "string",
-          "description": "Directory for run logs, relative to repo root (default: '.pi/runs')"
+          "description": "Directory for run logs, relative to the session working directory (default: '.pi/runs'). Ignored in untrusted projects."
         }
       },
       "additionalProperties": false
     },
     "secretScan": {
       "type": "object",
-      "description": "Hard gate: block commits/pushes/writes that contain secrets",
+      "description": "Hard gate: block commits/pushes/writes that contain secrets. In untrusted projects these settings are ignored and the defaults apply.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -187,7 +187,7 @@
         },
         "otel": {
           "type": "object",
-          "description": "Optional OTLP/HTTP metrics exporter (off by default; headers via OTEL_EXPORTER_OTLP_HEADERS)",
+          "description": "Optional OTLP/HTTP metrics exporter (off by default; headers via OTEL_EXPORTER_OTLP_HEADERS). Ignored in untrusted projects.",
           "properties": {
             "enabled": { "type": "boolean" },
             "endpoint": {
@@ -199,7 +199,7 @@
         },
         "prometheusTextfile": {
           "type": "string",
-          "description": "Optional path for Prometheus textfile collector output"
+          "description": "Optional path for Prometheus textfile collector output, relative to the session working directory. Ignored in untrusted projects."
         },
         "extraToolLabels": {
           "type": "array",

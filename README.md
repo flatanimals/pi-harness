@@ -259,6 +259,8 @@ Token usage accounting with JSONL, end-of-session summary, and optional exporter
 ```
 
 Metric labels are cardinality-bounded: `model`, `provider`, `tool`, `token_type`, `phase`, `outcome` only.
+`outcome` is `ok`, `error`, or `blocked` (stopped by protected paths, secret scan, or a
+rejected/aborted approval). Totals cover the whole task, including retries and continuations.
 
 #### Grafana / Prometheus
 
