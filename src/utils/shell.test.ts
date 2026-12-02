@@ -7,6 +7,8 @@ import {
   stripShellKeywords,
   stripEnvAssignments,
   parseRedirects,
+  unwrapCommand,
+  commandName,
   SUBST_PLACEHOLDER,
 } from "./shell.js";
 
@@ -165,5 +167,35 @@ describe("parseRedirects", () => {
 
   it("strips input redirects from the command text", () => {
     expect(parseRedirects("xargs rm < list.txt").command).toBe("xargs rm");
+  });
+});
+
+describe("unwrapCommand / commandName", () => {
+  it.each([
+    ["sudo", ["-u", "root", "git", "push"], ["git", "push"]],
+    ["env", ["-i", "A=1", "git", "commit"], ["git", "commit"]],
+    ["nice", ["-n", "5", "git", "push"], ["git", "push"]],
+    ["timeout", ["-s", "KILL", "10", "git", "push"], ["git", "push"]],
+    ["xargs", ["-n", "1", "git", "add"], ["git", "add"]],
+    ["command", ["git", "status"], ["git", "status"]],
+  ])("%s %j runs %j", (name, args, inner) => {
+    expect(unwrapCommand(name, args)).toEqual({ kind: "tokens", tokens: inner });
+  });
+
+  it("returns the script for sh -c and eval", () => {
+    expect(unwrapCommand("bash", ["-lc", "git push"])).toEqual({ kind: "script", script: "git push" });
+    expect(unwrapCommand("eval", ["git", "push"])).toEqual({ kind: "script", script: "git push" });
+  });
+
+  it("is opaque for a shell running a script file", () => {
+    expect(unwrapCommand("sh", ["deploy.sh"])).toEqual({ kind: "opaque" });
+  });
+
+  it("returns null for non-wrappers", () => {
+    expect(unwrapCommand("git", ["push"])).toBeNull();
+  });
+
+  it("strips directories from command names", () => {
+    expect(commandName("/usr/bin/git")).toBe("git");
   });
 });

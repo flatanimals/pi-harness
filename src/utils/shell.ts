@@ -435,3 +435,76 @@ export function parseRedirects(segment: string): RedirectParse {
 
   return { command: command.replace(/\s+/g, " ").trim(), writes };
 }
+
+/** `/usr/bin/rm` -> `rm` */
+export function commandName(word: string): string {
+  const slash = word.lastIndexOf("/");
+  return slash >= 0 ? word.slice(slash + 1) : word;
+}
+
+export type Unwrapped =
+  | { kind: "tokens"; tokens: string[] }
+  | { kind: "script"; script: string }
+  | { kind: "opaque" };
+
+/**
+ * Commands that run another command. Returns what they run, or null when
+ * `name` is not a wrapper.
+ */
+export function unwrapCommand(name: string, args: string[]): Unwrapped | null {
+  switch (name) {
+    case "sudo":
+    case "doas":
+      return { kind: "tokens", tokens: skipOptions(args, ["-u", "-g", "-C", "-D", "-h", "-p", "-U", "-r", "-t"]) };
+    case "env": {
+      const rest = skipOptions(args, ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]);
+      return { kind: "tokens", tokens: stripEnvAssignments(rest) };
+    }
+    case "command":
+      if (args.some((a) => a === "-v" || a === "-V")) return { kind: "tokens", tokens: [] };
+      return { kind: "tokens", tokens: skipOptions(args, []) };
+    case "builtin":
+    case "exec":
+    case "nohup":
+    case "time":
+      return { kind: "tokens", tokens: skipOptions(args, []) };
+    case "nice":
+      return { kind: "tokens", tokens: skipOptions(args, ["-n", "--adjustment"]) };
+    case "stdbuf":
+      return { kind: "tokens", tokens: skipOptions(args, ["-i", "-o", "-e"]) };
+    case "timeout": {
+      const rest = skipOptions(args, ["-s", "--signal", "-k", "--kill-after"]);
+      return { kind: "tokens", tokens: rest.slice(1) }; // drop DURATION
+    }
+    case "xargs":
+      return {
+        kind: "tokens",
+        tokens: skipOptions(args, ["-n", "-L", "-I", "-P", "-d", "-s", "-E", "-a", "--max-args", "--max-procs", "--delimiter", "--arg-file", "--replace"]),
+      };
+    case "sh":
+    case "bash":
+    case "zsh":
+    case "dash":
+    case "ksh": {
+      const c = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
+      if (c >= 0 && args[c + 1] !== undefined) return { kind: "script", script: args[c + 1]! };
+      return { kind: "opaque" };
+    }
+    case "eval":
+      return { kind: "script", script: args.join(" ") };
+    default:
+      return null;
+  }
+}
+
+/** Skip leading options (and the values of options listed in `withValue`). */
+export function skipOptions(args: string[], withValue: string[]): string[] {
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i]!;
+    if (a === "--") return args.slice(i + 1);
+    if (!a.startsWith("-") || a === "-") break;
+    i += withValue.includes(a) ? 2 : 1;
+  }
+  return args.slice(i);
+}
