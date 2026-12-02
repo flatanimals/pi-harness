@@ -64,3 +64,38 @@ describe("analyzeGitOps", () => {
     expect(r.bypassReasons).toContain("PI_HARNESS_SKIP_SCAN");
   });
 });
+
+describe("analyzeGitOps (characterization: must keep working)", () => {
+  it.each([
+    ["git commit -m x", { isCommit: true, isPush: false, hasHookBypass: false }],
+    ["git push origin main", { isCommit: false, isPush: true, hasHookBypass: false }],
+    ["git --no-pager commit -m x", { isCommit: true, hasHookBypass: false }],
+    ["git -C /r -c user.name=x commit -m y", { isCommit: true, hasHookBypass: false }],
+    ["cd repo && git push", { isPush: true }],
+    ["git push; git status", { isPush: true }],
+    ["git commit -m x | cat", { isCommit: true }],
+    ["git commit -m x 2>&1", { isCommit: true, hasHookBypass: false }],
+    ["env FOO=1 git commit -m x", { isCommit: true, hasHookBypass: false }],
+    ["sudo git push --no-verify", { isPush: true, hasHookBypass: true }],
+    ["git commit -n -m x", { isCommit: true, hasHookBypass: true }],
+    ["git -ccore.hooksPath=/x commit -m y", { isCommit: true, hasHookBypass: true }],
+    ["HUSKY=0 git commit -m x", { isCommit: true, hasHookBypass: true }],
+    [`GIT_CONFIG_PARAMETERS="'core.hooksPath=/x'" git commit -m y`, { isCommit: true, hasHookBypass: true }],
+    ["export PI_HARNESS_SKIP_SCAN=1; git commit -m x", { isCommit: true, setsSkipScan: true, hasHookBypass: true }],
+    ["git log --no-verify", { isCommit: false, isPush: false, hasHookBypass: false, isGit: true }],
+    ["HUSKY=0 npm test", { isGit: false, hasHookBypass: false }],
+    ["echo hello", { isGit: false, isCommit: false }],
+  ])("%j", (command, expected) => {
+    expect(analyzeGitOps(command)).toEqual(expect.objectContaining(expected));
+  });
+
+  it("lists subcommands in order", () => {
+    expect(analyzeGitOps("git add . && git commit -m x && git push").subcommands).toEqual(["add", "commit", "push"]);
+  });
+
+  it("names each bypass", () => {
+    expect(analyzeGitOps("HUSKY=0 git commit --no-verify -m x").bypassReasons).toEqual(
+      expect.arrayContaining(["--no-verify", "HUSKY=0"])
+    );
+  });
+});
