@@ -16,6 +16,7 @@ import { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from "node
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import { assertPortFree, spawnMockServer, stopMockProcess } from "./mock-process.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..");
@@ -48,17 +49,9 @@ async function sleep(ms: number): Promise<void> {
 
 async function startMockServer(): Promise<void> {
   console.log("Starting mock server on port", MOCK_PORT);
-  mockServer = spawn("npx", ["tsx", join(__dirname, "mock-server.ts")], {
-    env: { ...process.env, MOCK_PORT: String(MOCK_PORT) },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  await assertPortFree(MOCK_URL);
+  mockServer = spawnMockServer(join(__dirname, "mock-server.ts"), MOCK_PORT);
 
-  mockServer.stdout?.on("data", (data) => {
-    if (process.env["DEBUG"]) console.log(`[mock] ${data}`);
-  });
-  mockServer.stderr?.on("data", (data) => {
-    if (process.env["DEBUG"]) console.error(`[mock] ${data}`);
-  });
 
   for (let i = 0; i < 30; i++) {
     try {
@@ -75,7 +68,7 @@ async function startMockServer(): Promise<void> {
 
 function stopMockServer(): void {
   if (mockServer) {
-    mockServer.kill("SIGTERM");
+    stopMockProcess(mockServer);
     mockServer = null;
   }
 }

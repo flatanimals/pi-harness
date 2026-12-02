@@ -455,6 +455,8 @@ async function main(): Promise<void> {
   console.log("=== Pi Harness Init E2E Tests ===\n");
 
   mkdirSync(FIXTURES_DIR, { recursive: true });
+  // process.exit() below skips the finally block, so also clean up on exit
+  process.once("exit", cleanupFixtures);
 
   try {
     results.push(await testNodeInit());

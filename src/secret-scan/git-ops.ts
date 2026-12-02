@@ -1,7 +1,24 @@
 /**
  * Detect git commit / push / hook-bypass patterns in bash commands.
- * Complements bash-analyzer with multi-statement and `git -C` / `git -c` awareness.
+ *
+ * Uses the shared quote-aware shell parser (utils/shell.ts), so it sees every
+ * command in chains, pipes, subshells, $(...)/backtick substitutions,
+ * `sh -c` / `eval` strings and wrappers (sudo, env, nice, timeout, xargs),
+ * while ignoring heredoc bodies and text inside quoted arguments such as
+ * commit messages.
  */
+
+import {
+  commandName,
+  extractSubstitutions,
+  parseRedirects,
+  splitCommands,
+  stripEnvAssignments,
+  stripHeredocBodies,
+  stripShellKeywords,
+  tokenize,
+  unwrapCommand,
+} from "../utils/shell.js";
 
 export interface GitOpAnalysis {
   isCommit: boolean;
@@ -16,234 +33,130 @@ export interface GitOpAnalysis {
   subcommands: string[];
 }
 
-/** Split a shell command into top-level segments on ; | && || & */
-export function splitShellSegments(command: string): string[] {
-  const segments: string[] = [];
-  let current = "";
-  let inSingle = false;
-  let inDouble = false;
+const GIT_GLOBALS_WITH_VALUE = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--config-env",
+  "--exec-path",
+  "--super-prefix",
+]);
 
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]!;
-    const next = command[i + 1];
+/** Assignment-style tokens that change git config or skip hooks/scans. */
+const ENV_BYPASSES: Array<[RegExp, string]> = [
+  [/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)=/, "GIT_CONFIG_* env override"],
+  [/^GIT_CONFIG_PARAMETERS=/, "GIT_CONFIG_PARAMETERS"],
+  // A real assignment has no spaces; "core.hooksPath=x in docs" is message text
+  [/^core\.hooksPath=\S*$/i, "core.hooksPath override"],
+];
 
-    if (c === "'" && !inDouble) {
-      inSingle = !inSingle;
-      current += c;
-      continue;
-    }
-    if (c === '"' && !inSingle) {
-      inDouble = !inDouble;
-      current += c;
-      continue;
-    }
-    if (!inSingle && !inDouble) {
-      if ((c === "&" && next === "&") || (c === "|" && next === "|")) {
-        if (current.trim()) segments.push(current.trim());
-        current = "";
-        i++;
-        continue;
+const SKIP_SCAN = /^PI_HARNESS_SKIP_SCAN=(1|true)$/i;
+
+export function analyzeGitOps(command: string): GitOpAnalysis {
+  const result: GitOpAnalysis = {
+    isCommit: false,
+    isPush: false,
+    isGit: false,
+    hasHookBypass: false,
+    setsSkipScan: false,
+    bypassReasons: [],
+    subcommands: [],
+  };
+  const envReasons: string[] = [];
+  let huskyOff = false;
+
+  const addReason = (list: string[], reason: string) => {
+    if (!list.includes(reason)) list.push(reason);
+  };
+
+  const visitScript = (script: string): void => {
+    const { outer, inner } = extractSubstitutions(stripHeredocBodies(script));
+    for (const segment of splitCommands(outer)) visitSegment(segment);
+    for (const sub of inner) visitScript(sub);
+  };
+
+  const visitSegment = (segment: string): void => {
+    const tokens = stripShellKeywords(tokenize(parseRedirects(segment).command));
+
+    // Assignments anywhere (prefix, export, env args) can carry bypasses
+    for (const token of tokens) {
+      if (SKIP_SCAN.test(token)) result.setsSkipScan = true;
+      if (token === "HUSKY=0") huskyOff = true;
+      for (const [pattern, reason] of ENV_BYPASSES) {
+        if (pattern.test(token)) addReason(envReasons, reason);
       }
-      if (c === ";" || c === "|" || c === "&" || c === "\n") {
-        if (current.trim()) segments.push(current.trim());
-        current = "";
-        continue;
-      }
     }
-    current += c;
+
+    visitCommand(stripEnvAssignments(tokens));
+  };
+
+  const visitCommand = (tokens: string[]): void => {
+    if (tokens.length === 0) return;
+    const name = commandName(tokens[0]!);
+    const args = tokens.slice(1);
+
+    const wrapped = unwrapCommand(name, args);
+    if (wrapped?.kind === "tokens") return visitCommand(stripEnvAssignments(wrapped.tokens));
+    if (wrapped?.kind === "script") return visitScript(wrapped.script);
+    if (name !== "git") return;
+
+    result.isGit = true;
+    const { sub, globals, rest } = parseGit(args);
+    if (!sub) return;
+    result.subcommands.push(sub);
+
+    if (sub === "commit") result.isCommit = true;
+    if (sub === "push") result.isPush = true;
+    if (sub !== "commit" && sub !== "push") return;
+
+    if (rest.some((a) => a === "--no-verify" || a.startsWith("--no-verify="))) {
+      addReason(result.bypassReasons, "--no-verify");
+    } else if (sub === "commit" && rest.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a) && !a.startsWith("--"))) {
+      addReason(result.bypassReasons, "--no-verify (-n)");
+    }
+    if (globals.some((g) => /^core\.hooksPath=/i.test(g))) {
+      addReason(result.bypassReasons, "git -c core.hooksPath=...");
+    }
+  };
+
+  visitScript(command);
+
+  const touchesHooks = result.isCommit || result.isPush;
+  if (touchesHooks) {
+    for (const r of envReasons) {
+      if (r === "core.hooksPath override" && result.bypassReasons.includes("git -c core.hooksPath=...")) continue;
+      addReason(result.bypassReasons, r);
+    }
+    if (huskyOff) addReason(result.bypassReasons, "HUSKY=0");
   }
-  if (current.trim()) segments.push(current.trim());
-  return segments;
-}
+  if (result.setsSkipScan) addReason(result.bypassReasons, "PI_HARNESS_SKIP_SCAN");
 
-function tokenize(segment: string): string[] {
-  const tokens: string[] = [];
-  let current = "";
-  let inSingle = false;
-  let inDouble = false;
-
-  for (let i = 0; i < segment.length; i++) {
-    const c = segment[i]!;
-    if (c === "'" && !inDouble) {
-      inSingle = !inSingle;
-      current += c;
-    } else if (c === '"' && !inSingle) {
-      inDouble = !inDouble;
-      current += c;
-    } else if (/\s/.test(c) && !inSingle && !inDouble) {
-      if (current) {
-        tokens.push(current);
-        current = "";
-      }
-    } else {
-      current += c;
-    }
-  }
-  if (current) tokens.push(current);
-  return tokens;
-}
-
-function stripQuotes(s: string): string {
-  return s.replace(/^["']|["']$/g, "");
+  result.hasHookBypass = result.bypassReasons.length > 0 && (touchesHooks || result.setsSkipScan);
+  return result;
 }
 
 /**
- * Walk argv of a git invocation, skipping only known *global* options (-C/-c/…),
- * returning the subcommand. Must not skip commit/push options like --no-verify.
+ * Split git argv into global `-c` config values, the subcommand, and the rest.
+ * Only known *global* options are skipped, never commit/push options.
  */
-function gitSubcommand(tokens: string[]): string | null {
-  if (tokens.length === 0) return null;
-  if (tokens[0] !== "git") return null;
-
-  const globalsWithArg = new Set([
-    "-C",
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--config-env",
-    "--exec-path",
-    "--super-prefix",
-  ]);
-  const globalsFlag = new Set([
-    "--bare",
-    "--no-pager",
-    "--paginate",
-    "-p",
-    "-P",
-    "--no-replace-objects",
-    "--literal-pathspecs",
-    "--glob-pathspecs",
-    "--noglob-pathspecs",
-    "--icase-pathspecs",
-  ]);
-
-  let i = 1;
-  while (i < tokens.length) {
-    const t = tokens[i]!;
-    if (globalsWithArg.has(t)) {
+function parseGit(args: string[]): { sub: string | null; globals: string[]; rest: string[] } {
+  const globals: string[] = [];
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i]!;
+    if (GIT_GLOBALS_WITH_VALUE.has(a)) {
+      if (a === "-c" && args[i + 1] !== undefined) globals.push(args[i + 1]!);
       i += 2;
-      continue;
-    }
-    // Compact forms: -Cpath / -ckey=value
-    if (/^-C./.test(t) || /^-c./.test(t)) {
+    } else if (/^-c./.test(a)) {
+      globals.push(a.slice(2));
       i += 1;
-      continue;
-    }
-    if (globalsFlag.has(t)) {
+    } else if (a.startsWith("-")) {
       i += 1;
-      continue;
-    }
-    if (t === "--") {
-      i += 1;
-      continue;
-    }
-    // First non-global token is the subcommand (even if later args are dashed)
-    return t.startsWith("-") ? null : t;
-  }
-  return null;
-}
-
-function detectBypasses(segment: string, tokens: string[]): string[] {
-  const reasons: string[] = [];
-
-  // Note: do not use \b before "--" — hyphens are non-word chars, so \b--no-verify fails after spaces.
-  if (tokens.includes("--no-verify") || /(?:^|[\s])--no-verify(?:$|[\s=])/.test(segment)) {
-    reasons.push("--no-verify");
-  } else if (gitSubcommand(tokens) === "commit" && tokens.includes("-n")) {
-    reasons.push("--no-verify (-n)");
-  }
-
-  // git -c core.hooksPath=...
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i]!;
-    if (t === "-c" && tokens[i + 1]) {
-      const kv = stripQuotes(tokens[i + 1]!);
-      if (/^core\.hooksPath=/i.test(kv)) {
-        reasons.push("git -c core.hooksPath=...");
-      }
-    }
-    if (/^-ccore\.hooksPath=/i.test(t)) {
-      reasons.push("git -c core.hooksPath=...");
+    } else {
+      return { sub: a, globals, rest: args.slice(i + 1) };
     }
   }
-
-  // Environment tricks: GIT_CONFIG_*, core.hooksPath via env, HUSKY=0 with intent to skip hooks
-  if (/\bGIT_CONFIG_(COUNT|KEY|VALUE)/.test(segment)) {
-    reasons.push("GIT_CONFIG_* env override");
-  }
-  if (/\bGIT_CONFIG_PARAMETERS=/.test(segment)) {
-    reasons.push("GIT_CONFIG_PARAMETERS");
-  }
-  // `env -i` / unsetting or overriding hooks path via env prefix
-  if (/\bcore\.hooksPath=/.test(segment) && !reasons.includes("git -c core.hooksPath=...")) {
-    reasons.push("core.hooksPath override");
-  }
-  if (/\bHUSKY=0\b/.test(segment) && /\bgit\b/.test(segment) && /\b(commit|push)\b/.test(segment)) {
-    reasons.push("HUSKY=0");
-  }
-
-  if (/\bPI_HARNESS_SKIP_SCAN=1\b/.test(segment) || /\bPI_HARNESS_SKIP_SCAN=true\b/i.test(segment)) {
-    reasons.push("PI_HARNESS_SKIP_SCAN");
-  }
-
-  return reasons;
-}
-
-export function analyzeGitOps(command: string): GitOpAnalysis {
-  const segments = splitShellSegments(command);
-  let isCommit = false;
-  let isPush = false;
-  let isGit = false;
-  let setsSkipScan = false;
-  const bypassReasons: string[] = [];
-  const subcommands: string[] = [];
-
-  // Whole-command check for the human escape hatch (any segment / env prefix)
-  if (/\bPI_HARNESS_SKIP_SCAN=(1|true)\b/i.test(command)) {
-    setsSkipScan = true;
-  }
-
-  for (const segment of segments) {
-    // Handle env PREFIX=value git ...
-    const cleaned = segment.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/, "");
-    const tokens = tokenize(cleaned);
-    // Also analyze original segment for env bypasses
-    const envBypasses = detectBypasses(segment, tokenize(segment));
-    for (const r of envBypasses) {
-      if (!bypassReasons.includes(r)) bypassReasons.push(r);
-    }
-
-    // Find git token (may be after env vars already stripped)
-    const gitIndex = tokens.indexOf("git");
-    if (gitIndex === -1) continue;
-    isGit = true;
-
-    const gitTokens = tokens.slice(gitIndex);
-    const sub = gitSubcommand(gitTokens);
-    if (!sub) continue;
-    subcommands.push(sub);
-
-    if (sub === "commit") isCommit = true;
-    if (sub === "push") isPush = true;
-
-    const bypasses = detectBypasses(segment, gitTokens);
-    for (const r of bypasses) {
-      if (!bypassReasons.includes(r)) bypassReasons.push(r);
-    }
-  }
-
-  if (setsSkipScan && !bypassReasons.includes("PI_HARNESS_SKIP_SCAN")) {
-    bypassReasons.push("PI_HARNESS_SKIP_SCAN");
-  }
-
-  return {
-    isCommit,
-    isPush,
-    isGit,
-    setsSkipScan,
-    hasHookBypass: bypassReasons.length > 0 && (isCommit || isPush || setsSkipScan),
-    bypassReasons,
-    subcommands,
-  };
+  return { sub: null, globals, rest: [] };
 }

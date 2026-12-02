@@ -98,3 +98,8 @@ All packs enable `secretScan` and `usage` by default:
 - **node** / **next**: empty path allowlist; block on commit, push, and write
 
 `pi-harness init` also installs a git pre-commit hook (`pi-harness scan --staged`) unless `--no-hooks` is passed.
+It adds the run-log directory (`.pi/runs/`) to `.gitignore` as well.
+
+`protectedPaths` use gitignore-like matching: entries without a slash
+(`yarn.lock`, `.env`) apply at any depth, entries with a slash
+(`db/schema.rb`, `prisma/migrations/**`) are anchored to the repo root.

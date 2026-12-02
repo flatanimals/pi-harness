@@ -49,6 +49,24 @@ export interface ToolResultInfo {
   blocked?: boolean;
 }
 
+/**
+ * Mark results of tool calls that a gate blocked (outcome "blocked").
+ * Adds a result entry for blocked calls that produced none. Returns a new array.
+ */
+export function markBlocked(
+  pending: PendingToolCall[],
+  results: ToolResultInfo[],
+  blockedIds: ReadonlySet<string>
+): ToolResultInfo[] {
+  const out = results.map((r) => (blockedIds.has(r.toolCallId) ? { ...r, blocked: true } : r));
+  for (const p of pending) {
+    if (blockedIds.has(p.toolCallId) && !out.some((r) => r.toolCallId === p.toolCallId)) {
+      out.push({ toolCallId: p.toolCallId, toolName: p.toolName, blocked: true });
+    }
+  }
+  return out;
+}
+
 export function splitOutputAcrossTools(
   outputTokens: number,
   toolCount: number

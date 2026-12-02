@@ -2,7 +2,7 @@
  * Config loader for harness.json with validation and defaults.
  */
 
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type {
   HarnessConfig,
@@ -19,7 +19,7 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
   planDir: "docs/plans",
   approval: {
     mode: "required",
-    exemptPaths: [],
+    exemptPaths: ["docs/plans/**"],
   },
   checks: {
     maxRetries: 2,
@@ -52,6 +52,11 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
     extraToolLabels: [],
   },
 };
+
+/** A fresh copy of the built-in defaults (used when no config is present). */
+export function getDefaultConfig(): HarnessConfigWithDefaults {
+  return structuredClone(DEFAULT_CONFIG);
+}
 
 export interface LoadResult {
   success: true;
@@ -140,8 +145,11 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     exemptPaths: userConfig.approval?.exemptPaths ?? [],
   };
 
-  if (userConfig.planDir && !approval.exemptPaths.includes(`${userConfig.planDir}/**`)) {
-    approval.exemptPaths = [...approval.exemptPaths, `${userConfig.planDir}/**`];
+  // planDir (explicit or default) is always exempt: plan-first workflow
+  const planDir = (userConfig.planDir ?? DEFAULT_CONFIG.planDir).replace(/^\.\//, "").replace(/\/+$/, "");
+  const planExempt = `${planDir}/**`;
+  if (!approval.exemptPaths.includes(planExempt)) {
+    approval.exemptPaths = [...approval.exemptPaths, planExempt];
   }
 
   const checks: Required<ChecksConfig> = {
@@ -187,7 +195,7 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
   return {
     components: userConfig.components ?? [],
     protectedPaths: [...new Set(protectedPaths)],
-    planDir: userConfig.planDir ?? DEFAULT_CONFIG.planDir,
+    planDir,
     approval,
     checks,
     runLog,
@@ -196,34 +204,67 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
   };
 }
 
-let cachedConfig: HarnessConfigWithDefaults | null = null;
-let cachedConfigPath: string | null = null;
+interface CacheEntry {
+  /** Resolved config path, or null when using defaults. */
+  configPath: string | null;
+  /** mtime of the config file when loaded (0 when absent). */
+  mtimeMs: number;
+  config: HarnessConfigWithDefaults;
+}
 
+/** Cached configs keyed by the directory they were loaded for. */
+const cache = new Map<string, CacheEntry>();
+
+function configStamp(startDir: string): { configPath: string | null; mtimeMs: number } {
+  const configPath = findConfigPath(startDir);
+  if (!configPath) return { configPath: null, mtimeMs: 0 };
+  try {
+    return { configPath: resolve(configPath), mtimeMs: statSync(configPath).mtimeMs };
+  } catch {
+    return { configPath: null, mtimeMs: 0 };
+  }
+}
+
+/**
+ * Load the config for `startDir`, cached per directory. The cache is
+ * invalidated automatically when harness.json appears, disappears, or changes,
+ * so callers never need to clear it. Invalid or missing configs fall back to
+ * defaults (with a warning for invalid ones).
+ */
 export function getConfig(startDir: string): HarnessConfigWithDefaults {
-  if (cachedConfig) return cachedConfig;
-
-  const result = loadConfig(startDir);
-  if (!result.success) {
-    console.warn(`[pi-harness] ${result.error}`);
-    if (result.details) {
-      for (const err of result.details) {
-        console.warn(`  - ${err.path}: ${err.message}`);
-      }
-    }
-    cachedConfig = DEFAULT_CONFIG;
-    return DEFAULT_CONFIG;
+  const key = resolve(startDir);
+  const stamp = configStamp(key);
+  const cached = cache.get(key);
+  if (cached && cached.configPath === stamp.configPath && cached.mtimeMs === stamp.mtimeMs) {
+    return cached.config;
   }
 
-  cachedConfig = result.config;
-  cachedConfigPath = result.configPath;
-  return result.config;
+  let config: HarnessConfigWithDefaults;
+  if (!stamp.configPath) {
+    config = structuredClone(DEFAULT_CONFIG);
+  } else {
+    const result = loadConfigFromPath(stamp.configPath);
+    if (result.success) {
+      config = result.config;
+    } else {
+      console.warn(`[pi-harness] ${result.error}`);
+      for (const err of result.details ?? []) {
+        console.warn(`  - ${err.path}: ${err.message}`);
+      }
+      config = structuredClone(DEFAULT_CONFIG);
+    }
+  }
+
+  cache.set(key, { ...stamp, config });
+  return config;
 }
 
+/** Path of the harness.json that applies to `startDir`, or null for defaults. */
+export function getConfigPath(startDir: string): string | null {
+  return configStamp(resolve(startDir)).configPath;
+}
+
+/** Drop all cached configs (tests only; the cache self-invalidates on change). */
 export function clearConfigCache(): void {
-  cachedConfig = null;
-  cachedConfigPath = null;
-}
-
-export function getCachedConfigPath(): string | null {
-  return cachedConfigPath;
+  cache.clear();
 }

@@ -2,8 +2,8 @@
  * Usage sinks: JSONL run log, end-of-session summary, OTLP, Prometheus textfile.
  */
 
-import { appendFileSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { boundLabels, assertLabelCardinality } from "./labels.js";
 import type { Phase, TokenType, TurnUsageRecord, UsageSnapshot } from "./types.js";
@@ -30,7 +30,7 @@ export class MetricsRegistry {
     assertLabelCardinality(bounded);
     const parts = Object.keys(bounded)
       .sort()
-      .map((k) => `${k}=${bounded[k]}`);
+      .map((k) => `${k}="${escapeLabelValue(bounded[k]!)}"`);
     return `${name}|${parts.join(",")}`;
   }
 
@@ -110,17 +110,10 @@ export class MetricsRegistry {
 
     for (const [k, values] of this.histograms) {
       const [name, labelStr] = splitKey(k);
-      const buckets = [...TOKEN_HISTOGRAM_BUCKETS];
-      let cumulative = 0;
-      for (const b of buckets) {
-        cumulative += values.filter((v) => v <= b).length;
-        // recount properly:
-      }
-      // Correct cumulative histogram
-      let running = 0;
-      for (const b of buckets) {
-        running = values.filter((v) => v <= b).length;
-        lines.push(`${name}_bucket{${labelStr},le="${b}"} ${running}`);
+      // Prometheus buckets are cumulative: count of observations <= le
+      for (const b of TOKEN_HISTOGRAM_BUCKETS) {
+        const cumulative = values.filter((v) => v <= b).length;
+        lines.push(`${name}_bucket{${labelStr},le="${b}"} ${cumulative}`);
       }
       lines.push(`${name}_bucket{${labelStr},le="+Inf"} ${values.length}`);
       lines.push(`${name}_sum{${labelStr}} ${values.reduce((a, b) => a + b, 0)}`);
@@ -135,14 +128,19 @@ export class MetricsRegistry {
   }
 }
 
+/** Escape a label value for the Prometheus text exposition format. */
+function escapeLabelValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+}
+
 function splitKey(k: string): [string, string] {
   const idx = k.indexOf("|");
   return [k.slice(0, idx), k.slice(idx + 1)];
 }
 
-export function writeJsonl(dir: string, runId: string, record: TurnUsageRecord): void {
+export function writeJsonl(cwd: string, dir: string, runId: string, record: TurnUsageRecord): void {
   try {
-    const logDir = join(process.cwd(), dir);
+    const logDir = resolve(cwd, dir);
     mkdirSync(logDir, { recursive: true });
     const file = join(logDir, `${runId.slice(0, 8)}.usage.jsonl`);
     const safe = JSON.parse(redactSecrets(JSON.stringify({
@@ -261,9 +259,4 @@ export function addUsage(a: UsageSnapshot, b: UsageSnapshot): UsageSnapshot {
     total: a.total + b.total,
     cost: a.cost + b.cost,
   };
-}
-
-export function ensureRunLogDir(dir: string): void {
-  const logDir = join(process.cwd(), dir);
-  if (!existsSync(logDir)) mkdirSync(logDir, { recursive: true });
 }

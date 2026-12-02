@@ -18,13 +18,14 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import { isPathProtected } from "../utils/path-matcher.js";
 import { analyzeBashCommand, pathReferencedInCommand } from "../utils/bash-analyzer.js";
+import { HARNESS_EVENTS, type BlockEvent } from "./events.js";
 
 export default function protectedPaths(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event, ctx) => {
-    const config = getConfig(process.cwd());
+    const config = getEffectiveConfig(ctx);
 
     if (event.toolName === "bash") {
       const command = String((event.input as { command?: unknown }).command ?? "");
@@ -35,15 +36,14 @@ export default function protectedPaths(pi: ExtensionAPI): void {
       }
 
       for (const protectedPattern of config.protectedPaths) {
-        if (pathReferencedInCommand(command, protectedPattern)) {
+        if (pathReferencedInCommand(command, protectedPattern, ctx.cwd)) {
           if (ctx.hasUI) {
             ctx.ui.notify(`Blocked bash command touching protected path: ${protectedPattern}`, "warning");
           }
 
-          return {
-            block: true,
-            reason: `Bash command references protected path "${protectedPattern}". Use migrations, generators, or manual commands instead.`,
-          };
+          const reason = `Bash command references protected path "${protectedPattern}". Use migrations, generators, or manual commands instead.`;
+          reportBlock(pi, event.toolCallId, "bash", command, reason);
+          return { block: true, reason };
         }
       }
 
@@ -55,7 +55,7 @@ export default function protectedPaths(pi: ExtensionAPI): void {
     }
 
     const path = String((event.input as { path?: unknown }).path ?? "");
-    const matchedPattern = isPathProtected(path, config.protectedPaths);
+    const matchedPattern = isPathProtected(path, config.protectedPaths, ctx.cwd);
 
     if (!matchedPattern) {
       return undefined;
@@ -65,9 +65,13 @@ export default function protectedPaths(pi: ExtensionAPI): void {
       ctx.ui.notify(`Blocked write to protected path: ${path}`, "warning");
     }
 
-    return {
-      block: true,
-      reason: `"${path}" is protected (matches "${matchedPattern}"). Use migrations, generators, or manual commands instead, or ask the user.`,
-    };
+    const reason = `"${path}" is protected (matches "${matchedPattern}"). Use migrations, generators, or manual commands instead, or ask the user.`;
+    reportBlock(pi, event.toolCallId, event.toolName, path, reason);
+    return { block: true, reason };
   });
+}
+
+function reportBlock(pi: ExtensionAPI, toolCallId: string, tool: string, target: string, reason: string): void {
+  const payload: BlockEvent = { source: "protected-paths", toolCallId, tool, target, reason };
+  pi.events.emit(HARNESS_EVENTS.block, payload);
 }

@@ -2,18 +2,31 @@
  * checks-gate.ts: before the agent settles, run checks for changed components.
  *
  * Config-driven version that:
- * - Snapshots dirty files at agent_start
- * - Maps files changed DURING the run to components
+ * - Snapshots dirty files (path + content hash) at agent_start
+ * - Maps files changed DURING the run to components (new dirty files, and
+ *   already-dirty files whose content changed)
  * - Runs test/lint/typecheck commands for affected components
- * - Sends failures back to the agent for fixing (up to maxRetries)
+ * - Sends failures back to the agent for fixing (up to maxRetries), with
+ *   secrets redacted from the output
+ *
+ * SECURITY: check commands come from harness.json and run via `sh -c`.
+ * In a project Pi reports as untrusted they are stripped by the trust
+ * policy (config/trust.ts), so nothing runs and the user is warned once.
  *
  * Uses agent_before_settle to intercept before the agent says it's done.
  */
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig, clearConfigCache } from "../config/loader.js";
+import { redactSecrets } from "../secret-scan/redact.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import { getComponentsWithChecks, matchGlob } from "../utils/component-matcher.js";
 import type { Component } from "../config/types.js";
+import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
+import { HARNESS_EVENTS, type CheckEvent } from "./events.js";
+import { onTaskStart } from "./lifecycle.js";
 
 interface CheckResult {
   component: string;
@@ -24,16 +37,17 @@ interface CheckResult {
 
 export default function checksGate(pi: ExtensionAPI): void {
   let retries = 0;
-  let baselineFiles = new Set<string>();
+  let baseline = new Map<string, string>();
 
-  pi.on("agent_start", async () => {
+  // Retry budget and baseline span the whole task: each failing check
+  // requests a continuation, which starts a new low-level run
+  onTaskStart(pi, async (_event, ctx) => {
     retries = 0;
-    clearConfigCache();
-    baselineFiles = await getGitStatus(pi);
+    baseline = await snapshotDirtyFiles(pi, ctx.cwd);
   });
 
-  pi.on("agent_before_settle", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("agent_before_settle", async (event, ctx) => {
+    const config = getEffectiveConfig(ctx);
 
     if (config.checks.runOn === "off") {
       return;
@@ -43,8 +57,8 @@ export default function checksGate(pi: ExtensionAPI): void {
       return;
     }
 
-    const currentFiles = await getGitStatus(pi);
-    const changedDuringRun = [...currentFiles].filter((f) => !baselineFiles.has(f));
+    const current = await snapshotDirtyFiles(pi, ctx.cwd);
+    const changedDuringRun = [...current].filter(([f, hash]) => baseline.get(f) !== hash).map(([f]) => f);
 
     const codeFiles = changedDuringRun.filter((f) => !isInPlanDir(f, config.planDir));
 
@@ -61,10 +75,12 @@ export default function checksGate(pi: ExtensionAPI): void {
     const failures: string[] = [];
 
     for (const component of components) {
-      const results = await runComponentChecks(pi, component, config.checks.defaultTimeout);
+      const results = await runComponentChecks(pi, ctx.cwd, component, config.checks.defaultTimeout);
       for (const result of results) {
+        const payload: CheckEvent = { component: result.component, checkType: result.checkType, success: result.success };
+        pi.events.emit(HARNESS_EVENTS.check, payload);
         if (!result.success) {
-          failures.push(`${result.component} ${result.checkType} failed:\n${result.output.slice(-3000)}`);
+          failures.push(redactSecrets(`${result.component} ${result.checkType} failed:\n${result.output.slice(-3000)}`));
         }
       }
     }
@@ -92,7 +108,7 @@ export default function checksGate(pi: ExtensionAPI): void {
   pi.registerCommand("checks-status", {
     description: "Show checks-gate status and retry count",
     handler: async (_args, ctx) => {
-      const config = getConfig(process.cwd());
+      const config = getEffectiveConfig(ctx);
       ctx.ui.notify(
         `Checks gate: ${config.checks.runOn}, retries: ${retries}/${config.checks.maxRetries}`,
         "info"
@@ -101,37 +117,19 @@ export default function checksGate(pi: ExtensionAPI): void {
   });
 }
 
-async function getGitStatus(pi: ExtensionAPI): Promise<Set<string>> {
-  const result = await pi.exec("git", ["status", "--porcelain=v1", "-z", "-uall"]);
-  const files = new Set<string>();
+/** Dirty files (per git status) mapped to a hash of their current content. */
+async function snapshotDirtyFiles(pi: ExtensionAPI, cwd: string): Promise<Map<string, string>> {
+  const result = await pi.exec("git", GIT_STATUS_ARGS, { cwd });
+  const files = result.code === 0 ? parsePorcelainZ(result.stdout) : [];
+  return new Map(files.map((f) => [f, hashFile(resolve(cwd, f))]));
+}
 
-  if (result.code !== 0) {
-    return files;
+function hashFile(path: string): string {
+  try {
+    return createHash("sha1").update(readFileSync(path)).digest("hex");
+  } catch {
+    return "<missing>";
   }
-
-  const entries = result.stdout.split("\0").filter(Boolean);
-
-  for (const entry of entries) {
-    if (entry.length < 4) continue;
-
-    const statusCode = entry.slice(0, 2);
-    let filePath = entry.slice(3);
-
-    if (statusCode.startsWith("R") || statusCode.startsWith("C")) {
-      const arrowIndex = filePath.indexOf(" -> ");
-      if (arrowIndex !== -1) {
-        filePath = filePath.slice(arrowIndex + 4);
-      }
-    }
-
-    if (filePath.startsWith('"') && filePath.endsWith('"')) {
-      filePath = JSON.parse(filePath) as string;
-    }
-
-    files.add(filePath);
-  }
-
-  return files;
 }
 
 function isInPlanDir(file: string, planDir: string): boolean {
@@ -147,6 +145,7 @@ function isInPlanDir(file: string, planDir: string): boolean {
 
 async function runComponentChecks(
   pi: ExtensionAPI,
+  cwd: string,
   component: Component,
   defaultTimeout: number
 ): Promise<CheckResult[]> {
@@ -162,7 +161,7 @@ async function runComponentChecks(
     if (!check.cmd) continue;
 
     const timeout = check.cmd.timeout ?? defaultTimeout;
-    const result = await pi.exec("sh", ["-c", check.cmd.command], { timeout });
+    const result = await pi.exec("sh", ["-c", check.cmd.command], { cwd, timeout });
 
     results.push({
       component: component.name,

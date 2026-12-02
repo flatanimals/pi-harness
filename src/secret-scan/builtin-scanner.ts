@@ -3,7 +3,6 @@
  * Reports file/line/ruleId only — never the matched value.
  */
 
-import { createHash } from "node:crypto";
 import type { ScanOptions, Scanner, SecretFinding } from "./types.js";
 import { fingerprintFinding } from "./redact.js";
 import { matchGlob } from "../utils/component-matcher.js";
@@ -225,9 +224,4 @@ export class BuiltinScanner implements Scanner {
 
     return filterFindings(unique, options);
   }
-}
-
-/** Hash content for allowlist fingerprints without storing secrets. */
-export function contentFingerprint(content: string): string {
-  return createHash("sha256").update(content).digest("hex").slice(0, 16);
 }

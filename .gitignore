@@ -26,5 +26,6 @@ coverage/
 .env.*
 e2e/results.json
 e2e/*-results.json
+e2e/fixtures/
 .e2e-secret-usage/
 .e2e-test/

@@ -7,27 +7,68 @@
  * - planDir: automatically exempt (plan-first workflow)
  *
  * Behavior:
- * - Holds the FIRST write/edit/mutating-bash of each agent run
+ * - Holds the FIRST write/edit/mutating-bash of each task (a user prompt,
+ *   including any retries and continuations until the agent settles)
  * - Shows the plan and proposed change, blocks until user approves
  * - After approval, the rest of that run goes through
  * - Headless mode (no UI) fails closed
  * - Read-only bash commands (ls, cat, grep, git status/diff/log, etc.) pass
+ * - Unrecognized commands are treated as mutating and need approval
+ * - Commands exactly matching a configured component check (test/lint/typecheck) pass
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
-import { getConfig, clearConfigCache } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import { isPathExempt } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
+import { parseRedirects, splitCommands } from "../utils/shell.js";
+import type { HarnessConfigWithDefaults } from "../config/types.js";
+import { HARNESS_EVENTS, type ApprovalEvent } from "./events.js";
+import { onTaskStart } from "./lifecycle.js";
+
+const normalizeCommand = (c: string) => c.trim().replace(/\s+/g, " ");
+
+/**
+ * True when `command` runs one of the test/lint/typecheck commands from
+ * harness.json, optionally with harmless redirects (`2>&1`, `2>/dev/null`)
+ * and read-only pipeline/chain parts (`| tail -20`, `&& git status`).
+ * Anything that writes a file or runs another unrecognized command does not
+ * qualify.
+ */
+export function isConfiguredCheckCommand(command: string, config: HarnessConfigWithDefaults): boolean {
+  const configured = new Set(
+    config.components.flatMap((c) => [c.test, c.lint, c.typecheck]).flatMap((check) => (check ? [normalizeCommand(check.command)] : []))
+  );
+  if (configured.size === 0 || !normalizeCommand(command)) return false;
+  if (configured.has(normalizeCommand(command))) return true;
+
+  let sawCheck = false;
+  for (const segment of splitCommands(command)) {
+    const { command: bare, writes } = parseRedirects(segment);
+    if (writes.length > 0) return false;
+    if (configured.has(normalizeCommand(bare))) {
+      sawCheck = true;
+    } else if (!analyzeBashCommand(segment).isReadOnly) {
+      return false;
+    }
+  }
+  return sawCheck;
+}
 
 export default function approvalGate(pi: ExtensionAPI): void {
   let approved = false;
   let lastPlan = "";
 
-  pi.on("agent_start", async () => {
+  const report = (toolCallId: string, tool: string, target: string, decision: ApprovalEvent["decision"]) => {
+    const payload: ApprovalEvent = { toolCallId, tool, target, decision };
+    pi.events.emit(HARNESS_EVENTS.approval, payload);
+  };
+
+  // Approval lasts for the whole task, including continuations and retries
+  onTaskStart(pi, () => {
     approved = false;
     lastPlan = "";
-    clearConfigCache();
   });
 
   pi.on("turn_end", async (event) => {
@@ -41,13 +82,19 @@ export default function approvalGate(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    const config = getConfig(process.cwd());
+    const config = getEffectiveConfig(ctx);
 
     if (config.approval.mode === "off") return undefined;
     if (approved) return undefined;
 
     if (event.toolName === "bash") {
       const command = String((event.input as { command?: unknown }).command ?? "");
+
+      // Check commands declared in harness.json are trusted by the user already
+      if (isConfiguredCheckCommand(command, config)) {
+        return undefined;
+      }
+
       const analysis = analyzeBashCommand(command);
 
       if (analysis.isReadOnly) {
@@ -59,12 +106,13 @@ export default function approvalGate(pi: ExtensionAPI): void {
       }
 
       const allExempt = analysis.referencedPaths.length > 0 &&
-        analysis.referencedPaths.every((p) => isPathExempt(p, config.approval.exemptPaths));
+        analysis.referencedPaths.every((p) => isPathExempt(p, config.approval.exemptPaths, ctx.cwd));
       if (allExempt) {
         return undefined;
       }
 
       if (!ctx.hasUI) {
+        report(event.toolCallId, "bash", command, "blocked-headless");
         return {
           block: true,
           reason: `Approval gate: mutating bash command blocked in headless mode (${analysis.reason}). Re-run interactively or set approval.mode to 'off'.`,
@@ -78,17 +126,20 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
       if (choice === "Approve this run") {
         approved = true;
+        report(event.toolCallId, "bash", command, "approved");
         return undefined;
       }
 
       if (choice === "Reject with feedback") {
         const note = await ctx.ui.editor("Tell the agent what to change:", "");
+        report(event.toolCallId, "bash", command, "rejected");
         return {
           block: true,
           reason: `User rejected the command. Feedback: ${note ?? "(none)"}. Revise and ask again.`,
         };
       }
 
+      report(event.toolCallId, "bash", command, "aborted");
       return { block: true, reason: "User aborted.", terminate: true };
     }
 
@@ -96,11 +147,12 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
     const path = String((event.input as { path?: unknown }).path ?? "");
 
-    if (isPathExempt(path, config.approval.exemptPaths)) {
+    if (isPathExempt(path, config.approval.exemptPaths, ctx.cwd)) {
       return undefined;
     }
 
     if (!ctx.hasUI) {
+      report(event.toolCallId, event.toolName, path, "blocked-headless");
       return {
         block: true,
         reason:
@@ -130,17 +182,20 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
     if (choice === "Approve this run") {
       approved = true;
+      report(event.toolCallId, event.toolName, path, "approved");
       return undefined;
     }
 
     if (choice === "Reject with feedback") {
       const note = await ctx.ui.editor("Tell the agent what to change in its plan:", "");
+      report(event.toolCallId, event.toolName, path, "rejected");
       return {
         block: true,
         reason: `User rejected the change. Feedback: ${note ?? "(none)"}. Revise the plan and ask again.`,
       };
     }
 
+    report(event.toolCallId, event.toolName, path, "aborted");
     return { block: true, reason: "User aborted.", terminate: true };
   });
 

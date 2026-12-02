@@ -3,92 +3,124 @@
  *
  * Config-driven version that reads from harness.json:
  * - runLog.enabled: whether to log
- * - runLog.dir: directory for logs (default: .pi/runs)
+ * - runLog.dir: directory for logs (default: .pi/runs), relative to the session cwd
  *
- * Records:
- * - Run start/end timestamps
- * - Files changed
- * - Approval decisions
- * - Check results
- * - Outcome (completed, aborted, etc.)
+ * Records (one "start" and one "end" line per run, one file per day):
+ * - Run start/end timestamps and duration
+ * - Files changed (git status at settle)
+ * - Write/edit attempts that reached execution
+ * - Approval decisions (from approval-gate)
+ * - Blocks (from protected-paths and secret-scan)
+ * - Check results (from checks-gate)
+ * - Outcome (aborted or not)
+ *
+ * Other extensions report through pi.events (see events.ts), so there is no
+ * shared module state. All entries are passed through secret redaction.
  */
 
 import { mkdirSync, appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig, clearConfigCache, getCachedConfigPath } from "../config/loader.js";
+import { getConfigPath } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import { redactSecrets } from "../secret-scan/redact.js";
+import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
+import { HARNESS_EVENTS, type ApprovalEvent, type BlockEvent, type CheckEvent } from "./events.js";
+import { onTaskStart } from "./lifecycle.js";
 
 interface RunLogEntry {
   timestamp: string;
   runId: string;
-  event: "start" | "end" | "approval" | "check";
+  event: "start" | "end";
   data: Record<string, unknown>;
 }
 
-let runId = "";
-let runStartTime = "";
-let approvalDecisions: Array<{ path: string; decision: string; timestamp: string }> = [];
-let checkResults: Array<{ component: string; checkType: string; success: boolean; timestamp: string }> = [];
+type Timestamped<T> = T & { timestamp: string };
+
+interface RunState {
+  runId: string;
+  startTime: string;
+  writeAttempts: Array<Timestamped<{ tool: string; path: string }>>;
+  approvalDecisions: Array<Timestamped<ApprovalEvent>>;
+  blocks: Array<Timestamped<BlockEvent>>;
+  checkResults: Array<Timestamped<CheckEvent>>;
+}
 
 export default function runLog(pi: ExtensionAPI): void {
-  pi.on("agent_start", async () => {
-    clearConfigCache();
-    const config = getConfig(process.cwd());
+  let run: RunState | null = null;
 
-    if (!config.runLog.enabled) return;
+  const record = <K extends "approvalDecisions" | "blocks" | "checkResults">(key: K) =>
+    (data: unknown) => {
+      if (!run) return;
+      (run[key] as Array<unknown>).push({ ...(data as object), timestamp: new Date().toISOString() });
+    };
 
-    runId = generateRunId();
-    runStartTime = new Date().toISOString();
-    approvalDecisions = [];
-    checkResults = [];
+  pi.events.on(HARNESS_EVENTS.approval, record("approvalDecisions"));
+  pi.events.on(HARNESS_EVENTS.block, record("blocks"));
+  pi.events.on(HARNESS_EVENTS.check, record("checkResults"));
 
-    writeLogEntry(config.runLog.dir, {
-      timestamp: runStartTime,
-      runId,
+  // One log entry pair per task (continuations and retries are the same run)
+  onTaskStart(pi, async (_event, ctx) => {
+    const config = getEffectiveConfig(ctx);
+    if (!config.runLog.enabled) {
+      run = null;
+      return;
+    }
+
+    run = {
+      runId: generateRunId(),
+      startTime: new Date().toISOString(),
+      writeAttempts: [],
+      approvalDecisions: [],
+      blocks: [],
+      checkResults: [],
+    };
+
+    writeLogEntry(ctx.cwd, config.runLog.dir, {
+      timestamp: run.startTime,
+      runId: run.runId,
       event: "start",
       data: {
-        cwd: process.cwd(),
-        configPath: getCachedConfigPath(),
+        cwd: ctx.cwd,
+        configPath: getConfigPath(ctx.cwd),
       },
     });
   });
 
+  // Registered after the gates, so this only sees calls that were not blocked
   pi.on("tool_call", async (event) => {
-    const config = getConfig(process.cwd());
-    if (!config.runLog.enabled) return;
-
+    if (!run) return;
     if (event.toolName !== "write" && event.toolName !== "edit") return;
-    const path = String((event.input as { path?: unknown }).path ?? "");
 
-    approvalDecisions.push({
-      path,
-      decision: "attempted",
+    run.writeAttempts.push({
+      tool: event.toolName,
+      path: String((event.input as { path?: unknown }).path ?? ""),
       timestamp: new Date().toISOString(),
     });
   });
 
-  pi.on("agent_settled", async (event) => {
-    const config = getConfig(process.cwd());
-    if (!config.runLog.enabled) return;
+  pi.on("agent_settled", async (event, ctx) => {
+    if (!run) return;
+    const finished = run;
+    run = null;
 
-    const gitResult = await pi.exec("git", ["status", "--porcelain"]);
-    const changedFiles = gitResult.stdout
-      .split("\n")
-      .map((line) => line.slice(3).trim())
-      .filter(Boolean);
+    const config = getEffectiveConfig(ctx);
+    const gitResult = await pi.exec("git", GIT_STATUS_ARGS, { cwd: ctx.cwd });
+    const changedFiles = gitResult.code === 0 ? parsePorcelainZ(gitResult.stdout) : [];
 
-    writeLogEntry(config.runLog.dir, {
+    writeLogEntry(ctx.cwd, config.runLog.dir, {
       timestamp: new Date().toISOString(),
-      runId,
+      runId: finished.runId,
       event: "end",
       data: {
-        startTime: runStartTime,
-        duration: Date.now() - new Date(runStartTime).getTime(),
+        startTime: finished.startTime,
+        duration: Date.now() - new Date(finished.startTime).getTime(),
         aborted: event.aborted,
         changedFiles,
-        approvalDecisions,
-        checkResults,
+        writeAttempts: finished.writeAttempts,
+        approvalDecisions: finished.approvalDecisions,
+        blocks: finished.blocks,
+        checkResults: finished.checkResults,
       },
     });
   });
@@ -96,9 +128,9 @@ export default function runLog(pi: ExtensionAPI): void {
   pi.registerCommand("run-log-show", {
     description: "Show the current run log status",
     handler: async (_args, ctx) => {
-      const config = getConfig(process.cwd());
+      const config = getEffectiveConfig(ctx);
       ctx.ui.notify(
-        `Run log: ${config.runLog.enabled ? "enabled" : "disabled"}, dir: ${config.runLog.dir}, runId: ${runId || "(no active run)"}`,
+        `Run log: ${config.runLog.enabled ? "enabled" : "disabled"}, dir: ${config.runLog.dir}, runId: ${run?.runId ?? "(no active run)"}`,
         "info"
       );
     },
@@ -113,9 +145,9 @@ function generateRunId(): string {
   return `${date}-${time}-${random}`;
 }
 
-function writeLogEntry(dir: string, entry: RunLogEntry): void {
+function writeLogEntry(cwd: string, dir: string, entry: RunLogEntry): void {
   try {
-    const logDir = join(process.cwd(), dir);
+    const logDir = resolve(cwd, dir);
     mkdirSync(logDir, { recursive: true });
 
     const logFile = join(logDir, `${entry.runId.slice(0, 8)}.jsonl`);
@@ -124,13 +156,4 @@ function writeLogEntry(dir: string, entry: RunLogEntry): void {
   } catch (err) {
     console.warn(`[pi-harness] Failed to write run log: ${err instanceof Error ? err.message : String(err)}`);
   }
-}
-
-export function recordCheckResult(component: string, checkType: string, success: boolean): void {
-  checkResults.push({
-    component,
-    checkType,
-    success,
-    timestamp: new Date().toISOString(),
-  });
 }

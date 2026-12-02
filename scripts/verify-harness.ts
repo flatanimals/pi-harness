@@ -144,4 +144,4 @@ console.log();
 console.log("To test live:");
 console.log("  export ANTHROPIC_API_KEY=<your-key>");
 console.log("  cd examples/sample-node");
-console.log("  pi -e ../../dist/extensions/index.js");
+console.log("  pi -e ../../src/extensions/index.ts");

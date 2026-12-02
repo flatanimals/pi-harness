@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { isPathProtected, isPathExempt } from "./path-matcher.js";
 
 describe("isPathProtected", () => {
@@ -31,7 +34,7 @@ describe("isPathProtected", () => {
 
   it("matches path containing protected substring", () => {
     expect(isPathProtected("path/to/.env", protectedPaths)).toBe(".env");
-    // Note: node_modules/ matches at any level due to includes() check
+    // Patterns without a slash match a path component at any depth
     expect(isPathProtected("node_modules/lodash/index.js", protectedPaths)).toBe("node_modules/");
   });
 });
@@ -52,5 +55,79 @@ describe("isPathExempt", () => {
 
   it("matches directory prefix", () => {
     expect(isPathExempt("docs/plans/file.md", ["docs/"])).toBe(true);
+  });
+});
+
+describe("isPathProtected with a session cwd", () => {
+  const protectedPaths = [".env", ".git/", "node_modules/", "*.lock", "config/secrets/**", "db/schema.rb", "/build"];
+  let repo: string;
+
+  beforeAll(() => {
+    repo = mkdtempSync(join(tmpdir(), "path-matcher-"));
+    mkdirSync(join(repo, ".git", "hooks"), { recursive: true });
+    mkdirSync(join(repo, "src"), { recursive: true });
+    symlinkSync(join(repo, ".git"), join(repo, "gitlink"));
+  });
+
+  afterAll(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it.each([
+    [() => join(repo, ".git", "hooks", "pre-commit"), ".git/"],
+    [() => join(repo, ".env"), ".env"],
+    [() => join(repo, "sub", "yarn.lock"), "*.lock"],
+    [() => "./.git/config", ".git/"],
+    [() => "@.env", ".env"],
+    [() => "src/../.git/config", ".git/"],
+    [() => "gitlink/hooks/pre-commit", ".git/"],
+    [() => "packages/a/node_modules/x/index.js", "node_modules/"],
+    [() => "packages/a/.env", ".env"],
+    [() => "deep/nested/Gemfile.lock", "*.lock"],
+    [() => "config/secrets", "config/secrets/**"],
+    [() => "db/schema.rb", "db/schema.rb"],
+    [() => "build/out.js", "/build"],
+    [() => ".git", ".git/"],
+  ])("protects %s", (path, pattern) => {
+    expect(isPathProtected(path(), protectedPaths, repo)).toBe(pattern);
+  });
+
+  it.each([
+    "config/.env.example",
+    "app/.envrc",
+    ".env.sample",
+    ".gitignore",
+    ".github/workflows/ci.yml",
+    "src/index.ts",
+    "lock",
+    "yarn.lock.md",
+    "src/db/schema.rb",
+    "src/build/out.js",
+    "config/secrets-template.json",
+  ])("does not protect %s", (path) => {
+    expect(isPathProtected(path, protectedPaths, repo)).toBeNull();
+  });
+
+  it("applies unanchored patterns to paths outside the repo", () => {
+    expect(isPathProtected("/elsewhere/project/.env", protectedPaths, repo)).toBe(".env");
+  });
+
+  it("does not apply anchored patterns to paths outside the repo", () => {
+    expect(isPathProtected("/elsewhere/db/schema.rb", protectedPaths, repo)).toBeNull();
+  });
+});
+
+describe("isPathExempt with a session cwd", () => {
+  it("matches absolute paths inside the repo", () => {
+    expect(isPathExempt("/repo/docs/plans/001.md", ["docs/plans/**"], "/repo")).toBe(true);
+  });
+
+  it("matches unanchored globs at any depth", () => {
+    expect(isPathExempt("docs/guide/intro.md", ["*.md"], "/repo")).toBe(true);
+    expect(isPathExempt("src/index.ts", ["*.md"], "/repo")).toBe(false);
+  });
+
+  it("does not exempt paths that escape the planDir", () => {
+    expect(isPathExempt("docs/plans/../../src/index.ts", ["docs/plans/**"], "/repo")).toBe(false);
   });
 });

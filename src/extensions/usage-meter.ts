@@ -5,10 +5,12 @@
  * Metric labels are cardinality-bounded (model, provider, tool, token_type, phase, outcome).
  */
 
+import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig, clearConfigCache } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import {
   attributeTools,
+  markBlocked,
   usageFromMessage,
   modelProviderFromMessage,
   type PendingToolCall,
@@ -24,6 +26,8 @@ import {
   emptyUsage,
   addUsage,
 } from "../usage/index.js";
+import { onTaskStart } from "./lifecycle.js";
+import { HARNESS_EVENTS, type ApprovalEvent } from "./events.js";
 
 function generateRunId(): string {
   const now = new Date();
@@ -43,10 +47,21 @@ export default function usageMeter(pi: ExtensionAPI): void {
   let totals = emptyUsage();
   let registry = new MetricsRegistry();
   let currentTurn = 0;
+  /** Tool calls blocked by a gate (protected paths, secret scan, approval). */
+  let blockedIds = new Set<string>();
 
-  pi.on("agent_start", async () => {
-    clearConfigCache();
-    const config = getConfig(process.cwd());
+  const recordBlocked = (data: unknown) => {
+    const id = (data as { toolCallId?: unknown }).toolCallId;
+    if (typeof id === "string" && id) blockedIds.add(id);
+  };
+  pi.events.on(HARNESS_EVENTS.block, recordBlocked);
+  pi.events.on(HARNESS_EVENTS.approval, (data) => {
+    if ((data as ApprovalEvent).decision !== "approved") recordBlocked(data);
+  });
+
+  // Totals cover the whole task, including continuations and retries
+  onTaskStart(pi, async (_event, ctx) => {
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     runId = generateRunId();
@@ -58,26 +73,27 @@ export default function usageMeter(pi: ExtensionAPI): void {
     totals = emptyUsage();
     registry = new MetricsRegistry(config.usage.extraToolLabels);
     currentTurn = 0;
+    blockedIds = new Set();
   });
 
-  pi.on("before_agent_start", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("before_agent_start", async (event, ctx) => {
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
     if (event.messageType === "user" && "prompt" in event) {
       phase = detectPhaseFromPrompt(String(event.prompt ?? ""));
     }
   });
 
-  pi.on("turn_start", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("turn_start", async (event, ctx) => {
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
     currentTurn = event.turnIndex;
     pending = [];
     results = [];
   });
 
-  pi.on("tool_execution_start", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("tool_execution_start", async (event, ctx) => {
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
     pending.push({
       toolCallId: event.toolCallId,
@@ -87,8 +103,8 @@ export default function usageMeter(pi: ExtensionAPI): void {
     });
   });
 
-  pi.on("tool_execution_end", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("tool_execution_end", async (event, ctx) => {
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     let resultText = "";
@@ -116,15 +132,8 @@ export default function usageMeter(pi: ExtensionAPI): void {
     });
   });
 
-  pi.on("tool_call", async (event) => {
-    // Track blocks for outcome attribution when tool_call handlers block
-    // (we can't know yet; tool_execution_end may not fire). Mark via a weak map after.
-    void event;
-    return undefined;
-  });
-
-  pi.on("tool_result", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("tool_result", async (event, ctx) => {
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     const existing = results.find((r) => r.toolCallId === event.toolCallId);
@@ -151,8 +160,8 @@ export default function usageMeter(pi: ExtensionAPI): void {
     }
   });
 
-  pi.on("message_end", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("message_end", async (event, ctx) => {
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     const usage = usageFromMessage(event.message);
@@ -162,7 +171,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
     const tools = attributeTools({
       usage,
       pending,
-      results,
+      results: markBlocked(pending, results, blockedIds),
       extraToolLabels: config.usage.extraToolLabels,
       turnCostUsd: usage.cost,
     });
@@ -183,8 +192,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
     registry.recordTurn(record);
 
     if (config.usage.jsonl) {
-      const dir = config.runLog.dir;
-      writeJsonl(dir, runId, record);
+      writeJsonl(ctx.cwd, config.runLog.dir, runId, record);
     }
 
     // Clear pending for next assistant message in the same turn batch
@@ -192,8 +200,8 @@ export default function usageMeter(pi: ExtensionAPI): void {
     results = [];
   });
 
-  pi.on("turn_end", async (event) => {
-    const config = getConfig(process.cwd());
+  pi.on("turn_end", async (event, ctx) => {
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     // Fallback: if message_end didn't fire with usage, try turn_end message
@@ -226,7 +234,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
       const tools = attributeTools({
         usage,
         pending: pendingFromResults,
-        results: toolResults,
+        results: markBlocked(pendingFromResults, toolResults, blockedIds),
         extraToolLabels: config.usage.extraToolLabels,
         turnCostUsd: usage.cost,
       });
@@ -245,13 +253,13 @@ export default function usageMeter(pi: ExtensionAPI): void {
       totals = addUsage(totals, usage);
       registry.recordTurn(record);
       if (config.usage.jsonl) {
-        writeJsonl(config.runLog.dir, runId, record);
+        writeJsonl(ctx.cwd, config.runLog.dir, runId, record);
       }
     }
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
-    const config = getConfig(process.cwd());
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     if (config.usage.summary) {
@@ -262,7 +270,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
         console.log(summary);
       }
       try {
-        writeJsonl(config.runLog.dir, runId, {
+        writeJsonl(ctx.cwd, config.runLog.dir, runId, {
           sessionId,
           turnIndex: -1,
           model: "summary",
@@ -282,7 +290,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
     }
 
     if (config.usage.prometheusTextfile) {
-      writePrometheusTextfile(config.usage.prometheusTextfile, registry);
+      writePrometheusTextfile(resolve(ctx.cwd, config.usage.prometheusTextfile), registry);
     }
   });
 

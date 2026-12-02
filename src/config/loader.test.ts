@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdirSync, writeFileSync, rmSync, mkdtempSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -7,6 +7,8 @@ import {
   loadConfigFromPath,
   findConfigPath,
   clearConfigCache,
+  getConfig,
+  getConfigPath,
 } from "./loader.js";
 
 describe("config loader", () => {
@@ -156,6 +158,28 @@ describe("config loader", () => {
       }
     });
 
+    it("auto-exempts the default planDir when planDir is not set", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(join(testDir, ".pi", "harness.json"), JSON.stringify({ approval: { mode: "required" } }));
+      const result = loadConfig(testDir);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.config.planDir).toBe("docs/plans");
+        expect(result.config.approval.exemptPaths).toContain("docs/plans/**");
+      }
+    });
+
+    it("auto-exempts planDir in the no-config defaults", () => {
+      expect(getConfig(testDir).approval.exemptPaths).toContain("docs/plans/**");
+    });
+
+    it("normalizes a trailing slash on planDir", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(join(testDir, ".pi", "harness.json"), JSON.stringify({ planDir: "plans/" }));
+      const result = loadConfig(testDir);
+      expect(result.success && result.config.approval.exemptPaths).toEqual(["plans/**"]);
+    });
+
     it("does not duplicate planDir exemption if already present", () => {
       mkdirSync(join(testDir, ".pi"));
       writeFileSync(
@@ -174,5 +198,84 @@ describe("config loader", () => {
         expect(planExempts).toHaveLength(1);
       }
     });
+  });
+});
+
+describe("getConfig cache", () => {
+  let a: string;
+  let b: string;
+
+  const writeConfig = (dir: string, config: object, mtime?: Date) => {
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    const file = join(dir, ".pi", "harness.json");
+    writeFileSync(file, JSON.stringify(config));
+    if (mtime) utimesSync(file, mtime, mtime);
+  };
+
+  beforeEach(() => {
+    a = mkdtempSync(join(tmpdir(), "cfg-a-"));
+    b = mkdtempSync(join(tmpdir(), "cfg-b-"));
+    clearConfigCache();
+  });
+
+  afterEach(() => {
+    rmSync(a, { recursive: true, force: true });
+    rmSync(b, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  it("keeps separate configs per directory", () => {
+    writeConfig(a, { planDir: "plans-a" });
+    writeConfig(b, { planDir: "plans-b" });
+
+    expect(getConfig(a).planDir).toBe("plans-a");
+    expect(getConfig(b).planDir).toBe("plans-b");
+    expect(getConfig(a).planDir).toBe("plans-a");
+  });
+
+  it("returns the cached object while the file is unchanged", () => {
+    writeConfig(a, { planDir: "x" });
+    expect(getConfig(a)).toBe(getConfig(a));
+  });
+
+  it("reloads when harness.json changes", () => {
+    writeConfig(a, { planDir: "before" }, new Date(2020, 0, 1));
+    expect(getConfig(a).planDir).toBe("before");
+
+    writeConfig(a, { planDir: "after" }, new Date(2021, 0, 1));
+    expect(getConfig(a).planDir).toBe("after");
+  });
+
+  it("picks up a config created after defaults were cached", () => {
+    expect(getConfig(a).planDir).toBe("docs/plans");
+    writeConfig(a, { planDir: "created" });
+    expect(getConfig(a).planDir).toBe("created");
+  });
+
+  it("falls back to defaults when the config is deleted", () => {
+    writeConfig(a, { planDir: "x" });
+    expect(getConfig(a).planDir).toBe("x");
+    rmSync(join(a, ".pi"), { recursive: true });
+    expect(getConfig(a).planDir).toBe("docs/plans");
+  });
+
+  it("warns once and uses defaults for an invalid config", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeConfig(a, { approval: { mode: "sometimes" } });
+
+    expect(getConfig(a).approval.mode).toBe("required");
+    getConfig(a);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes("Invalid harness.json"))).toHaveLength(1);
+  });
+
+  it("does not share default objects between directories", () => {
+    getConfig(a).protectedPaths.push("mutated");
+    expect(getConfig(b).protectedPaths).not.toContain("mutated");
+  });
+
+  it("reports the config path in use", () => {
+    expect(getConfigPath(a)).toBeNull();
+    writeConfig(a, {});
+    expect(getConfigPath(a)).toBe(join(a, ".pi", "harness.json"));
   });
 });

@@ -10,6 +10,21 @@
  * This is a conservative best-effort defense, not a security boundary.
  */
 
+import { posix } from "node:path";
+import { pathMatchesPattern } from "./path-matcher.js";
+import {
+  extractSubstitutions,
+  parseRedirects,
+  splitCommands,
+  commandName,
+  unwrapCommand,
+  stripEnvAssignments,
+  stripHeredocBodies,
+  stripShellKeywords,
+  tokenize,
+} from "./shell.js";
+
+/** Commands that never write files (argument-dependent tools are handled separately below). */
 const READ_ONLY_COMMANDS = new Set([
   "cat",
   "head",
@@ -22,7 +37,6 @@ const READ_ONLY_COMMANDS = new Set([
   "rg",
   "ag",
   "ack",
-  "find",
   "ls",
   "ll",
   "la",
@@ -36,14 +50,13 @@ const READ_ONLY_COMMANDS = new Set([
   "md5sum",
   "sha256sum",
   "sha1sum",
+  "shasum",
   "which",
   "whereis",
   "type",
-  "command",
   "pwd",
   "echo",
   "printf",
-  "env",
   "printenv",
   "hostname",
   "whoami",
@@ -68,43 +81,64 @@ const READ_ONLY_COMMANDS = new Set([
   "dig",
   "nslookup",
   "host",
-  "curl",
-  "wget",
   "jq",
-  "yq",
   "xmllint",
-  "xargs",
-  "sort",
-  "uniq",
   "cut",
-  "awk",
+  "tr",
+  "nl",
+  "tac",
+  "rev",
+  "column",
+  "basename",
+  "dirname",
+  "realpath",
+  "readlink",
+  "seq",
+  "sleep",
+  "expr",
+  "cd",
+  "pushd",
+  "popd",
   "test",
   "[",
   "true",
   "false",
   "read",
-  "git status",
-  "git diff",
-  "git log",
-  "git show",
-  "git branch",
-  "git remote",
-  "git fetch",
-  "git ls-files",
-  "git ls-tree",
-  "git rev-parse",
-  "git describe",
-  "git config --get",
-  "git config --list",
+  // Shell builtins and control-flow words that do not write files on their own
+  "export",
+  "set",
+  "unset",
+  "local",
+  "declare",
+  "shift",
+  "exit",
+  "return",
+  "wait",
+  "for",
+  "select",
+  "case",
+  "esac",
+  "done",
+  "fi",
+]);
+
+/** Multi-word read-only package-manager queries (matched as a token prefix). */
+const READ_ONLY_PREFIXES = [
   "npm list",
   "npm ls",
   "npm view",
   "npm info",
   "npm outdated",
-  "npm audit",
+  "npm explain",
+  "npm why",
+  "npm config get",
   "yarn list",
   "yarn info",
   "yarn why",
+  "pnpm list",
+  "pnpm ls",
+  "pnpm why",
+  "pnpm outdated",
   "bundle list",
   "bundle show",
   "bundle info",
@@ -118,7 +152,7 @@ const READ_ONLY_COMMANDS = new Set([
   "node --version",
   "python --version",
   "ruby --version",
-]);
+];
 
 const MUTATING_COMMANDS = new Set([
   "rm",
@@ -138,32 +172,26 @@ const MUTATING_COMMANDS = new Set([
   "install",
   "tee",
   "patch",
-  "git add",
-  "git commit",
-  "git push",
-  "git reset",
-  "git revert",
-  "git checkout",
-  "git restore",
-  "git rm",
-  "git mv",
-  "git clean",
-  "git stash",
-  "git merge",
-  "git rebase",
-  "git cherry-pick",
-  "git pull",
+  "npx",
+  "yarn",
+  "make",
+  "cmake",
+  "docker",
+  "docker-compose",
+]);
+
+const MUTATING_PREFIXES = [
   "npm install",
+  "npm i",
   "npm ci",
   "npm uninstall",
   "npm update",
   "npm init",
   "npm run",
-  "npx",
+  "npm exec",
   "yarn add",
   "yarn remove",
   "yarn install",
-  "yarn",
   "pnpm add",
   "pnpm remove",
   "pnpm install",
@@ -177,21 +205,9 @@ const MUTATING_COMMANDS = new Set([
   "go install",
   "cargo install",
   "cargo build",
-  "make",
-  "cmake",
-  "docker",
-  "docker-compose",
   "kubectl apply",
   "kubectl delete",
   "kubectl create",
-]);
-
-const REDIRECT_PATTERNS = [
-  /\s*>\s*/,      // > file
-  /\s*>>\s*/,     // >> file (append)
-  /\s*2>\s*/,     // 2> file (stderr)
-  /\s*&>\s*/,     // &> file (both)
-  /\s*>\|/,       // >| file (clobber)
 ];
 
 export interface BashAnalysis {
@@ -201,156 +217,466 @@ export interface BashAnalysis {
   reason?: string;
 }
 
+type SegmentAnalysis = BashAnalysis;
+
+const READ_ONLY: SegmentAnalysis = { isMutating: false, isReadOnly: true, referencedPaths: [] };
+
+function mutating(reason: string, paths: string[] = []): SegmentAnalysis {
+  return { isMutating: true, isReadOnly: false, referencedPaths: unique(paths), reason };
+}
+
+/**
+ * Commands we cannot classify (interpreters, scripts, build tools) are treated
+ * as mutating: a gate that is unsure should ask, not allow.
+ */
+function unknown(tokens: string[]): SegmentAnalysis {
+  return mutating(`unrecognized command treated as mutating: ${tokens[0] ?? ""}`, extractPaths(tokens.slice(1)));
+}
+
+/**
+ * Analyze every simple command in `command` (chains, pipes, subshells,
+ * command substitutions). The whole line is read-only only if every part is,
+ * and mutating if any part is.
+ */
 export function analyzeBashCommand(command: string): BashAnalysis {
-  const trimmed = command.trim();
+  const segments = collectSegments(command);
 
-  if (!trimmed) {
-    return { isMutating: false, isReadOnly: true, referencedPaths: [] };
+  if (segments.length === 0) {
+    return { ...READ_ONLY };
   }
 
-  if (hasRedirect(trimmed)) {
-    const paths = extractPathsFromRedirect(trimmed);
+  // Track simple `cd DIR` / `pushd DIR` so later relative paths resolve against it
+  let dir = "";
+  const results: SegmentAnalysis[] = [];
+  for (const segment of segments) {
+    const result = analyzeSegment(segment);
+    results.push(dir ? { ...result, referencedPaths: result.referencedPaths.map((p) => resolveAgainst(dir, p)) } : result);
+    const next = cdTarget(segment);
+    if (next !== null) dir = next === "" ? "" : resolveAgainst(dir, next);
+  }
+
+  return combine(results);
+}
+
+/** Directory a `cd`/`pushd` segment changes to; "" for unknown targets; null if not a cd. */
+function cdTarget(segment: string): string | null {
+  const tokens = stripShellKeywords(tokenize(segment));
+  if (tokens[0] !== "cd" && tokens[0] !== "pushd") return null;
+  const target = tokens.slice(1).find((t) => !t.startsWith("-"));
+  if (!target || target.startsWith("$") || target.startsWith("~")) return "";
+  return target;
+}
+
+function resolveAgainst(dir: string, p: string): string {
+  if (!dir || p.startsWith("/")) return p;
+  return normalizePath(posix.normalize(posix.join(dir, p)));
+}
+
+function combine(results: SegmentAnalysis[]): BashAnalysis {
+  const muts = results.filter((r) => r.isMutating);
+  const nonReadOnly = results.filter((r) => !r.isReadOnly);
+
+  if (muts.length > 0) {
     return {
       isMutating: true,
       isReadOnly: false,
-      referencedPaths: paths,
-      reason: "output redirection",
+      referencedPaths: unique(muts.flatMap((r) => r.referencedPaths)),
+      reason: unique(muts.map((r) => r.reason ?? "")).filter(Boolean).join("; "),
     };
   }
 
-  const firstWord = getFirstCommand(trimmed);
-
-  for (const readCmd of READ_ONLY_COMMANDS) {
-    if (readCmd.includes(" ")) {
-      if (trimmed.startsWith(readCmd + " ") || trimmed === readCmd) {
-        return { isMutating: false, isReadOnly: true, referencedPaths: [] };
-      }
-    } else if (firstWord === readCmd) {
-      return { isMutating: false, isReadOnly: true, referencedPaths: [] };
-    }
-  }
-
-  for (const mutCmd of MUTATING_COMMANDS) {
-    if (mutCmd.includes(" ")) {
-      if (trimmed.startsWith(mutCmd + " ") || trimmed === mutCmd) {
-        return {
-          isMutating: true,
-          isReadOnly: false,
-          referencedPaths: extractPaths(trimmed),
-          reason: `mutating command: ${mutCmd}`,
-        };
-      }
-    } else if (firstWord === mutCmd) {
-      return {
-        isMutating: true,
-        isReadOnly: false,
-        referencedPaths: extractPaths(trimmed),
-        reason: `mutating command: ${mutCmd}`,
-      };
-    }
-  }
-
-  if (isSedInPlace(trimmed)) {
+  if (nonReadOnly.length > 0) {
+    const reason = nonReadOnly[0]!.reason;
     return {
-      isMutating: true,
+      isMutating: false,
       isReadOnly: false,
-      referencedPaths: extractPaths(trimmed),
-      reason: "sed in-place edit",
+      referencedPaths: unique(nonReadOnly.flatMap((r) => r.referencedPaths)),
+      ...(reason ? { reason } : {}),
     };
   }
 
-  return {
-    isMutating: false,
-    isReadOnly: false,
-    referencedPaths: extractPaths(trimmed),
-    reason: "unknown command (conservative: not blocked)",
-  };
+  return { ...READ_ONLY };
 }
 
-function hasRedirect(cmd: string): boolean {
-  const withoutQuotes = removeQuotedStrings(cmd);
-  return REDIRECT_PATTERNS.some((p) => p.test(withoutQuotes));
+/** Flatten a command line into simple commands, including substitutions. */
+function collectSegments(command: string): string[] {
+  const { outer, inner } = extractSubstitutions(stripHeredocBodies(command));
+  const segments = splitCommands(outer);
+  for (const sub of inner) {
+    segments.push(...collectSegments(sub));
+  }
+  return segments;
 }
 
-function removeQuotedStrings(s: string): string {
-  return s
-    .replace(/"[^"]*"/g, '""')
-    .replace(/'[^']*'/g, "''")
-    .replace(/`[^`]*`/g, "``");
+function analyzeSegment(segment: string): SegmentAnalysis {
+  const { command, writes } = parseRedirects(segment);
+  const base = classify(stripShellKeywords(tokenize(command)));
+
+  if (writes.length === 0) return base;
+  return combine([base, mutating("output redirection", writes.map(normalizePath))]);
 }
 
-function getFirstCommand(cmd: string): string {
-  const parts = cmd.split(/[\s;|&]+/);
-  return parts[0] ?? "";
-}
+/** Classify a simple command given as tokens (quotes already removed). */
+function classify(input: string[]): SegmentAnalysis {
+  const tokens = stripEnvAssignments(input);
+  if (tokens.length === 0) return { ...READ_ONLY };
 
-function isSedInPlace(cmd: string): boolean {
-  const sedMatch = cmd.match(/^sed\s+(.+)/);
-  if (!sedMatch) return false;
-  const args = sedMatch[1] ?? "";
-  return /-i\b/.test(args) || /--in-place/.test(args);
-}
-
-function extractPaths(cmd: string): string[] {
-  const paths: string[] = [];
-  const tokens = tokenize(cmd);
-
-  for (const token of tokens) {
-    if (looksLikePath(token)) {
-      paths.push(normalizePath(token));
-    }
+  // `case WORD in PATTERN) cmd` and `PATTERN) cmd`: classify the command after the pattern
+  if (tokens[0] === "case") {
+    const pattern = tokens.findIndex((t) => t.endsWith(")"));
+    return pattern >= 0 ? classify(tokens.slice(pattern + 1)) : { ...READ_ONLY };
+  }
+  if (tokens.length > 1 && /^[^(]*\)$/.test(tokens[0]!)) {
+    return classify(tokens.slice(1));
   }
 
-  return [...new Set(paths)];
-}
+  const name = commandName(tokens[0]!);
+  const args = tokens.slice(1);
 
-function extractPathsFromRedirect(cmd: string): string[] {
-  const paths: string[] = [];
-
-  const redirectMatches = cmd.matchAll(/(?:>>?|2>|&>)\s*([^\s;|&]+)/g);
-  for (const match of redirectMatches) {
-    const path = match[1];
-    if (path && looksLikePath(path)) {
-      paths.push(normalizePath(path));
+  const wrapped = unwrapCommand(name, args);
+  if (wrapped) {
+    if (wrapped.kind === "tokens") {
+      return wrapped.tokens.length === 0 ? { ...READ_ONLY } : classify(wrapped.tokens);
     }
+    if (wrapped.kind === "script") return analyzeBashCommand(wrapped.script);
+    return unknown(tokens);
   }
 
-  return [...new Set(paths)];
-}
-
-function tokenize(cmd: string): string[] {
-  const tokens: string[] = [];
-  let current = "";
-  let inSingle = false;
-  let inDouble = false;
-
-  for (let i = 0; i < cmd.length; i++) {
-    const c = cmd[i]!;
-
-    if (c === "'" && !inDouble) {
-      inSingle = !inSingle;
-      current += c;
-    } else if (c === '"' && !inSingle) {
-      inDouble = !inDouble;
-      current += c;
-    } else if (/\s/.test(c) && !inSingle && !inDouble) {
-      if (current) {
-        tokens.push(current);
-        current = "";
+  switch (name) {
+    case "git":
+      return classifyGit(args);
+    case "find":
+      return classifyFind(args);
+    case "curl":
+      return classifyCurl(args);
+    case "wget":
+      return classifyWget(args);
+    case "awk":
+    case "gawk":
+    case "mawk":
+    case "nawk":
+      return classifyAwk(args);
+    case "sed":
+    case "gsed":
+      return classifySed(args);
+    case "sort":
+      return hasOption(args, ["-o", "--output"])
+        ? mutating("sort -o writes a file", optionValues(args, ["-o", "--output"]))
+        : { ...READ_ONLY };
+    case "uniq": {
+      const pos = positionals(args, []);
+      return pos.length >= 2 ? mutating("uniq writes its output file", [pos[1]!]) : { ...READ_ONLY };
+    }
+    case "yq":
+      return hasOption(args, ["-i", "--inplace"]) ? mutating("yq in-place edit", extractPaths(args)) : { ...READ_ONLY };
+    case "npm":
+    case "pnpm":
+    case "yarn":
+      if (args[0] === "audit") {
+        return args.includes("fix") ? mutating(`${name} audit fix`) : { ...READ_ONLY };
       }
+      break;
+  }
+
+  const joined = [name, ...args].join(" ");
+
+  if (READ_ONLY_COMMANDS.has(name)) return { ...READ_ONLY };
+  if (READ_ONLY_PREFIXES.some((p) => joined === p || joined.startsWith(p + " "))) return { ...READ_ONLY };
+
+  const prefix = MUTATING_PREFIXES.find((p) => joined === p || joined.startsWith(p + " "));
+  if (prefix) {
+    const words = prefix.split(" ").length;
+    return mutating(`mutating command: ${prefix}`, extractPaths(tokens.slice(words)));
+  }
+  if (MUTATING_COMMANDS.has(name)) return mutating(`mutating command: ${name}`, extractPaths(args));
+
+  return unknown(tokens);
+}
+
+/** Non-option arguments, skipping values of options listed in `withValue`. */
+function positionals(args: string[], withValue: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--") {
+      out.push(...args.slice(i + 1));
+      break;
+    }
+    if (a.startsWith("-") && a !== "-") {
+      if (withValue.includes(a)) i++;
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
+}
+
+function hasOption(args: string[], names: string[]): boolean {
+  return args.some((a) => names.includes(a) || names.some((n) => n.startsWith("--") && a.startsWith(n + "=")));
+}
+
+function optionValues(args: string[], names: string[]): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (names.includes(a) && args[i + 1] !== undefined) values.push(args[i + 1]!);
+    for (const n of names) {
+      if (n.startsWith("--") && a.startsWith(n + "=")) values.push(a.slice(n.length + 1));
+    }
+  }
+  return values;
+}
+
+// ---------------------------------------------------------------------------
+// git
+
+const GIT_GLOBALS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path"]);
+
+const GIT_READ_ONLY = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "ls-files",
+  "ls-tree",
+  "ls-remote",
+  "rev-parse",
+  "rev-list",
+  "describe",
+  "blame",
+  "annotate",
+  "grep",
+  "shortlog",
+  "cat-file",
+  "merge-base",
+  "show-ref",
+  "for-each-ref",
+  "name-rev",
+  "whatchanged",
+  "count-objects",
+  "check-ignore",
+  "check-attr",
+  "var",
+  "version",
+  "help",
+  "cherry",
+  "range-diff",
+  "diff-tree",
+  "diff-files",
+  "diff-index",
+  "verify-commit",
+  "verify-tag",
+]);
+
+function classifyGit(args: string[]): SegmentAnalysis {
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i]!;
+    if (GIT_GLOBALS_WITH_VALUE.has(a)) {
+      i += 2;
+    } else if (a.startsWith("-")) {
+      if (a === "--version" || a === "--help") return { ...READ_ONLY };
+      i += 1;
     } else {
-      current += c;
+      break;
     }
   }
 
-  if (current) tokens.push(current);
-  return tokens;
+  const sub = args[i];
+  const rest = args.slice(i + 1);
+  if (sub === undefined) return { ...READ_ONLY };
+
+  const ro = (cond: boolean): SegmentAnalysis =>
+    cond ? { ...READ_ONLY } : mutating(`mutating command: git ${sub}`, extractPaths(rest));
+
+  if (GIT_READ_ONLY.has(sub)) return { ...READ_ONLY };
+
+  switch (sub) {
+    case "branch":
+      return ro(isListing(rest, BRANCH_MUTATING_FLAGS, BRANCH_LIST_FLAGS, BRANCH_VALUE_FLAGS));
+    case "tag":
+      return ro(isListing(rest, TAG_MUTATING_FLAGS, TAG_LIST_FLAGS, TAG_VALUE_FLAGS));
+    case "remote":
+      return ro(rest.length === 0 || ["-v", "--verbose", "show", "get-url"].includes(rest[0]!));
+    case "stash":
+    case "worktree":
+    case "notes":
+      return ro(rest[0] === "list" || rest[0] === "show");
+    case "reflog":
+      return ro(rest.length === 0 || rest[0] === "show" || rest[0] === "exists" || rest[0]!.startsWith("-"));
+    case "submodule":
+      return ro(rest[0] === "status" || rest[0] === "summary");
+    case "config":
+      return ro(isConfigRead(rest));
+    default:
+      return mutating(`mutating command: git ${sub}`, extractPaths(rest));
+  }
+}
+
+const BRANCH_MUTATING_FLAGS = ["-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-f", "--force", "-u", "--set-upstream-to", "--unset-upstream", "--edit-description", "-t", "--track"];
+const BRANCH_LIST_FLAGS = ["-l", "--list", "--show-current"];
+const BRANCH_VALUE_FLAGS = ["--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format"];
+const TAG_MUTATING_FLAGS = ["-d", "--delete", "-a", "--annotate", "-s", "--sign", "-u", "--local-user", "-f", "--force", "-m", "--message", "-F", "--file"];
+const TAG_LIST_FLAGS = ["-l", "--list", "-v", "--verify"];
+const TAG_VALUE_FLAGS = ["--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "-n"];
+
+/** `git branch` / `git tag`: listing unless a mutating flag or a positional name (create) is present. */
+function isListing(args: string[], mutatingFlags: string[], listFlags: string[], valueFlags: string[]): boolean {
+  if (hasOption(args, mutatingFlags)) return false;
+  if (args.some((a) => listFlags.includes(a))) return true;
+  return positionals(args, valueFlags).length === 0;
+}
+
+function isConfigRead(args: string[]): boolean {
+  if (args.some((a) => a.startsWith("--get") || a === "--list" || a === "-l")) return true;
+  const writes = ["--unset", "--unset-all", "--add", "--replace-all", "--rename-section", "--remove-section", "-e", "--edit"];
+  if (args.some((a) => writes.includes(a))) return false;
+  const pos = positionals(args, ["-f", "--file", "--blob", "--type", "--default"]);
+  if (pos[0] === "get" || pos[0] === "list") return true;
+  if (["set", "unset", "rename-section", "remove-section", "edit"].includes(pos[0] ?? "")) return false;
+  return pos.length <= 1;
+}
+
+// ---------------------------------------------------------------------------
+// argument-dependent tools
+
+const FIND_WRITE_ACTIONS = ["-delete", "-fprint", "-fprint0", "-fprintf", "-fls"];
+const FIND_EXEC_ACTIONS = ["-exec", "-execdir", "-ok", "-okdir"];
+
+function classifyFind(args: string[]): SegmentAnalysis {
+  const results: SegmentAnalysis[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (FIND_WRITE_ACTIONS.includes(a)) {
+      results.push(mutating(`find ${a}`, findRoots(args)));
+    } else if (FIND_EXEC_ACTIONS.includes(a)) {
+      const inner: string[] = [];
+      let j = i + 1;
+      while (j < args.length && args[j] !== ";" && args[j] !== "+") {
+        inner.push(args[j]!);
+        j++;
+      }
+      const r = classify(inner.filter((t) => t !== "{}"));
+      results.push(r.isMutating ? { ...r, reason: `find ${a} ${r.reason ?? ""}`.trim() } : r);
+      i = j;
+    }
+  }
+
+  return results.length === 0 ? { ...READ_ONLY } : combine(results);
+}
+
+/** Starting points: leading arguments before the first expression token. */
+function findRoots(args: string[]): string[] {
+  const roots: string[] = [];
+  for (const a of args) {
+    if (a.startsWith("-") || a === "(" || a === "!") break;
+    roots.push(a);
+  }
+  return roots.length > 0 ? roots : ["."];
+}
+
+function classifyCurl(args: string[]): SegmentAnalysis {
+  const valueFlags = new Set(["-o", "--output", "-D", "--dump-header", "-c", "--cookie-jar", "--output-dir", "--trace", "--trace-ascii", "--stderr", "--libcurl", "--etag-save"]);
+  const targets: string[] = [];
+  let writesRemoteName = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "-O" || a === "--remote-name" || a === "--remote-name-all" || a === "-J") {
+      writesRemoteName = true;
+    } else if (valueFlags.has(a)) {
+      if (args[i + 1] !== undefined) targets.push(args[++i]!);
+    } else if (a.startsWith("--") && a.includes("=") && valueFlags.has(a.slice(0, a.indexOf("=")))) {
+      targets.push(a.slice(a.indexOf("=") + 1));
+    } else if (/^-[a-zA-Z]{2,}/.test(a)) {
+      // Short-flag cluster like -sSLo or -fsSLO
+      const flags = a.slice(1);
+      if (flags.includes("O")) writesRemoteName = true;
+      const valueFlag = [...flags].findIndex((f) => f === "o" || f === "D" || f === "c");
+      if (valueFlag >= 0) {
+        const attached = flags.slice(valueFlag + 1);
+        if (attached) targets.push(attached);
+        else if (args[i + 1] !== undefined) targets.push(args[++i]!);
+      }
+    }
+  }
+
+  const fileTargets = targets.filter((t) => !isHarmlessTarget(t));
+  if (writesRemoteName || fileTargets.length > 0) {
+    return mutating("curl writes a file", fileTargets);
+  }
+  return { ...READ_ONLY };
+}
+
+function classifyWget(args: string[]): SegmentAnalysis {
+  if (args.includes("--spider")) return { ...READ_ONLY };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    let target: string | undefined;
+    if (a === "-O" || a === "--output-document") target = args[i + 1];
+    else if (a.startsWith("--output-document=")) target = a.slice("--output-document=".length);
+    else if (/^-[a-zA-Z]*O/.test(a) && !a.startsWith("--")) {
+      const attached = a.slice(a.indexOf("O") + 1);
+      target = attached || args[i + 1];
+    }
+    if (target !== undefined) {
+      return isHarmlessTarget(target) ? { ...READ_ONLY } : mutating("wget writes a file", [target]);
+    }
+  }
+  return mutating("wget writes a file");
+}
+
+function classifyAwk(args: string[]): SegmentAnalysis {
+  if (args.some((a, i) => a === "-i" && args[i + 1] === "inplace") || args.includes("-iinplace")) {
+    return mutating("awk in-place edit", extractPaths(args));
+  }
+  if (args.includes("-f") || args.some((a) => a.startsWith("--file"))) {
+    return mutating("awk program file (cannot inspect)");
+  }
+  const program = positionals(args, ["-F", "-v", "--field-separator", "--assign"])[0] ?? "";
+  if (/\bsystem\s*\(/.test(program) || /\|\s*"/.test(program) || /\|&/.test(program)) {
+    return mutating("awk runs a command");
+  }
+  if (/\bprintf?\b[^;{}]*>/.test(program)) {
+    return mutating("awk writes a file");
+  }
+  return { ...READ_ONLY };
+}
+
+function classifySed(args: string[]): SegmentAnalysis {
+  const inPlace = args.some((a) => (/^-[a-zA-Z]*i/.test(a) && !a.startsWith("--")) || a.startsWith("--in-place"));
+  if (inPlace) return mutating("sed in-place edit", extractPaths(args));
+
+  const scripts = [...optionValues(args, ["-e", "--expression"]), positionals(args, ["-e", "--expression", "-f", "--file"])[0] ?? ""];
+  if (scripts.some((s) => /(?:^|[;\n}])\s*w\s+\S/.test(s) || /\/w\s+\S/.test(s))) {
+    return mutating("sed w command writes a file");
+  }
+  return { ...READ_ONLY };
+}
+
+function isHarmlessTarget(target: string): boolean {
+  return target === "-" || target.startsWith("/dev/");
+}
+
+// ---------------------------------------------------------------------------
+// redirects and paths
+
+function unique<T>(items: T[]): T[] {
+  return [...new Set(items)];
+}
+
+/** Path-like arguments (pass arguments only, not the command name). */
+function extractPaths(args: string[]): string[] {
+  return unique(args.filter(looksLikePath).map(normalizePath));
 }
 
 function looksLikePath(s: string): boolean {
   const cleaned = s.replace(/^["']|["']$/g, "");
 
+  if (!cleaned) return false;
   if (cleaned.startsWith("-")) return false;
+  if (cleaned.startsWith("$")) return false;
   if (/^[a-z]+:\/\//i.test(cleaned)) return false;
 
   if (cleaned.startsWith("/")) return true;
@@ -374,42 +700,18 @@ function normalizePath(s: string): string {
   return cleaned;
 }
 
-export function pathReferencedInCommand(command: string, protectedPath: string): boolean {
+/**
+ * True when a mutating part of `command` references a path matching
+ * `protectedPattern` (see path-matcher.ts for the matching rules).
+ */
+export function pathReferencedInCommand(command: string, protectedPattern: string, cwd: string = process.cwd()): boolean {
   const analysis = analyzeBashCommand(command);
 
   if (!analysis.isMutating) {
     return false;
   }
 
-  for (const refPath of analysis.referencedPaths) {
-    if (pathMatches(refPath, protectedPath)) {
-      return true;
-    }
-  }
-
-  const cmdLower = command.toLowerCase();
-  const pathLower = protectedPath.toLowerCase();
-  if (cmdLower.includes(pathLower.replace(/\/$/, ""))) {
-    return true;
-  }
-
-  return false;
-}
-
-function pathMatches(referencedPath: string, protectedPattern: string): boolean {
-  const ref = referencedPath.replace(/^\.\//, "");
-  const prot = protectedPattern.replace(/^\.\//, "");
-
-  if (prot.endsWith("/")) {
-    return ref.startsWith(prot) || ref + "/" === prot || ref === prot.slice(0, -1);
-  }
-
-  if (prot.includes("*")) {
-    const regex = new RegExp(
-      "^" + prot.replace(/\./g, "\\.").replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*") + "$"
-    );
-    return regex.test(ref);
-  }
-
-  return ref === prot || ref.startsWith(prot + "/");
+  // Only parsed path arguments count. A substring match on the raw command
+  // would block e.g. `git add .gitignore` for the protected path `.git/`.
+  return analysis.referencedPaths.some((refPath) => pathMatchesPattern(refPath, protectedPattern, cwd));
 }

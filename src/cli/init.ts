@@ -519,6 +519,12 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
   mkdirSync(planDir, { recursive: true });
   result.filesWritten.push(planDir);
 
+  // Run logs and usage JSONL are local artifacts; keep them out of git
+  const runLogDir = harnessConfig.runLog?.dir ?? ".pi/runs";
+  if (ensureGitignoreEntries(targetDir, [`${runLogDir.replace(/^\.\//, "").replace(/\/+$/, "")}/`])) {
+    result.filesWritten.push(join(targetDir, ".gitignore"));
+  }
+
   const planTemplateSrc = join(REPO_ROOT, "templates", "plan-document.md");
   const planTemplateDst = join(planDir, "000-template.md");
   if (existsSync(planTemplateSrc) && (!existsSync(planTemplateDst) || options.force)) {
@@ -546,6 +552,33 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
   }
 
   return result;
+}
+
+/**
+ * Append entries to targetDir/.gitignore unless an equivalent entry (or a
+ * parent directory entry) is already present. Returns true if it wrote.
+ */
+export function ensureGitignoreEntries(targetDir: string, entries: string[]): boolean {
+  const path = join(targetDir, ".gitignore");
+  const existing = existsSync(path) ? readFileSync(path, "utf-8") : "";
+  const lines = new Set(
+    existing
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#"))
+      .map((l) => l.replace(/^\//, "").replace(/\/+$/, ""))
+  );
+
+  const missing = entries.filter((entry) => {
+    const parts = entry.replace(/^\//, "").replace(/\/+$/, "").split("/");
+    // Covered if the entry or any parent directory is already ignored
+    return !parts.some((_, i) => lines.has(parts.slice(0, i + 1).join("/")));
+  });
+  if (missing.length === 0) return false;
+
+  const prefix = existing === "" ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
+  writeFileSync(path, `${existing}${prefix}# pi-harness run logs\n${missing.join("\n")}\n`);
+  return true;
 }
 
 function createDefaultDetection(packName: PackName, targetDir: string): DetectionResult {
