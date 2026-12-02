@@ -10,8 +10,8 @@
  *   secrets redacted from the output
  *
  * SECURITY: check commands come from harness.json and run via `sh -c`.
- * They are only run when Pi reports the project as trusted
- * (ctx.isProjectTrusted()); otherwise the gate is skipped with a warning.
+ * In a project Pi reports as untrusted they are stripped by the trust
+ * policy (config/trust.ts), so nothing runs and the user is warned once.
  *
  * Uses agent_before_settle to intercept before the agent says it's done.
  */
@@ -21,7 +21,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { redactSecrets } from "../secret-scan/redact.js";
-import { getConfig } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import { getComponentsWithChecks, matchGlob } from "../utils/component-matcher.js";
 import type { Component } from "../config/types.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
@@ -47,7 +47,7 @@ export default function checksGate(pi: ExtensionAPI): void {
   });
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
 
     if (config.checks.runOn === "off") {
       return;
@@ -69,16 +69,6 @@ export default function checksGate(pi: ExtensionAPI): void {
     const components = getComponentsWithChecks(codeFiles, config);
 
     if (components.length === 0) {
-      return;
-    }
-
-    if (!ctx.isProjectTrusted()) {
-      if (ctx.hasUI) {
-        ctx.ui.notify(
-          "Checks gate skipped: this project is not trusted, so check commands from harness.json were not run.",
-          "warning"
-        );
-      }
       return;
     }
 
@@ -118,7 +108,7 @@ export default function checksGate(pi: ExtensionAPI): void {
   pi.registerCommand("checks-status", {
     description: "Show checks-gate status and retry count",
     handler: async (_args, ctx) => {
-      const config = getConfig(ctx.cwd);
+      const config = getEffectiveConfig(ctx);
       ctx.ui.notify(
         `Checks gate: ${config.checks.runOn}, retries: ${retries}/${config.checks.maxRetries}`,
         "info"

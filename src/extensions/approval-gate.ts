@@ -19,7 +19,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
-import { getConfig } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import { isPathExempt } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
 import { parseRedirects, splitCommands } from "../utils/shell.js";
@@ -82,7 +82,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
 
     if (config.approval.mode === "off") return undefined;
     if (approved) return undefined;

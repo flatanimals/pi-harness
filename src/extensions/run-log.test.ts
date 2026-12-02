@@ -32,7 +32,7 @@ function setup(repo: string, gitStdout = "") {
     events,
   };
   runLog(api as unknown as Parameters<typeof runLog>[0]);
-  const ctx = { cwd: repo, hasUI: false };
+  const ctx = { cwd: repo, isProjectTrusted: () => true, hasUI: false };
   const emit = async (name: string, event: unknown = {}) => {
     for (const h of handlers.get(name) ?? []) await h(event, ctx);
   };

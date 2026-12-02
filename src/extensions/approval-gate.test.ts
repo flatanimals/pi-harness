@@ -97,7 +97,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: { select: vi.fn() },
     };
 
@@ -120,7 +120,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: false,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: false,
       ui: { select: vi.fn() },
     };
 
@@ -145,7 +145,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: { select: vi.fn() },
     };
 
@@ -168,7 +168,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 
@@ -194,7 +194,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 
@@ -224,7 +224,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: {
         select: vi.fn().mockResolvedValue("Reject with feedback"),
         editor: vi.fn().mockResolvedValue("Please add error handling"),
@@ -253,7 +253,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: {
         select: vi.fn().mockResolvedValue("Abort"),
       },
@@ -287,7 +287,7 @@ describe("approval-gate extension", () => {
     }, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 
@@ -312,7 +312,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 
@@ -337,7 +337,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: { select: vi.fn() },
     };
 
@@ -358,7 +358,7 @@ describe("approval-gate extension", () => {
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
     await api.handlers.get("agent_start")!({}, {});
 
-    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn().mockResolvedValue("Approve this run") } };
+    const ctx = { cwd: tempDir, isProjectTrusted: () => true, hasUI: true, ui: { select: vi.fn().mockResolvedValue("Approve this run") } };
     await api.handlers.get("tool_call")!({ toolName: "bash", input: { command: "python gen.py" } }, ctx);
 
     expect(ctx.ui.select).toHaveBeenCalledWith(expect.stringContaining("unrecognized command"), expect.any(Array));
@@ -374,7 +374,7 @@ describe("approval-gate extension", () => {
 
     const result = await api.handlers.get("tool_call")!(
       { toolName: "bash", input: { command: "node -e \"require('fs').writeFileSync('a','b')\"" } },
-      { cwd: tempDir, hasUI: false, ui: { select: vi.fn() } }
+      { cwd: tempDir, isProjectTrusted: () => true, hasUI: false, ui: { select: vi.fn() } }
     );
 
     expect(result).toEqual(expect.objectContaining({ block: true }));
@@ -392,7 +392,7 @@ describe("approval-gate extension", () => {
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
     await api.handlers.get("agent_start")!({}, {});
 
-    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn() } };
+    const ctx = { cwd: tempDir, isProjectTrusted: () => true, hasUI: true, ui: { select: vi.fn() } };
     for (const command of ["npx vitest run", "  npm run   lint "]) {
       const result = await api.handlers.get("tool_call")!({ toolName: "bash", input: { command } }, ctx);
       expect(result).toBeUndefined();
@@ -444,7 +444,7 @@ describe("approval-gate extension", () => {
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
     await api.handlers.get("agent_start")!({}, {});
 
-    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn().mockResolvedValue("Abort") } };
+    const ctx = { cwd: tempDir, isProjectTrusted: () => true, hasUI: true, ui: { select: vi.fn().mockResolvedValue("Abort") } };
     const result = await api.handlers.get("tool_call")!(
       { toolName: "bash", input: { command: "npx vitest run && rm -rf src" } },
       ctx
@@ -466,7 +466,7 @@ describe("approval-gate extension", () => {
       approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
       await api.handlers.get("agent_start")!({}, {});
 
-      const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn() } };
+      const ctx = { cwd: tempDir, isProjectTrusted: () => true, hasUI: true, ui: { select: vi.fn() } };
       const result = await api.handlers.get("tool_call")!(
         { toolName: "write", input: { path: "src/index.ts", content: "code" } },
         ctx
@@ -492,7 +492,7 @@ describe("approval-gate extension", () => {
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
     await api.handlers.get("agent_start")!({}, {});
 
-    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn().mockResolvedValue(choice), editor: vi.fn().mockResolvedValue("note") } };
+    const ctx = { cwd: tempDir, isProjectTrusted: () => true, hasUI: true, ui: { select: vi.fn().mockResolvedValue(choice), editor: vi.fn().mockResolvedValue("note") } };
     await api.handlers.get("tool_call")!({ toolName: "write", input: { path: "src/a.ts", content: "x" } }, ctx);
 
     expect(api.events.emit).toHaveBeenCalledWith("pi-harness:approval", { tool: "write", target: "src/a.ts", decision });
@@ -506,7 +506,7 @@ describe("approval-gate extension", () => {
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
     await api.handlers.get("agent_start")!({}, {});
 
-    await api.handlers.get("tool_call")!({ toolName: "bash", input: { command: "rm a.txt" } }, { cwd: tempDir, hasUI: false, ui: {} });
+    await api.handlers.get("tool_call")!({ toolName: "bash", input: { command: "rm a.txt" } }, { cwd: tempDir, isProjectTrusted: () => true, hasUI: false, ui: {} });
 
     expect(api.events.emit).toHaveBeenCalledWith("pi-harness:approval", { tool: "bash", target: "rm a.txt", decision: "blocked-headless" });
   });
@@ -519,7 +519,7 @@ describe("approval-gate extension", () => {
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
     await api.handlers.get("agent_start")!({}, {});
 
-    await api.handlers.get("tool_call")!({ toolName: "bash", input: { command: "ls" } }, { cwd: tempDir, hasUI: true, ui: {} });
+    await api.handlers.get("tool_call")!({ toolName: "bash", input: { command: "ls" } }, { cwd: tempDir, isProjectTrusted: () => true, hasUI: true, ui: {} });
 
     expect(api.events.emit).not.toHaveBeenCalled();
   });
@@ -531,7 +531,7 @@ describe("approval-gate extension", () => {
     const api = createMockApi();
     approvalGate(api as unknown as Parameters<typeof approvalGate>[0]);
 
-    const ctx = { cwd: tempDir, hasUI: true, ui: { select: vi.fn().mockResolvedValue("Approve this run") } };
+    const ctx = { cwd: tempDir, isProjectTrusted: () => true, hasUI: true, ui: { select: vi.fn().mockResolvedValue("Approve this run") } };
     await api.handlers.get("agent_start")!({}, {});
     await api.handlers.get("tool_call")!({ toolName: "write", input: { path: "src/a.ts", content: "x" } }, ctx);
 
@@ -552,7 +552,7 @@ describe("approval-gate extension", () => {
     await api.handlers.get("agent_start")!({}, {});
 
     const ctx = {
-      cwd: tempDir, hasUI: true,
+      cwd: tempDir, isProjectTrusted: () => true, hasUI: true,
       ui: { select: vi.fn().mockResolvedValue("Approve this run") },
     };
 

@@ -7,7 +7,7 @@
 
 import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import {
   attributeTools,
   usageFromMessage,
@@ -48,7 +48,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
 
   // Totals cover the whole task, including continuations and retries
   onTaskStart(pi, async (_event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     runId = generateRunId();
@@ -63,7 +63,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
     if (event.messageType === "user" && "prompt" in event) {
       phase = detectPhaseFromPrompt(String(event.prompt ?? ""));
@@ -71,7 +71,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   });
 
   pi.on("turn_start", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
     currentTurn = event.turnIndex;
     pending = [];
@@ -79,7 +79,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_execution_start", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
     pending.push({
       toolCallId: event.toolCallId,
@@ -90,7 +90,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_execution_end", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     let resultText = "";
@@ -119,7 +119,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_result", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     const existing = results.find((r) => r.toolCallId === event.toolCallId);
@@ -147,7 +147,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   });
 
   pi.on("message_end", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     const usage = usageFromMessage(event.message);
@@ -187,7 +187,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   });
 
   pi.on("turn_end", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     // Fallback: if message_end didn't fire with usage, try turn_end message
@@ -245,7 +245,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
     if (config.usage.summary) {

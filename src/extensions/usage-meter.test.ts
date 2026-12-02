@@ -14,7 +14,7 @@ function setup(repo: string) {
     registerCommand: vi.fn(),
   };
   usageMeter(api as unknown as Parameters<typeof usageMeter>[0]);
-  const ctx = { cwd: repo, hasUI: true, ui: { notify: vi.fn() } };
+  const ctx = { cwd: repo, isProjectTrusted: () => true, hasUI: true, ui: { notify: vi.fn() } };
   const emit = async (name: string, event: unknown = {}) => {
     for (const h of handlers.get(name) ?? []) await h(event, ctx);
   };

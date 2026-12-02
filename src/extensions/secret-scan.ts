@@ -17,7 +17,8 @@ import type {
   ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { HARNESS_EVENTS, type BlockEvent } from "./events.js";
-import { getConfig } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
+import type { HarnessConfigWithDefaults } from "../config/types.js";
 import {
   analyzeGitOps,
   scanContent,
@@ -29,7 +30,7 @@ import {
   type SecretFinding,
 } from "../secret-scan/index.js";
 
-function allowlistOptions(config: ReturnType<typeof getConfig>) {
+function allowlistOptions(config: HarnessConfigWithDefaults) {
   return { allowlist: config.secretScan.allowlist };
 }
 
@@ -47,7 +48,7 @@ export default function secretScan(pi: ExtensionAPI): void {
 }
 
 async function evaluate(event: ToolCallEvent, ctx: ExtensionContext): Promise<ToolCallEventResult | undefined> {
-  const config = getConfig(ctx.cwd);
+  const config = getEffectiveConfig(ctx);
   if (!config.secretScan.enabled) {
     return undefined;
   }

@@ -11,7 +11,7 @@ function setup(repo: string) {
   const handlers = new Map<string, Handler>();
   const api = { on: (name: string, h: Handler) => handlers.set(name, h), events: { emit: vi.fn(), on: vi.fn() } };
   protectedPaths(api as unknown as Parameters<typeof protectedPaths>[0]);
-  const ctx = { cwd: repo, hasUI: true, ui: { notify: vi.fn() } };
+  const ctx = { cwd: repo, isProjectTrusted: () => true, hasUI: true, ui: { notify: vi.fn() } };
   const call = (toolName: string, input: Record<string, unknown>) => handlers.get("tool_call")!({ toolName, input }, ctx);
   return { call, ctx, events: api.events };
 }

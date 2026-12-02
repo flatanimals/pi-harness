@@ -21,7 +21,7 @@ function setup(repo: string) {
   const events = { emit: vi.fn(), on: vi.fn() };
   const api = { on: (n: string, h: Handler) => handlers.set(n, h), events };
   secretScan(api as unknown as Parameters<typeof secretScan>[0]);
-  const ctx = { cwd: repo, hasUI: true, ui: { notify: vi.fn() } };
+  const ctx = { cwd: repo, isProjectTrusted: () => true, hasUI: true, ui: { notify: vi.fn() } };
   const call = (toolName: string, input: Record<string, unknown>) =>
     handlers.get("tool_call")!({ toolName, input }, ctx) as Promise<{ block?: boolean; reason?: string } | undefined>;
   return { call, events, ctx };

@@ -18,14 +18,14 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import { isPathProtected } from "../utils/path-matcher.js";
 import { analyzeBashCommand, pathReferencedInCommand } from "../utils/bash-analyzer.js";
 import { HARNESS_EVENTS, type BlockEvent } from "./events.js";
 
 export default function protectedPaths(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
 
     if (event.toolName === "bash") {
       const command = String((event.input as { command?: unknown }).command ?? "");

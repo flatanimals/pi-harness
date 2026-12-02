@@ -25,6 +25,7 @@ function createHarness(repo: string, selectAnswer = "Approve this run") {
 
   const ctx = {
     cwd: repo,
+    isProjectTrusted: () => true,
     hasUI: true,
     ui: { select: vi.fn().mockResolvedValue(selectAnswer), notify: vi.fn(), editor: vi.fn() },
   };

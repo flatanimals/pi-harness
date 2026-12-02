@@ -21,7 +21,8 @@
 import { mkdirSync, appendFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getConfig, getConfigPath } from "../config/loader.js";
+import { getConfigPath } from "../config/loader.js";
+import { getEffectiveConfig } from "./effective-config.js";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
 import { HARNESS_EVENTS, type ApprovalEvent, type BlockEvent, type CheckEvent } from "./events.js";
@@ -60,7 +61,7 @@ export default function runLog(pi: ExtensionAPI): void {
 
   // One log entry pair per task (continuations and retries are the same run)
   onTaskStart(pi, async (_event, ctx) => {
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     if (!config.runLog.enabled) {
       run = null;
       return;
@@ -103,7 +104,7 @@ export default function runLog(pi: ExtensionAPI): void {
     const finished = run;
     run = null;
 
-    const config = getConfig(ctx.cwd);
+    const config = getEffectiveConfig(ctx);
     const gitResult = await pi.exec("git", GIT_STATUS_ARGS, { cwd: ctx.cwd });
     const changedFiles = gitResult.code === 0 ? parsePorcelainZ(gitResult.stdout) : [];
 
@@ -127,7 +128,7 @@ export default function runLog(pi: ExtensionAPI): void {
   pi.registerCommand("run-log-show", {
     description: "Show the current run log status",
     handler: async (_args, ctx) => {
-      const config = getConfig(ctx.cwd);
+      const config = getEffectiveConfig(ctx);
       ctx.ui.notify(
         `Run log: ${config.runLog.enabled ? "enabled" : "disabled"}, dir: ${config.runLog.dir}, runId: ${run?.runId ?? "(no active run)"}`,
         "info"

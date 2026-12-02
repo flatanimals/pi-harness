@@ -193,8 +193,8 @@ Failures are sent back to the agent (with secrets redacted) until they pass or
 `maxRetries` continuations have been used.
 
 > **Security:** check commands come from `harness.json` and run via `sh -c`.
-> They only run when Pi reports the project as trusted; in an untrusted
-> project the checks gate is skipped with a warning.
+> They only run when Pi reports the project as trusted (see
+> [Untrusted projects](#untrusted-projects)).
 
 ### runLog
 
@@ -287,6 +287,24 @@ histogram_quantile(0.95, sum by (tool, le) (rate(pi_harness_tokens_per_tool_call
 OTLP uses the official `@opentelemetry/sdk-metrics` + `@opentelemetry/exporter-metrics-otlp-http` packages (optionalDependencies; lazily imported when `usage.otel.enabled`). Install them if you enable OTLP. Headers come from `OTEL_EXPORTER_OTLP_HEADERS` only — never from harness.json.
 
 The pre-commit hook prefers `node_modules/.bin/pi-harness`, then a PATH `pi-harness`; it never runs bare `npx pi-harness` (wrong public package). Humans may set `PI_HARNESS_SKIP_SCAN=1` (loud warning); agents are blocked from setting that env var on git commands.
+
+## Untrusted projects
+
+`harness.json` lives in the repository, so in a project you have not trusted
+(Pi's project trust prompt) it may add protections but not remove them.
+pi-harness ignores these settings there and uses the defaults instead:
+
+| Setting | Why it is ignored |
+|---------|-------------------|
+| `approval.mode`, `approval.exemptPaths`, `planDir` | could turn off or widen the approval gate |
+| `secretScan` (all of it) | could disable, narrow or allowlist the secret scan |
+| `components[].test` / `lint` / `typecheck` | run via `sh -c`, and skip approval |
+| `runLog.dir`, `usage.prometheusTextfile` | could write files to arbitrary paths |
+| `usage.otel` | could send usage data to an arbitrary endpoint |
+
+Additive settings (`protectedPaths`, component `paths`, `checks`,
+`runLog.enabled`, other `usage` options) still apply. You get one warning per
+project listing what was ignored. Trust the project to apply everything.
 
 ## Prompts
 
