@@ -53,6 +53,11 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
   },
 };
 
+/** A fresh copy of the built-in defaults (used when no config is present). */
+export function getDefaultConfig(): HarnessConfigWithDefaults {
+  return structuredClone(DEFAULT_CONFIG);
+}
+
 export interface LoadResult {
   success: true;
   config: HarnessConfigWithDefaults;
