@@ -4,7 +4,13 @@
   "description": "General-purpose Pi coding-agent harness: config-driven core + stack packs, extensible per codebase",
   "type": "module",
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "pi",
+    "coding-agent",
+    "harness",
+    "llm",
+    "security",
+    "typescript"
   ],
   "license": "MIT",
   "repository": {
@@ -67,5 +73,9 @@
     "@opentelemetry/exporter-metrics-otlp-http": "^0.57.0",
     "@opentelemetry/resources": "^1.30.0",
     "@opentelemetry/sdk-metrics": "^1.30.0"
+  },
+  "author": {
+    "name": "Fletcher G. Padgett",
+    "url": "https://github.com/flatanimals"
   }
 }

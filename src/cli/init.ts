@@ -3,7 +3,7 @@
  * pi-harness init command
  *
  * Usage:
- *   npx pi-harness init [--pack <node|next|rails>] [--yes] [--force] [--dir <path>] [--no-hooks]
+ *   npx --yes --package github:flatanimals/pi-harness pi-harness init [--pack <node|next|rails>] [--yes] [--force] [--dir <path>] [--no-hooks]
  *
  * Detects the stack from project files and scaffolds:
  * - .pi/harness.json (validated against schema)
@@ -690,7 +690,8 @@ function printHelp(): void {
 pi-harness init - Initialize Pi harness configuration
 
 Usage:
-  npx pi-harness init [options] [directory]
+  npx --yes --package github:flatanimals/pi-harness pi-harness init [options] [directory]
+  node bin/pi-harness.mjs init [options] [directory]
 
 Options:
   --pack, -p <name>   Stack pack: node, next, or rails (auto-detected if omitted)
@@ -701,9 +702,9 @@ Options:
   --help, -h          Show this help
 
 Examples:
-  npx pi-harness init                    # Detect stack and scaffold in current dir
-  npx pi-harness init --pack next        # Use Next.js pack
-  npx pi-harness init --force ./my-app   # Force overwrite in ./my-app
+  npx --yes --package github:flatanimals/pi-harness pi-harness init
+  node bin/pi-harness.mjs init --pack next
+  node bin/pi-harness.mjs init --force ./my-app
 
 After init, install the harness:
   pi install git:github.com/flatanimals/pi-harness
@@ -782,7 +783,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     run(args);
   } else {
     console.error(`Unknown command: ${args[0]}`);
-    console.error("Usage: npx pi-harness init [options]");
+    console.error("Usage: npx --yes --package github:flatanimals/pi-harness pi-harness init [options]");
     process.exit(1);
   }
 }
