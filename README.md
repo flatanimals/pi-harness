@@ -1,6 +1,10 @@
 # pi-harness
 
-General-purpose [Pi coding agent](https://github.com/earendil-works/pi) harness: config-driven core + stack packs, extensible per codebase.
+A config-driven harness for the [Pi coding agent](https://github.com/earendil-works/pi): approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, and Rails.
+
+pi-harness sits between Pi and your repository. You describe the project once in `harness.json`, and the harness enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage. I built it for my own work and am opening it up so others can use it and tell me what's missing.
+
+**Status:** early. I use this in my own projects. The Node and Next.js packs are in regular use. The Rails pack is included, but the full install path on a fresh Rails app is still being verified.
 
 ## What is this?
 
@@ -43,9 +47,25 @@ git clone https://github.com/flatanimals/pi-harness.git
 pi -e ./pi-harness/src/extensions/index.ts
 ```
 
+### Scaffold a project
+
+`pi-harness init` detects the stack (Node, Next.js, or Rails), writes `.pi/harness.json` and `AGENTS.md`, and installs a secret-scan pre-commit hook.
+
+Do not run bare `npx pi-harness` — that name is an unrelated package on npm. Use one of these instead:
+
+```bash
+# After cloning this repo
+node bin/pi-harness.mjs init
+
+# Or run the CLI straight from GitHub
+npx --yes --package github:flatanimals/pi-harness pi-harness init
+```
+
+Useful flags: `--pack node|next|rails`, `--yes`, `--force`, `--no-hooks`.
+
 ### Configure your project
 
-Create `.pi/harness.json` (or copy from `templates/harness.json`):
+Or create `.pi/harness.json` by hand (or copy from `templates/harness.json`):
 
 ```json
 {
@@ -450,6 +470,10 @@ pi-harness/
     └── sample-node/      # Example project
 ```
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
 ## License
 
-MIT
+[MIT](LICENSE) © Fletcher G. Padgett

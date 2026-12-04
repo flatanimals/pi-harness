@@ -62,9 +62,13 @@ the pack is installed.
 ### Option 1: `pi-harness init` (recommended)
 
 ```bash
-npx pi-harness init                    # Auto-detect stack
-npx pi-harness init --pack next        # Specify pack
-npx pi-harness init --force            # Overwrite existing files
+# From a clone of this repo (do not use bare `npx pi-harness`; that npm name is unrelated)
+node bin/pi-harness.mjs init                    # Auto-detect stack
+node bin/pi-harness.mjs init --pack next        # Specify pack
+node bin/pi-harness.mjs init --force            # Overwrite existing files
+
+# Or run the CLI straight from GitHub
+npx --yes --package github:flatanimals/pi-harness pi-harness init
 ```
 
 ### Option 2: Install the pack with pi

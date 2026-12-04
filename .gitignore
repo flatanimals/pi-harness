@@ -29,3 +29,6 @@ e2e/*-results.json
 e2e/fixtures/
 .e2e-secret-usage/
 .e2e-test/
+
+# Local Pi settings for this repo (examples may still track .pi/harness.json)
+/.pi/
