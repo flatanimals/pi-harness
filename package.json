@@ -2,14 +2,23 @@
   "name": "@flatanimals/pi-harness",
   "version": "0.1.0",
   "description": "General-purpose Pi coding-agent harness: config-driven core + stack packs, extensible per codebase",
+  "homepage": "https://github.com/flatanimals/pi-harness#readme",
+  "bugs": {
+    "url": "https://github.com/flatanimals/pi-harness/issues"
+  },
   "type": "module",
   "keywords": [
     "pi-package",
     "pi",
     "coding-agent",
+    "ai-agent",
     "harness",
-    "llm",
-    "security",
+    "guardrails",
+    "secret-scanning",
+    "approval",
+    "rails",
+    "nextjs",
+    "nodejs",
     "typescript"
   ],
   "license": "MIT",
@@ -26,11 +35,13 @@
   "files": [
     "bin",
     "src",
+    "!src/**/*.test.ts",
     "skills",
     "prompts",
     "templates",
     "schemas",
-    "packs"
+    "packs",
+    "CHANGELOG.md"
   ],
   "pi": {
     "extensions": [
@@ -53,7 +64,7 @@
     "e2e:approval": "npx tsx e2e/run-approval-e2e.ts",
     "e2e:secret-usage": "npx tsx e2e/run-secret-usage-e2e.ts",
     "clean": "rm -rf dist",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.7.0",
@@ -63,6 +74,11 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
   },
   "dependencies": {
     "ajv": "^8.20.0",
@@ -77,5 +93,8 @@
   "author": {
     "name": "Fletcher G. Padgett",
     "url": "https://github.com/flatanimals"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -62,20 +62,23 @@ the pack is installed.
 ### Option 1: `pi-harness init` (recommended)
 
 ```bash
-# From a clone of this repo (do not use bare `npx pi-harness`; that npm name is unrelated)
-node bin/pi-harness.mjs init                    # Auto-detect stack
-node bin/pi-harness.mjs init --pack next        # Specify pack
-node bin/pi-harness.mjs init --force            # Overwrite existing files
+# Use the scoped name; bare `npx pi-harness` is an unrelated npm package
+npx @flatanimals/pi-harness init                # Auto-detect stack
+npx @flatanimals/pi-harness init --pack next    # Specify pack
+npx @flatanimals/pi-harness init --force        # Overwrite existing files
 
-# Or run the CLI straight from GitHub
-npx --yes --package github:flatanimals/pi-harness pi-harness init
+# Or, from a clone of this repo
+node bin/pi-harness.mjs init
 ```
 
-### Option 2: Install the pack with pi
+### Option 2: Install the harness with pi
 
 ```bash
-pi install git:github.com/flatanimals/pi-harness#packs/rails
+pi install npm:@flatanimals/pi-harness
 ```
+
+Packs are applied by `init`; installing with pi loads the extensions, skills
+and prompts.
 
 ### Option 3: Copy manually
 

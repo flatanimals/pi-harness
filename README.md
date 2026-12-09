@@ -1,10 +1,12 @@
 # pi-harness
 
+[![CI](https://github.com/flatanimals/pi-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/flatanimals/pi-harness/actions/workflows/ci.yml)
+
 A config-driven harness for the [Pi coding agent](https://github.com/earendil-works/pi): approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, and Rails.
 
 pi-harness sits between Pi and your repository. You describe the project once in `harness.json`, and the harness enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage. I built it for my own work and am opening it up so others can use it and tell me what's missing.
 
-**Status:** early. I use this in my own projects. The Node and Next.js packs are in regular use. The Rails pack is included, but the full install path on a fresh Rails app is still being verified.
+**Status:** early (v0.1.0). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js and Rails apps. Expect rough edges and breaking changes before 1.0.
 
 ## What is this?
 
@@ -23,45 +25,58 @@ Requires Pi (`@earendil-works/pi-coding-agent`) 1.1.0 or newer.
 
 ## Quickstart
 
-### Option 1: Install via Pi package (recommended)
+### Option 1: Scaffold with `init`, then install into Pi (recommended)
+
+`pi-harness init` detects the stack (Node, Next.js, or Rails), writes `.pi/harness.json` and `AGENTS.md`, and installs a secret-scan pre-commit hook. Run it from your project root:
 
 ```bash
-# Install globally
+npx @flatanimals/pi-harness init
+```
+
+Use the scoped name. Bare `npx pi-harness` is an unrelated package on npm.
+
+Useful flags: `--pack node|next|rails`, `--yes`, `--force`, `--no-hooks`.
+
+Then install the harness into Pi:
+
+```bash
+# Globally
+pi install npm:@flatanimals/pi-harness
+
+# Or per project
+pi install npm:@flatanimals/pi-harness --local
+```
+
+The pre-commit hook runs `pi-harness scan`, so it needs a `pi-harness` binary: `npm install -g @flatanimals/pi-harness` (or `npm install -D @flatanimals/pi-harness` in a Node project). Without one, commits fail with "pi-harness not found". `init` warns when it can't find one. Pass `--no-hooks` to skip the hook.
+
+### Option 2: Install from GitHub source
+
+```bash
+# Run the CLI straight from GitHub
+npx --yes --package github:flatanimals/pi-harness pi-harness init
+
+# Install into Pi from the repo
 pi install git:github.com/flatanimals/pi-harness
-
-# Or install per-project
-pi install git:github.com/flatanimals/pi-harness --local
 ```
 
-### Option 2: Try without installing
+### Option 3: Try without installing
 
 ```bash
-pi -e git:github.com/flatanimals/pi-harness
+pi -e npm:@flatanimals/pi-harness
 ```
 
-### Option 3: Clone and copy
+### Option 4: Clone and copy
 
 ```bash
 git clone https://github.com/flatanimals/pi-harness.git
+npm ci --prefix pi-harness
+
+# Scaffold a project with the cloned CLI
+node pi-harness/bin/pi-harness.mjs init --dir /path/to/your/project
+
 # Load the extension directly, or copy skills/ and prompts/ into your project's .pi/
 pi -e ./pi-harness/src/extensions/index.ts
 ```
-
-### Scaffold a project
-
-`pi-harness init` detects the stack (Node, Next.js, or Rails), writes `.pi/harness.json` and `AGENTS.md`, and installs a secret-scan pre-commit hook.
-
-Do not run bare `npx pi-harness` — that name is an unrelated package on npm. Use one of these instead:
-
-```bash
-# After cloning this repo
-node bin/pi-harness.mjs init
-
-# Or run the CLI straight from GitHub
-npx --yes --package github:flatanimals/pi-harness pi-harness init
-```
-
-Useful flags: `--pack node|next|rails`, `--yes`, `--force`, `--no-hooks`.
 
 ### Configure your project
 
@@ -308,7 +323,7 @@ histogram_quantile(0.95, sum by (tool, le) (rate(pi_harness_tokens_per_tool_call
 
 OTLP uses the official `@opentelemetry/sdk-metrics` + `@opentelemetry/exporter-metrics-otlp-http` packages (optionalDependencies; lazily imported when `usage.otel.enabled`). Install them if you enable OTLP. Headers come from `OTEL_EXPORTER_OTLP_HEADERS` only — never from harness.json.
 
-The pre-commit hook prefers `node_modules/.bin/pi-harness`, then a PATH `pi-harness`; it never runs bare `npx pi-harness` (wrong public package). Humans may set `PI_HARNESS_SKIP_SCAN=1` (loud warning); agents are blocked from setting that env var on git commands.
+The pre-commit hook prefers `node_modules/.bin/pi-harness`, then a PATH `pi-harness`; it never runs bare `npx pi-harness` (wrong public package). If it finds neither, the commit fails until you install one. Humans may set `PI_HARNESS_SKIP_SCAN=1` (loud warning); agents are blocked from setting that env var on git commands.
 
 ## Untrusted projects
 
@@ -370,12 +385,12 @@ Planned: `python/` (FastAPI / Django), `go/`.
 
 Pi supports three installation methods:
 
-1. **npm/git package**: `pi install git:github.com/flatanimals/pi-harness`
+1. **npm/git package**: `pi install npm:@flatanimals/pi-harness` (or `git:github.com/flatanimals/pi-harness`)
    - Installed to `~/.pi/agent/packages/`
    - Extensions, skills, prompts auto-discovered
    - Updates with `pi update --extensions`
 
-2. **One-off load**: `pi -e git:github.com/flatanimals/pi-harness`
+2. **One-off load**: `pi -e npm:@flatanimals/pi-harness`
    - Cached in `~/.pi/agent/tmp/extensions/`
    - Re-fetched on each start
 

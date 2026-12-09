@@ -13,7 +13,9 @@ import piHarness from "./index.js";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
-const AWS_KEY = "AKIA" + "Z".repeat(16);
+// Needs real-looking entropy: when gitleaks is installed the untrusted policy
+// uses it (scanner "auto"), and gitleaks ignores low-entropy keys like AKIAZZZZ….
+const AWS_KEY = "AKIA" + "Q3HX7VNB2KDM9WLP";
 
 function createHarness(repo: string, trusted: boolean) {
   const handlers: Array<{ name: string; handler: Handler }> = [];

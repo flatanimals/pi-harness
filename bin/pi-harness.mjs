@@ -32,6 +32,6 @@ if (command === "scan") {
   initModule.run(args);
 } else {
   console.error(`Unknown command: ${command}`);
-  console.error("Usage: npx --yes --package github:flatanimals/pi-harness pi-harness <init|scan> [options]");
+  console.error("Usage: npx @flatanimals/pi-harness <init|scan> [options]");
   process.exit(1);
 }
