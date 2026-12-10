@@ -3,7 +3,7 @@
  * pi-harness init command
  *
  * Usage:
- *   npx --yes --package github:flatanimals/pi-harness pi-harness init [--pack <node|next|rails>] [--yes] [--force] [--dir <path>] [--no-hooks]
+ *   npx --yes --package github:flatanimals/pi-harness pi-harness init [--pack <node|next|react|rails>] [--yes] [--force] [--dir <path>] [--no-hooks]
  *
  * Detects the stack from project files and scaffolds:
  * - .pi/harness.json (validated against schema)
@@ -18,11 +18,20 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateConfig } from "../config/validator.js";
 import { hookCanRunPiHarness, installPreCommitHook } from "./hooks.js";
+import {
+  buildReactConfig,
+  detectOverlays,
+  detectReact,
+  hasReactDeps,
+  type OverlayName,
+  type Overlays,
+  type ReactDetection,
+} from "./frontend.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "../..");
 
-type PackName = "node" | "next" | "rails";
+type PackName = "node" | "next" | "react" | "rails";
 
 interface InitOptions {
   pack?: PackName;
@@ -39,7 +48,7 @@ interface RailsDetection {
   hasBinRails: boolean;
 }
 
-interface NodeDetection {
+export interface NodeDetection {
   testRunner: "vitest" | "jest" | null;
   hasLintScript: boolean;
   hasTypecheckScript: boolean;
@@ -55,7 +64,9 @@ interface NextDetection extends NodeDetection {
 interface DetectionResult {
   pack: PackName;
   reason: string;
-  details: RailsDetection | NodeDetection | NextDetection;
+  details: RailsDetection | NodeDetection | NextDetection | ReactDetection;
+  /** Cross-cutting layers (frontend rules, Tailwind) applied on top of the pack. */
+  overlays: Overlays;
 }
 
 export function detectStack(targetDir: string): DetectionResult | null {
@@ -96,14 +107,21 @@ function detectRails(targetDir: string, gemfilePath: string): DetectionResult {
       linter,
       hasBinRails,
     },
+    overlays: { names: [] },
   };
 }
 
-function detectNode(targetDir: string, packageJsonPath: string): DetectionResult | null {
-  const pkgContent = readFileSync(packageJsonPath, "utf-8");
+interface NodeProject {
+  pkg: Record<string, unknown>;
+  deps: Record<string, string>;
+  baseDetails: NodeDetection;
+}
+
+/** Parses package.json and the stack facts every Node-based pack shares. Null when it is unreadable. */
+function readNodeProject(targetDir: string, packageJsonPath: string): NodeProject | null {
   let pkg: Record<string, unknown>;
   try {
-    pkg = JSON.parse(pkgContent) as Record<string, unknown>;
+    pkg = JSON.parse(readFileSync(packageJsonPath, "utf-8")) as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -129,6 +147,16 @@ function detectNode(targetDir: string, packageJsonPath: string): DetectionResult
     hasTsConfig,
   };
 
+  return { pkg, deps, baseDetails };
+}
+
+function detectNode(targetDir: string, packageJsonPath: string): DetectionResult | null {
+  const project = readNodeProject(targetDir, packageJsonPath);
+  if (!project) {
+    return null;
+  }
+  const { pkg, deps, baseDetails } = project;
+
   if ("next" in deps) {
     const hasPlaywright = "@playwright/test" in deps;
     const hasPrisma = "prisma" in deps || "@prisma/client" in deps;
@@ -144,6 +172,17 @@ function detectNode(targetDir: string, packageJsonPath: string): DetectionResult
       pack: "next",
       reason: "Detected package.json with next dependency",
       details,
+      overlays: detectOverlays(targetDir, "next"),
+    };
+  }
+
+  // Checked after Next.js: a Next app also depends on react and react-dom
+  if (hasReactDeps(pkg)) {
+    return {
+      pack: "react",
+      reason: "Detected package.json with react and react-dom dependencies",
+      details: detectReact(targetDir, pkg, deps, baseDetails),
+      overlays: detectOverlays(targetDir, "react"),
     };
   }
 
@@ -151,10 +190,11 @@ function detectNode(targetDir: string, packageJsonPath: string): DetectionResult
     pack: "node",
     reason: "Detected package.json",
     details: baseDetails,
+    overlays: { names: [] },
   };
 }
 
-interface PackConfig {
+export interface PackConfig {
   components: Array<{
     name: string;
     paths: string[];
@@ -360,7 +400,10 @@ function buildNextConfig(detection: NextDetection): PackConfig {
     if (hasTypecheckScript) {
       comp.typecheck = { command: "npm run typecheck" };
     } else if (hasTypeScript || hasTsConfig) {
-      comp.typecheck = { command: "npx tsc --noEmit" };
+      // Next 15.5+ declares globals like `LayoutProps` in generated types (.next/types), which a
+      // fresh clone does not have until `next dev`/`next build`/`next typegen` has run, so a bare
+      // tsc fails on an untouched app. typegen is a no-op error on older Next, hence the `;`.
+      comp.typecheck = { command: "npx --no-install next typegen >/dev/null 2>&1; npx tsc --noEmit" };
     }
     components.push(comp);
   }
@@ -404,15 +447,32 @@ function buildConfig(detection: DetectionResult): PackConfig {
       return buildNextConfig(detection.details as NextDetection);
     case "node":
       return buildNodeConfig(detection.details as NodeDetection);
+    case "react":
+      return buildReactConfig(detection.details as ReactDetection, {
+        secretScan: defaultSecretScan("react"),
+        usage: defaultUsage(),
+      });
   }
 }
 
-function loadPackFragment(packName: PackName): string {
-  const fragmentPath = join(REPO_ROOT, "packs", packName, "AGENTS.fragment.md");
+function loadPackFragment(packName: PackName | OverlayName, file = "AGENTS.fragment.md"): string {
+  const fragmentPath = join(REPO_ROOT, "packs", packName, file);
   if (!existsSync(fragmentPath)) {
     return "";
   }
   return readFileSync(fragmentPath, "utf-8");
+}
+
+/** Overlay fragments in the order the overlays are listed; Tailwind adds the section for its major version. */
+function loadOverlayFragments(overlays: Overlays): string[] {
+  const fragments: string[] = [];
+  for (const name of overlays.names) {
+    fragments.push(loadPackFragment(name));
+    if (name === "tailwind" && overlays.tailwindVersion) {
+      fragments.push(loadPackFragment(name, `AGENTS.v${overlays.tailwindVersion}.fragment.md`));
+    }
+  }
+  return fragments.filter(Boolean);
 }
 
 function loadBaseTemplate(): string {
@@ -420,18 +480,23 @@ function loadBaseTemplate(): string {
   return readFileSync(templatePath, "utf-8");
 }
 
-function customizeAgentsMd(baseTemplate: string, fragment: string, projectName: string): string {
+function customizeAgentsMd(
+  baseTemplate: string,
+  fragments: string[],
+  projectName: string,
+  bootCommand = "npm start"
+): string {
   let content = baseTemplate
     .replace(/\[Project Name\]/g, projectName)
     .replace(/\[One paragraph describing the project.*?\]/g, "(TODO: Describe your project)")
     .replace(/\[List the commands.*?\]/g, "(See harness.json for commands)")
-    .replace(/\[command to start the app\]/g, "npm start")
+    .replace(/\[command to start the app\]/g, bootCommand)
     .replace(/\[command to run tests\]/g, "npm test")
     .replace(/\[command to run linter\]/g, "npm run lint")
     .replace(/\[command to run type checker\]/g, "npm run typecheck")
     .replace(/\[Project-specific conventions.*?\]/g, "(TODO: Add your conventions)");
 
-  if (fragment) {
+  for (const fragment of fragments) {
     content += "\n" + fragment;
   }
 
@@ -443,6 +508,8 @@ interface ScaffoldResult {
   filesSkipped: string[];
   errors: string[];
   hookMessage?: string;
+  /** Overlays applied on top of the pack (set once a pack is chosen). */
+  overlays?: Overlays;
   /** Set when the installed hook cannot find pi-harness and would block every commit. */
   hookWarning?: string;
 }
@@ -468,12 +535,14 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
   } else {
     if (!detection) {
       result.errors.push(
-        "Could not detect project stack. Use --pack <node|next|rails> to specify."
+        "Could not detect project stack. Use --pack <node|next|react|rails> to specify."
       );
       return result;
     }
     packName = detection.pack;
   }
+
+  result.overlays = detection.overlays;
 
   const piDir = join(targetDir, ".pi");
   const harnessPath = join(piDir, "harness.json");
@@ -514,9 +583,10 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
   result.filesWritten.push(harnessPath);
 
   const baseTemplate = loadBaseTemplate();
-  const fragment = loadPackFragment(packName);
+  const fragments = [loadPackFragment(packName), ...loadOverlayFragments(detection.overlays)].filter(Boolean);
   const projectName = getProjectName(targetDir);
-  const agentsContent = customizeAgentsMd(baseTemplate, fragment, projectName);
+  const bootCommand = packName === "react" ? (detection.details as ReactDetection).bootCommand ?? undefined : undefined;
+  const agentsContent = customizeAgentsMd(baseTemplate, fragments, projectName, bootCommand);
   writeFileSync(agentsPath, agentsContent);
   result.filesWritten.push(agentsPath);
 
@@ -605,6 +675,7 @@ function createDefaultDetection(packName: PackName, targetDir: string): Detectio
           linter: existsSync(join(targetDir, "bin", "rubocop")) ? "bin_rubocop" : null,
           hasBinRails: existsSync(join(targetDir, "bin", "rails")),
         },
+        overlays: { names: [] },
       };
     case "next":
       return {
@@ -619,7 +690,27 @@ function createDefaultDetection(packName: PackName, targetDir: string): Detectio
           orm: null,
           e2e: null,
         },
+        overlays: detectOverlays(targetDir, "next"),
       };
+    case "react": {
+      const packageJsonPath = join(targetDir, "package.json");
+      const project = existsSync(packageJsonPath) ? readNodeProject(targetDir, packageJsonPath) : null;
+      const pkg = project?.pkg ?? {};
+      const deps = project?.deps ?? {};
+      const base: NodeDetection = project?.baseDetails ?? {
+        testRunner: null,
+        hasLintScript: false,
+        hasTypecheckScript: false,
+        hasTypeScript: false,
+        hasTsConfig: existsSync(join(targetDir, "tsconfig.json")),
+      };
+      return {
+        pack: "react",
+        reason: "Pack override",
+        details: detectReact(targetDir, pkg, deps, base),
+        overlays: detectOverlays(targetDir, "react"),
+      };
+    }
     case "node":
       return {
         pack: "node",
@@ -631,6 +722,7 @@ function createDefaultDetection(packName: PackName, targetDir: string): Detectio
           hasTypeScript: false,
           hasTsConfig: existsSync(join(targetDir, "tsconfig.json")),
         },
+        overlays: { names: [] },
       };
   }
 }
@@ -673,10 +765,10 @@ function parseArgs(args: string[]): InitOptions {
     const arg = args[i]!;
     if (arg === "--pack" || arg === "-p") {
       const value = args[++i];
-      if (value === "node" || value === "next" || value === "rails") {
+      if (value === "node" || value === "next" || value === "react" || value === "rails") {
         options.pack = value;
       } else {
-        console.error(`Invalid pack: ${value}. Must be one of: node, next, rails`);
+        console.error(`Invalid pack: ${value}. Must be one of: node, next, react, rails`);
         process.exit(1);
       }
     } else if (arg === "--yes" || arg === "-y") {
@@ -707,7 +799,7 @@ Usage:
   node bin/pi-harness.mjs init [options] [directory]
 
 Options:
-  --pack, -p <name>   Stack pack: node, next, or rails (auto-detected if omitted)
+  --pack, -p <name>   Stack pack: node, next, react, or rails (auto-detected if omitted)
   --yes, -y           Run non-interactively (no prompts)
   --force, -f         Overwrite existing files
   --no-hooks          Skip installing the secret-scan pre-commit hook
@@ -727,6 +819,12 @@ Then enable it in Pi:
 `);
 }
 
+function describeOverlays(overlays: Overlays): string {
+  return overlays.names
+    .map((name) => (name === "tailwind" ? `tailwind (${overlays.tailwindVersion ? `v${overlays.tailwindVersion}` : "version unknown"})` : name))
+    .join(", ");
+}
+
 export function run(args: string[]): void {
   const options = parseArgs(args);
 
@@ -741,7 +839,7 @@ export function run(args: string[]): void {
   const detection = detectStack(options.dir);
   if (!detection && !options.pack) {
     console.error("Error: Could not detect project stack.");
-    console.error("Use --pack <node|next|rails> to specify.");
+    console.error("Use --pack <node|next|react|rails> to specify.");
     process.exit(1);
   }
 
@@ -761,6 +859,10 @@ export function run(args: string[]): void {
       console.error(`  - ${error}`);
     }
     process.exit(1);
+  }
+
+  if (result.overlays && result.overlays.names.length > 0) {
+    console.log(`Overlays: ${describeOverlays(result.overlays)}\n`);
   }
 
   console.log("Files written:");

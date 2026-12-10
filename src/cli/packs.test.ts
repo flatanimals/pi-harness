@@ -13,7 +13,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "../..");
 const PACKS_DIR = join(REPO_ROOT, "packs");
 
-const REQUIRED_PACKS = ["node", "next", "rails"];
+const REQUIRED_PACKS = ["node", "next", "react", "rails"];
+/** Overlays have no harness.json: they only contribute AGENTS.md fragments. */
+const OVERLAYS = ["frontend", "tailwind"];
 
 describe("pack validation", () => {
   for (const packName of REQUIRED_PACKS) {
@@ -91,7 +93,12 @@ describe("pack validation", () => {
           expect(config.protectedPaths).toContain("next.config.js");
         }
 
-        if (packName === "node" || packName === "next") {
+        if (packName === "react") {
+          expect(config.protectedPaths).toContain("vite.config.*");
+          expect(config.protectedPaths).toContain("dist/**");
+        }
+
+        if (packName === "node" || packName === "next" || packName === "react") {
           expect(config.protectedPaths.some((p: string) => p.includes("lock"))).toBe(true);
         }
       });
@@ -118,6 +125,10 @@ describe("pack validation", () => {
         if (packName === "node") {
           expect(content.toLowerCase()).toContain("node");
         }
+        if (packName === "react") {
+          expect(content.toLowerCase()).toContain("react");
+          expect(content).toContain("VITE_");
+        }
       });
     });
   }
@@ -131,6 +142,44 @@ describe("pack validation", () => {
     for (const packName of packDirs) {
       expect(existsSync(join(PACKS_DIR, packName, "PACK.md"))).toBe(true);
     }
+  });
+});
+
+describe("overlays", () => {
+  for (const name of OVERLAYS) {
+    describe(`${name} overlay`, () => {
+      const dir = join(PACKS_DIR, name);
+
+      it("has PACK.md marked kind: overlay", () => {
+        const content = readFileSync(join(dir, "PACK.md"), "utf-8");
+        expect(content).toMatch(/^---\n/);
+        expect(content).toMatch(/name:\s*\w+/);
+        expect(content).toMatch(/kind:\s*overlay/);
+      });
+
+      it("has a non-trivial AGENTS.fragment.md", () => {
+        expect(readFileSync(join(dir, "AGENTS.fragment.md"), "utf-8").length).toBeGreaterThan(100);
+      });
+
+      it("has no harness.json (overlays do not change the config)", () => {
+        expect(existsSync(join(dir, "harness.json"))).toBe(false);
+      });
+    });
+  }
+
+  it("tailwind has a fragment for each major version it detects", () => {
+    for (const version of ["3", "4"]) {
+      const content = readFileSync(join(PACKS_DIR, "tailwind", `AGENTS.v${version}.fragment.md`), "utf-8");
+      expect(content).toContain(`Tailwind CSS v${version}`);
+    }
+  });
+
+  it("frontend overlay covers React, HTML, CSS, accessibility and security", () => {
+    const content = readFileSync(join(PACKS_DIR, "frontend", "AGENTS.fragment.md"), "utf-8");
+    for (const heading of ["React components", "HTML semantics", "CSS", "Accessibility", "Security"]) {
+      expect(content).toContain(`### ${heading}`);
+    }
+    expect(content).toContain("dangerouslySetInnerHTML");
   });
 });
 

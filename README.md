@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/flatanimals/pi-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/flatanimals/pi-harness/actions/workflows/ci.yml)
 
-A config-driven harness for the [Pi coding agent](https://github.com/earendil-works/pi): approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, and Rails.
+A config-driven harness for the [Pi coding agent](https://github.com/earendil-works/pi): approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, React (Vite), and Rails, with Tailwind CSS support.
 
 pi-harness sits between Pi and your repository. You describe the project once in `harness.json`, and the harness enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage. I built it for my own work and am opening it up so others can use it and tell me what's missing.
 
-**Status:** early (v0.1.0). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js and Rails apps. Expect rough edges and breaking changes before 1.0.
+**Status:** early (v0.1.0). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js, Vite React and Rails apps. The React pack and Tailwind overlay are new and have not had regular use yet. Expect rough edges and breaking changes before 1.0.
 
 ## What is this?
 
@@ -27,7 +27,7 @@ Requires Pi (`@earendil-works/pi-coding-agent`) 1.1.0 or newer.
 
 ### Option 1: Install from GitHub source (recommended)
 
-`pi-harness init` detects the stack (Node, Next.js, or Rails), writes `.pi/harness.json` and `AGENTS.md`, and installs a secret-scan pre-commit hook. Run it from your project root:
+`pi-harness init` detects the stack (Node, Next.js, React, or Rails), writes `.pi/harness.json` and `AGENTS.md`, and installs a secret-scan pre-commit hook. Run it from your project root:
 
 ```bash
 npx --yes --package github:flatanimals/pi-harness pi-harness init
@@ -35,7 +35,7 @@ npx --yes --package github:flatanimals/pi-harness pi-harness init
 
 Do not run bare `npx pi-harness`. That npm name belongs to an unrelated package.
 
-Useful flags: `--pack node|next|rails`, `--yes`, `--force`, `--no-hooks`.
+Useful flags: `--pack node|next|react|rails`, `--yes`, `--force`, `--no-hooks`.
 
 Then install the harness into Pi from the repo:
 
@@ -391,8 +391,13 @@ Stack packs add stack-specific skills and configuration fragments. See `packs/RE
 
 Available packs (used by `pi-harness init`):
 - `rails/` - Ruby on Rails API conventions
+- `react/` - React + TypeScript frontends that are not Next.js (Vite, Create React App)
 - `next/` - Next.js / React UI conventions
 - `node/` - Node.js / TypeScript backend conventions
+
+Overlays add guidance on top of a pack, detected independently of it:
+- `frontend/` - React component rules, HTML, CSS, WCAG 2.2 AA accessibility and client-side security (applied to the `react` and `next` packs)
+- `tailwind/` - Tailwind CSS v3 or v4 guidance (added to `react` and `next` when Tailwind is detected)
 
 Planned: `python/` (FastAPI / Django), `go/`.
 
@@ -495,6 +500,9 @@ pi-harness/
 │   ├── node/
 │   ├── next/
 │   ├── rails/
+│   ├── react/
+│   ├── frontend/         # Overlay
+│   ├── tailwind/         # Overlay
 │   └── README.md
 └── examples/
     └── sample-node/      # Example project
