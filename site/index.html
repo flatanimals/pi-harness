@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'sha256-omEuIarh0Oum2i2UU8db+07i898gMDKEapq/MB103BE='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>pi-harness: guardrails and stack packs for the Pi coding agent</title>
+<meta name="description" content="A config-driven harness for the Pi coding agent: approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="pi-harness, back to top"><img src="favicon.svg" alt="" width="22" height="22"> pi-harness</a>
+    <nav class="site-nav" aria-label="Sections">
+      <ul>
+        <li><a href="#what">What it is</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#packs">Stack packs</a></li>
+        <li><a href="#quickstart">Quickstart</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+
+  <section class="hero" id="top" aria-labelledby="title">
+    <div class="wrap">
+      <h1 id="title">pi-harness</h1>
+      <p class="tagline">A config-driven harness for the <a href="https://github.com/earendil-works/pi">Pi coding agent</a>: approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.</p>
+      <p class="status"><strong>Early · v0.2.0.</strong> The React pack and Tailwind overlay are new. Expect rough edges and breaking changes before 1.0.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/flatanimals/pi-harness">View on GitHub</a>
+        <a class="btn" href="#quickstart">Quickstart</a>
+        <a class="btn" href="https://github.com/flatanimals/pi-harness/releases/latest">Latest release</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="what" aria-labelledby="what-title">
+    <div class="wrap">
+      <span class="eyebrow">Overview</span>
+      <h2 id="what-title">What it is</h2>
+      <div class="layers">
+        <div>
+          <ol class="stack-list" aria-label="Layers, from agent to repository">
+            <li><b>Pi</b>: the coding agent.</li>
+            <li><b>pi-harness</b>: sits between Pi and your repository and enforces the gates.</li>
+            <li><b>Your repo</b>: described once in <code>harness.json</code>.</li>
+          </ol>
+          <p>Instead of hardcoding paths, commands and rules for each repo, you define them once in <code>harness.json</code>. The harness then enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage.</p>
+          <p>Requires Pi (<code>@earendil-works/pi-coding-agent</code>) 1.1.0 or newer.</p>
+        </div>
+        <figure class="diagram">
+          <svg viewBox="0 0 560 330" role="img" aria-labelledby="dg-title dg-desc" xmlns="http://www.w3.org/2000/svg">
+            <title id="dg-title">harness.json drives the gates</title>
+            <desc id="dg-desc">One harness.json file configures six gates: approval, protected paths, secret scan, checks, run log and usage meter.</desc>
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="d-arrow" d="M0 0L10 5L0 10z"/>
+              </marker>
+            </defs>
+            <rect class="d-config" x="10" y="132" width="170" height="66" rx="8"/>
+            <text class="d-strong" x="95" y="162" text-anchor="middle">harness.json</text>
+            <text class="d-sub" x="95" y="183" text-anchor="middle">components, paths, rules</text>
+            <g>
+              <path class="d-line" d="M180 165 C240 165 240 33 296 33" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 165 C240 165 240 86 296 86" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 165 C240 165 240 139 296 139" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 165 C240 165 240 192 296 192" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 165 C240 165 240 245 296 245" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 165 C240 165 240 298 296 298" marker-end="url(#arrow)"/>
+            </g>
+            <g>
+              <rect class="d-box" x="300" y="12" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="38">approval gate</text>
+              <rect class="d-box" x="300" y="65" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="91">protected paths</text>
+              <rect class="d-box" x="300" y="118" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="144">secret scan</text>
+              <rect class="d-box" x="300" y="171" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="197">checks gate</text>
+              <rect class="d-box" x="300" y="224" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="250">run log</text>
+              <rect class="d-box" x="300" y="277" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="303">usage meter</text>
+            </g>
+          </svg>
+          <figcaption>You describe the project once. Each gate reads its settings from the same file.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <span class="eyebrow">Core</span>
+      <h2 id="features-title">Features</h2>
+      <p class="lede">Each gate reads its settings from <code>harness.json</code>.</p>
+      <ul class="grid">
+        <li class="card">
+          <h3>Approval gate</h3>
+          <p>Human in the loop for code changes. The first change of each task is held until you approve it. Plan writes are always allowed, and headless mode fails closed.</p>
+        </li>
+        <li class="card">
+          <h3>Protected paths</h3>
+          <p>Blocks writes to sensitive files such as <code>.env</code>, secrets and lockfiles, using gitignore-like patterns. <code>.env</code>, <code>.git/</code> and <code>node_modules/</code> are always protected. Bash commands are checked too.</p>
+        </li>
+        <li class="card">
+          <h3>Secret scan</h3>
+          <p>A hard gate against writing, committing or pushing credentials. Uses gitleaks when it is on PATH, otherwise a built-in ruleset. Findings report file, line and rule id only, never the secret value. Blocks <code>--no-verify</code> and <code>core.hooksPath</code> overrides.</p>
+        </li>
+        <li class="card">
+          <h3>Checks gate</h3>
+          <p>Runs test, lint and typecheck for the components the agent changed before it settles, and sends failures back for a retry. Opt-in strict mode (<code>"strict": true</code> or <code>init --strict</code>) makes lint warnings fail the gate.</p>
+        </li>
+        <li class="card">
+          <h3>Run logging</h3>
+          <p>An audit trail of agent runs as JSONL, one file per day. Each task records changed files, approval decisions, blocks and check results, passed through secret redaction.</p>
+        </li>
+        <li class="card">
+          <h3>Usage meter</h3>
+          <p>Token and cost accounting with JSONL, an end-of-session summary, OTLP and Prometheus sinks. Metric labels are cardinality-bounded.</p>
+        </li>
+        <li class="card">
+          <h3>Generic prompts</h3>
+          <ul>
+            <li><code>/plan</code>: research and write an implementation plan</li>
+            <li><code>/build</code>: implement an approved plan, tests first</li>
+            <li><code>/verify</code>: run all checks and report results</li>
+            <li><code>/review</code>: review a diff like a senior reviewer</li>
+            <li><code>/ship</code>: commit and open a draft PR</li>
+          </ul>
+        </li>
+        <li class="card">
+          <h3>Generic skills</h3>
+          <ul>
+            <li><code>plan-first</code>: before any non-trivial change</li>
+            <li><code>test-first</code>: when implementing features</li>
+            <li><code>careful-refactor</code>: when refactoring existing code</li>
+            <li><code>review-ai-diff</code>: when reviewing AI-generated code</li>
+            <li><code>secret-hygiene</code>: when secret scan blocks a change</li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="packs" aria-labelledby="packs-title">
+    <div class="wrap">
+      <span class="eyebrow">Stacks</span>
+      <h2 id="packs-title">Stack packs</h2>
+      <p class="lede">A pack supplies a <code>harness.json</code> preset, an <code>AGENTS.md</code> fragment and protected paths for one stack. <code>pi-harness init</code> detects the stack and picks the pack, or you choose one with <code>--pack</code>.</p>
+      <ul class="grid grid-packs">
+        <li class="card">
+          <h3><code>node</code></h3>
+          <p>Node.js / TypeScript backend conventions.</p>
+          <dl>
+            <dt>Detects</dt>
+            <dd>A <code>package.json</code> without a Next.js dependency</dd>
+            <dt>Protects</dt>
+            <dd><code>.env*</code>, lockfiles</dd>
+          </dl>
+        </li>
+        <li class="card">
+          <h3><code>next</code></h3>
+          <p>Next.js / React UI conventions.</p>
+          <dl>
+            <dt>Detects</dt>
+            <dd>A <code>package.json</code> with <code>next</code> as a dependency</dd>
+            <dt>Protects</dt>
+            <dd><code>.env*</code>, lockfiles, <code>next.config.*</code>, Prisma or Drizzle migration files</dd>
+          </dl>
+        </li>
+        <li class="card">
+          <h3><code>react</code></h3>
+          <p>React + TypeScript frontends that are not Next.js (Vite, Create React App).</p>
+          <dl>
+            <dt>Detects</dt>
+            <dd>A <code>package.json</code> with <code>react</code> and <code>react-dom</code>, and no <code>next</code></dd>
+            <dt>Protects</dt>
+            <dd><code>.env*</code>, lockfiles, <code>vite.config.*</code>, build output</dd>
+          </dl>
+        </li>
+        <li class="card">
+          <h3><code>rails</code></h3>
+          <p>Ruby on Rails API conventions.</p>
+          <dl>
+            <dt>Detects</dt>
+            <dd>A <code>Gemfile</code> and <code>config/application.rb</code></dd>
+            <dt>Protects</dt>
+            <dd>Credentials, master key, schema, lockfile</dd>
+          </dl>
+        </li>
+      </ul>
+      <p class="note">Detection order is Rails, Next.js, React, then Node. A Next.js app also depends on <code>react</code>, so it is matched first, and a Rails app with a React frontend stays a Rails app.</p>
+
+      <div class="overlays" role="group" aria-labelledby="overlays-title">
+        <h3 class="group-title" id="overlays-title">Overlays</h3>
+        <p class="lede">An overlay adds to a pack instead of replacing it. It appends its own <code>AGENTS.md</code> fragment after the pack's and does not change <code>harness.json</code>. Overlays are detected independently of the pack.</p>
+        <ul class="grid">
+          <li class="card">
+            <h4><code>frontend</code><span class="tag">overlay</span></h4>
+            <dl>
+              <dt>Applies to</dt>
+              <dd>The <code>react</code> and <code>next</code> packs, always</dd>
+              <dt>Covers</dt>
+              <dd>React component rules, HTML semantics, CSS, WCAG 2.2 AA accessibility, client-side security</dd>
+            </dl>
+          </li>
+          <li class="card">
+            <h4><code>tailwind</code><span class="tag">overlay</span><span class="tag">v3 / v4</span></h4>
+            <dl>
+              <dt>Applies to</dt>
+              <dd>The <code>react</code> and <code>next</code> packs, when Tailwind CSS is detected</dd>
+              <dt>Detects</dt>
+              <dd>A <code>tailwindcss</code> or <code>@tailwindcss/*</code> dependency, a <code>tailwind.config.*</code> file, or <code>@import "tailwindcss"</code> / <code>@tailwind</code> in CSS. Adds version-neutral rules, plus v3 or v4 guidance when the major version can be determined.</dd>
+            </dl>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="quickstart" aria-labelledby="quickstart-title">
+    <div class="wrap">
+      <span class="eyebrow">Install</span>
+      <h2 id="quickstart-title">Quickstart</h2>
+      <p class="lede">Install from GitHub source. npm publishing is coming soon; the package is not on npm yet.</p>
+      <ol class="steps">
+        <li>
+          <h3>Scaffold your project</h3>
+          <p>From your project root. <code>init</code> detects the stack, writes <code>.pi/harness.json</code> and <code>AGENTS.md</code>, and installs a secret-scan pre-commit hook.</p>
+          <div class="code" data-label="init command">
+<pre tabindex="0"><code>npx --yes --package github:flatanimals/pi-harness pi-harness init</code></pre>
+          </div>
+          <p class="callout"><strong>Warning:</strong> Do not run bare <code>npx pi-harness</code>. That npm name belongs to an unrelated package.</p>
+          <p>Useful flags:</p>
+          <ul class="flags">
+            <li><code>--pack node|next|react|rails</code>: choose the pack instead of detecting it</li>
+            <li><code>--yes</code>: run non-interactively (no prompts)</li>
+            <li><code>--force</code>: overwrite existing files</li>
+            <li><code>--no-hooks</code>: skip the pre-commit hook</li>
+            <li><code>--strict</code>: lint warnings fail the checks gate</li>
+          </ul>
+        </li>
+        <li>
+          <h3>Install the harness into Pi</h3>
+          <p>Globally:</p>
+          <div class="code" data-label="global install command">
+<pre tabindex="0"><code>pi install git:github.com/flatanimals/pi-harness</code></pre>
+          </div>
+          <p>Or per project:</p>
+          <div class="code" data-label="per-project install command">
+<pre tabindex="0"><code>pi install git:github.com/flatanimals/pi-harness --local</code></pre>
+          </div>
+        </li>
+        <li>
+          <h3>Give the pre-commit hook a binary</h3>
+          <p>The hook runs <code>pi-harness scan</code>, so it needs a <code>pi-harness</code> binary in <code>node_modules/.bin</code> or on your PATH. <code>npx</code> does not leave one behind. In a Node project, add it as a dev dependency:</p>
+          <div class="code" data-label="dev dependency command">
+<pre tabindex="0"><code>npm install -D github:flatanimals/pi-harness</code></pre>
+          </div>
+          <p>For a global install from a clone, or to skip the hook with <code>--no-hooks</code>, see the <a href="https://github.com/flatanimals/pi-harness#quickstart">README quickstart</a>.</p>
+        </li>
+      </ol>
+      <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>MIT License</p>
+    <nav aria-label="Project links">
+      <ul>
+        <li><a href="https://github.com/flatanimals/pi-harness">Repository</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/SECURITY.md">Security</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/LICENSE">License</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var live = document.getElementById("copy-status");
+  if (!live || !navigator.clipboard || !window.isSecureContext) return;
+  var blocks = document.querySelectorAll(".code");
+  for (var i = 0; i < blocks.length; i++) {
+    (function (block) {
+      var pre = block.querySelector("pre");
+      var label = block.getAttribute("data-label") || "code";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "copy-btn";
+      btn.textContent = "Copy";
+      btn.setAttribute("aria-label", "Copy " + label);
+      btn.addEventListener("click", function () {
+        navigator.clipboard.writeText(pre.textContent.trim()).then(function () {
+          btn.textContent = "Copied";
+          live.textContent = "Copied " + label + " to clipboard";
+          setTimeout(function () { btn.textContent = "Copy"; live.textContent = ""; }, 2000);
+        }, function () {
+          live.textContent = "Copy failed. Select the text and copy it manually.";
+        });
+      });
+      block.appendChild(btn);
+    })(blocks[i]);
+  }
+})();
+</script>
+</body>
+</html>

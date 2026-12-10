@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/flatanimals/pi-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/flatanimals/pi-harness/actions/workflows/ci.yml)
 
+**Website:** https://flatanimals.github.io/pi-harness/
+
 A config-driven harness for the [Pi coding agent](https://github.com/earendil-works/pi): approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, React (Vite), and Rails, with Tailwind CSS support.
 
 pi-harness sits between Pi and your repository. You describe the project once in `harness.json`, and the harness enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage. I built it for my own work and am opening it up so others can use it and tell me what's missing.
