@@ -219,3 +219,80 @@ describe("checks-gate extension", () => {
     expect(h.exec).not.toHaveBeenCalledWith("sh", expect.anything(), expect.anything());
   });
 });
+
+describe("checks-gate strict mode", () => {
+  let repo: string;
+
+  const configure = (strict: boolean | undefined, lint = "npm run lint") => {
+    const checks: Record<string, unknown> = { maxRetries: 2 };
+    if (strict !== undefined) checks["strict"] = strict;
+    writeFileSync(
+      join(repo, ".pi", "harness.json"),
+      JSON.stringify({
+        components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" }, lint: { command: lint }, typecheck: { command: "npm run typecheck" } }],
+        checks,
+      })
+    );
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { lint: "eslint ." } }));
+    clearConfigCache();
+  };
+
+  const runSettled = async () => {
+    const h = setup(repo);
+    await h.emit("agent_start");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src", "a.ts"), "x");
+    h.setDirty(["src/a.ts"]);
+    const result = await h.emit("agent_before_settle");
+    const commands = h.exec.mock.calls.filter((c) => c[0] === "sh").map((c) => (c[1] as string[])[1]);
+    return { result, commands };
+  };
+
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "checks-gate-strict-"));
+    mkdirSync(join(repo, ".pi"), { recursive: true });
+  });
+
+  afterEach(() => {
+    clearConfigCache();
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("runs the lint command as written when checks.strict is absent", async () => {
+    configure(undefined);
+    const { commands } = await runSettled();
+    expect(commands).toContain("npm run lint");
+  });
+
+  it("runs the lint command as written when checks.strict is false", async () => {
+    configure(false);
+    const { commands } = await runSettled();
+    expect(commands).toContain("npm run lint");
+  });
+
+  it("adds the linter's warnings-as-errors flag to the lint command when checks.strict is true", async () => {
+    configure(true);
+    const { commands } = await runSettled();
+    expect(commands).toContain("npm run lint -- --max-warnings 0");
+  });
+
+  it("never changes the test or typecheck commands", async () => {
+    configure(true);
+    const { commands } = await runSettled();
+    expect(commands).toContain("npm test");
+    expect(commands).toContain("npm run typecheck");
+  });
+
+  it("requests a retry when the strict lint command fails", async () => {
+    configure(true);
+    const h = setup(repo);
+    await h.emit("agent_start");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src", "a.ts"), "x");
+    h.setDirty(["src/a.ts"]);
+    h.setCheckResult("npm run lint -- --max-warnings 0", 1, "ESLint found too many warnings (maximum: 0).");
+
+    const result = (await h.emit("agent_before_settle")) as { continue?: boolean } | undefined;
+    expect(result?.continue).toBe(true);
+  });
+});

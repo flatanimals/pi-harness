@@ -35,7 +35,7 @@ npx --yes --package github:flatanimals/pi-harness pi-harness init
 
 Do not run bare `npx pi-harness`. That npm name belongs to an unrelated package.
 
-Useful flags: `--pack node|next|react|rails`, `--yes`, `--force`, `--no-hooks`.
+Useful flags: `--pack node|next|react|rails`, `--yes`, `--force`, `--no-hooks`, `--strict`.
 
 Then install the harness into Pi from the repo:
 
@@ -232,7 +232,8 @@ Configuration for running checks before the agent settles.
   "checks": {
     "maxRetries": 2,           // 0-5, how many times to retry failed checks
     "defaultTimeout": 300000,  // milliseconds, default 5 minutes
-    "runOn": "settle"          // "settle" | "off"
+    "runOn": "settle",         // "settle" | "off"
+    "strict": false            // true: lint warnings fail the checks gate
   }
 }
 ```
@@ -241,6 +242,31 @@ Files changed during the task (new dirty files, and already-dirty files whose
 content changed) are mapped to components, and those components' checks run.
 Failures are sent back to the agent (with secrets redacted) until they pass or
 `maxRetries` continuations have been used.
+
+#### Strict mode
+
+By default a lint check fails only when the linter exits non-zero, so warnings
+(for example an `<img>` without `alt` reported as a warning) do not fail the
+checks gate. Set `"checks": { "strict": true }` to treat warnings as failures,
+or pass `--strict` to `pi-harness init` to write that setting.
+
+The setting is read when a check runs, so you can turn it on or off in
+`harness.json` without re-running init. The lint commands in `harness.json` stay
+as written; the gate adds the linter's own flag just before running it:
+
+| Linter | Flag added in strict mode |
+| --- | --- |
+| ESLint (also `next lint`) | `--max-warnings 0` |
+| oxlint | `--deny-warnings` |
+| Biome (`lint` / `check`) | `--error-on-warnings` |
+| RuboCop | `--fail-level refactor` (RuboCop's default fail level is already `refactor`, so this changes nothing for a default project; it tightens a project that raised `AllCops: FailLevel`, for example to `warning`) |
+
+A `lint` command that runs a package script (`npm run lint`, `pnpm lint`,
+`yarn lint`, `bun run lint`) is matched to a linter by reading that script in
+`package.json`. npm needs a `--` before forwarded flags and pnpm does not, so
+the separator is added only for npm. A script that chains several commands, or
+a linter that is not listed, is run unchanged. Test, typecheck and Prettier
+checks are already pass/fail and are not changed.
 
 > **Security:** check commands come from `harness.json` and run via `sh -c`.
 > They only run when Pi reports the project as trusted (see

@@ -63,7 +63,7 @@ describe("restrictUntrustedConfig", () => {
   it("keeps protections the project adds", () => {
     const c = getDefaultConfig();
     c.protectedPaths = [...c.protectedPaths, "db/schema.rb", "*.pem"];
-    c.checks = { maxRetries: 1, defaultTimeout: 1000, runOn: "settle" };
+    c.checks = { maxRetries: 1, defaultTimeout: 1000, runOn: "settle", strict: false };
     c.usage.extraToolLabels = ["mcp_search"];
 
     const { config, ignored } = restrictUntrustedConfig(c, getDefaultConfig());

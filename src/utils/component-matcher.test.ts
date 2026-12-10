@@ -13,7 +13,7 @@ const makeConfig = (components: Component[]): HarnessConfigWithDefaults => ({
   protectedPaths: [],
   planDir: "docs/plans",
   approval: { mode: "required", exemptPaths: [] },
-  checks: { maxRetries: 2, defaultTimeout: 300000, runOn: "settle" },
+  checks: { maxRetries: 2, defaultTimeout: 300000, runOn: "settle", strict: false },
   runLog: { enabled: true, dir: ".pi/runs" },
   secretScan: {
     enabled: true,

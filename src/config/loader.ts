@@ -25,6 +25,7 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
     maxRetries: 2,
     defaultTimeout: 300_000, // 5 minutes
     runOn: "settle",
+    strict: false,
   },
   runLog: {
     enabled: true,
@@ -156,6 +157,7 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     maxRetries: userConfig.checks?.maxRetries ?? DEFAULT_CONFIG.checks.maxRetries,
     defaultTimeout: userConfig.checks?.defaultTimeout ?? DEFAULT_CONFIG.checks.defaultTimeout,
     runOn: userConfig.checks?.runOn ?? DEFAULT_CONFIG.checks.runOn,
+    strict: userConfig.checks?.strict ?? DEFAULT_CONFIG.checks.strict,
   };
 
   const runLog: Required<RunLogConfig> = {

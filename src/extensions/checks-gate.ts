@@ -27,6 +27,7 @@ import type { Component } from "../config/types.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
 import { HARNESS_EVENTS, type CheckEvent } from "./events.js";
 import { onTaskStart } from "./lifecycle.js";
+import { rewriteLintCommand } from "../utils/strict-lint.js";
 
 interface CheckResult {
   component: string;
@@ -75,7 +76,7 @@ export default function checksGate(pi: ExtensionAPI): void {
     const failures: string[] = [];
 
     for (const component of components) {
-      const results = await runComponentChecks(pi, ctx.cwd, component, config.checks.defaultTimeout);
+      const results = await runComponentChecks(pi, ctx.cwd, component, config.checks.defaultTimeout, config.checks.strict);
       for (const result of results) {
         const payload: CheckEvent = { component: result.component, checkType: result.checkType, success: result.success };
         pi.events.emit(HARNESS_EVENTS.check, payload);
@@ -147,7 +148,8 @@ async function runComponentChecks(
   pi: ExtensionAPI,
   cwd: string,
   component: Component,
-  defaultTimeout: number
+  defaultTimeout: number,
+  strict = false
 ): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
 
@@ -161,7 +163,10 @@ async function runComponentChecks(
     if (!check.cmd) continue;
 
     const timeout = check.cmd.timeout ?? defaultTimeout;
-    const result = await pi.exec("sh", ["-c", check.cmd.command], { cwd, timeout });
+    // Strict mode is applied here, not in harness.json's commands, so toggling it needs no re-init
+    const command =
+      strict && check.type === "lint" ? rewriteLintCommand(check.cmd.command, cwd).command : check.cmd.command;
+    const result = await pi.exec("sh", ["-c", command], { cwd, timeout });
 
     results.push({
       component: component.name,

@@ -25,6 +25,8 @@ export interface ChecksConfig {
   maxRetries?: number;
   defaultTimeout?: number;
   runOn?: "settle" | "off";
+  /** Lint warnings fail the checks gate (linter flags are added when the check runs). Default false. */
+  strict?: boolean;
 }
 
 export interface RunLogConfig {
