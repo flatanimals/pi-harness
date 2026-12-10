@@ -35,7 +35,7 @@ jobs:
         run: |
           node -e "
             const fs = require('fs');
-            for (const pack of ['node', 'next', 'rails']) {
+            for (const pack of ['node', 'next', 'react', 'rails']) {
               const cfg = JSON.parse(fs.readFileSync('packs/' + pack + '/harness.json', 'utf8'));
               if (!cfg.secretScan || !cfg.usage) throw new Error(pack + ' missing secretScan/usage');
               console.log('ok', pack);

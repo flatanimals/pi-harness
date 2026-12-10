@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `react` stack pack for React + TypeScript frontends that are not Next.js (Vite, Create React
+  App and similar). `init` selects it for a `package.json` with `react` and `react-dom` and no
+  `next`. Check commands (typecheck, lint, test) are built only from scripts and tools the
+  project has, so a fresh Vite app starts with passing checks: `tsc -b` for the Vite
+  solution-style `tsconfig.json`, the project's own `lint` and `test` scripts, and a
+  `prettier --check` limited to modified files when Prettier is configured. Protects `.env*`,
+  lockfiles, `vite.config.*` and build output.
+- Overlays: a cross-cutting layer that adds an AGENTS.md fragment on top of a pack. `frontend`
+  (React component rules, HTML semantics, CSS, WCAG 2.2 AA accessibility, client-side security)
+  applies to the `react` and `next` packs. `tailwind` is detected independently of the pack
+  (dependency, v3 `tailwind.config.*`, v4 `@import "tailwindcss"` or `@tailwindcss/*` plugin) and
+  adds Tailwind v3 or v4 guidance, so it works on both `react` and `next`.
+- `pi-harness init --pack react`, and an `Overlays:` line in the init output.
+
+### Changed
+
+- Next.js projects now also get the `frontend` overlay (and `tailwind` when detected) appended to
+  their generated `AGENTS.md`. Their `harness.json` is unchanged.
+
 ## [0.1.0] - 2026-12-09
 
 First public release. The npm package name is `@flatanimals/pi-harness` (the unscoped

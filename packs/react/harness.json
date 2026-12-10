@@ -1,0 +1,77 @@
+{
+  "$schema": "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+  "components": [
+    {
+      "name": "app",
+      "paths": [
+        "src/**",
+        "index.html",
+        "test/**",
+        "tests/**",
+        "package.json",
+        "tsconfig*.json",
+        "vite.config.*",
+        "vitest.config.*",
+        "tailwind.config.*",
+        "postcss.config.*",
+        "eslint.config.*"
+      ],
+      "test": {
+        "command": "npm test",
+        "timeout": 60000
+      },
+      "lint": {
+        "command": "npm run lint"
+      },
+      "typecheck": {
+        "command": "npx --no-install tsc -b"
+      }
+    }
+  ],
+  "protectedPaths": [
+    ".env",
+    ".env.*",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "bun.lock",
+    "bun.lockb",
+    "vite.config.*",
+    "dist/**",
+    "coverage/**"
+  ],
+  "planDir": "docs/plans",
+  "approval": {
+    "mode": "required",
+    "exemptPaths": []
+  },
+  "checks": {
+    "maxRetries": 2,
+    "defaultTimeout": 120000,
+    "runOn": "settle"
+  },
+  "runLog": {
+    "enabled": true,
+    "dir": ".pi/runs"
+  },
+  "secretScan": {
+    "enabled": true,
+    "scanner": "auto",
+    "allowlist": {
+      "paths": []
+    },
+    "blockOn": [
+      "commit",
+      "push",
+      "write"
+    ]
+  },
+  "usage": {
+    "enabled": true,
+    "jsonl": true,
+    "summary": true,
+    "otel": {
+      "enabled": false
+    }
+  }
+}

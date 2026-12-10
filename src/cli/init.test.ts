@@ -187,6 +187,34 @@ describe("scaffold", () => {
     expect(config.protectedPaths).toContain("next.config.js");
   });
 
+  it("generates Next.js types before type-checking when there is no typecheck script", () => {
+    writeFileSync(join(tempDir, "package.json"), JSON.stringify({
+      name: "my-next-app",
+      dependencies: { next: "^16.0.0" },
+      devDependencies: { typescript: "^5" },
+    }));
+
+    scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+
+    const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+    expect(config.components[0].typecheck.command).toBe(
+      "npx --no-install next typegen >/dev/null 2>&1; npx tsc --noEmit"
+    );
+  });
+
+  it("uses the project's typecheck script on Next.js when there is one", () => {
+    writeFileSync(join(tempDir, "package.json"), JSON.stringify({
+      name: "my-next-app",
+      dependencies: { next: "^16.0.0" },
+      scripts: { typecheck: "tsc --noEmit" },
+    }));
+
+    scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+
+    const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+    expect(config.components[0].typecheck.command).toBe("npm run typecheck");
+  });
+
   it("scaffolds Rails project", () => {
     writeFileSync(join(tempDir, "Gemfile"), `
       gem 'rails'
