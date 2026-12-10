@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] - 2026-12-09
 
-First public release. Published to npm as `@flatanimals/pi-harness` (the unscoped
-`pi-harness` name belongs to an unrelated package); the CLI command is still `pi-harness`.
+First public release. The npm package name is `@flatanimals/pi-harness` (the unscoped
+`pi-harness` name belongs to an unrelated package), but publishing to npm is pending, so for now
+install from GitHub source. The CLI command is `pi-harness`.
 
 ### Added
 
@@ -29,7 +30,7 @@ First public release. Published to npm as `@flatanimals/pi-harness` (the unscope
 - Trust policy (#4): in a project Pi has not trusted, `harness.json` can add protections but
   cannot weaken the gates or run its own check commands.
 - MIT `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md` and a README written for newcomers (#5).
-- `npx @flatanimals/pi-harness init`, a `files` whitelist (no tests, fixtures or `.pi/` in the
+- npm packaging for `@flatanimals/pi-harness` (publish pending): a `files` whitelist (no tests, fixtures or `.pi/` in the
   package), `publishConfig.access: public`, and a `prepublishOnly` script that runs typecheck
   and the tests.
 - `init` warns when the pre-commit hook it installed has no `pi-harness` binary to run, since
@@ -45,8 +46,9 @@ First public release. Published to npm as `@flatanimals/pi-harness` (the unscope
   rspec and rubocop exit non-zero on a missing path, so the `services` and `lib` checks failed on
   every run. `test/services` is now covered for minitest.
 - The `peerDependency` on `@earendil-works/pi-coding-agent` is now optional, so
-  `npx @flatanimals/pi-harness init` no longer downloads the whole Pi agent.
-- Pre-commit hook message now points at `npm install -g @flatanimals/pi-harness`.
+  running the CLI with `npx` no longer downloads the whole Pi agent.
+- The README, CLI help, `init` warning and pre-commit hook message use GitHub-source install
+  commands. The npm package is marked "coming soon, not yet published".
 
 ### Fixed
 

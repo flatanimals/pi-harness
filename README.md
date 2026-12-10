@@ -25,44 +25,59 @@ Requires Pi (`@earendil-works/pi-coding-agent`) 1.1.0 or newer.
 
 ## Quickstart
 
-### Option 1: Scaffold with `init`, then install into Pi (recommended)
+### Option 1: Install from GitHub source (recommended)
 
 `pi-harness init` detects the stack (Node, Next.js, or Rails), writes `.pi/harness.json` and `AGENTS.md`, and installs a secret-scan pre-commit hook. Run it from your project root:
 
 ```bash
-npx @flatanimals/pi-harness init
+npx --yes --package github:flatanimals/pi-harness pi-harness init
 ```
 
-Use the scoped name. Bare `npx pi-harness` is an unrelated package on npm.
+Do not run bare `npx pi-harness`. That npm name belongs to an unrelated package.
 
 Useful flags: `--pack node|next|rails`, `--yes`, `--force`, `--no-hooks`.
 
-Then install the harness into Pi:
+Then install the harness into Pi from the repo:
 
 ```bash
 # Globally
-pi install npm:@flatanimals/pi-harness
+pi install git:github.com/flatanimals/pi-harness
 
 # Or per project
-pi install npm:@flatanimals/pi-harness --local
+pi install git:github.com/flatanimals/pi-harness --local
 ```
 
-The pre-commit hook runs `pi-harness scan`, so it needs a `pi-harness` binary: `npm install -g @flatanimals/pi-harness` (or `npm install -D @flatanimals/pi-harness` in a Node project). Without one, commits fail with "pi-harness not found". `init` warns when it can't find one. Pass `--no-hooks` to skip the hook.
-
-### Option 2: Install from GitHub source
+The pre-commit hook runs `pi-harness scan`, so it needs a `pi-harness` binary in your project's `node_modules/.bin` or on your PATH. `npx` does not leave one behind. Without one, commits fail with "pi-harness not found", and `init` warns when it can't find one. To install the binary from source (keep the clone; the global command links to it):
 
 ```bash
-# Run the CLI straight from GitHub
-npx --yes --package github:flatanimals/pi-harness pi-harness init
-
-# Install into Pi from the repo
-pi install git:github.com/flatanimals/pi-harness
+git clone https://github.com/flatanimals/pi-harness.git
+npm ci --omit=dev --prefix pi-harness
+npm install -g ./pi-harness
 ```
+
+In a Node project with a `package.json`, you can instead add it as a dev dependency, which puts it in `node_modules/.bin`:
+
+```bash
+npm install -D github:flatanimals/pi-harness
+```
+
+Or pass `--no-hooks` to `init` and skip the hook.
+
+### Option 2: Install from npm (coming soon, not yet published)
+
+`@flatanimals/pi-harness` is not on npm yet. Once it is published, these will work:
+
+```bash
+npx @flatanimals/pi-harness init
+pi install npm:@flatanimals/pi-harness
+```
+
+Use the scoped name. Bare `npx pi-harness` is an unrelated package.
 
 ### Option 3: Try without installing
 
 ```bash
-pi -e npm:@flatanimals/pi-harness
+pi -e git:github.com/flatanimals/pi-harness
 ```
 
 ### Option 4: Clone and copy
@@ -385,12 +400,12 @@ Planned: `python/` (FastAPI / Django), `go/`.
 
 Pi supports three installation methods:
 
-1. **npm/git package**: `pi install npm:@flatanimals/pi-harness` (or `git:github.com/flatanimals/pi-harness`)
+1. **git package**: `pi install git:github.com/flatanimals/pi-harness` (the npm form, `pi install npm:@flatanimals/pi-harness`, is coming soon, not yet published)
    - Installed to `~/.pi/agent/packages/`
    - Extensions, skills, prompts auto-discovered
    - Updates with `pi update --extensions`
 
-2. **One-off load**: `pi -e npm:@flatanimals/pi-harness`
+2. **One-off load**: `pi -e git:github.com/flatanimals/pi-harness`
    - Cached in `~/.pi/agent/tmp/extensions/`
    - Re-fetched on each start
 

@@ -41,8 +41,13 @@ else
   fi
   if [ -z "\$_pi_harness_bin" ]; then
     echo "pi-harness secret-scan: pi-harness not found." >&2
-    echo "Install it globally: npm install -g @flatanimals/pi-harness" >&2
-    echo "or in a Node project: npm install -D @flatanimals/pi-harness" >&2
+    echo "Install it from GitHub source. Clone it, install its dependencies, and link it globally" >&2
+    echo "(keep the clone; the global command links to it):" >&2
+    echo "  git clone https://github.com/flatanimals/pi-harness.git" >&2
+    echo "  npm ci --omit=dev --prefix pi-harness" >&2
+    echo "  npm install -g ./pi-harness" >&2
+    echo "Or in a Node project with a package.json: npm install -D github:flatanimals/pi-harness" >&2
+    echo "(@flatanimals/pi-harness on npm is coming soon, not yet published.)" >&2
     echo "To skip as a human only: PI_HARNESS_SKIP_SCAN=1" >&2
     exit 1
   fi

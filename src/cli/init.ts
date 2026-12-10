@@ -3,7 +3,7 @@
  * pi-harness init command
  *
  * Usage:
- *   npx @flatanimals/pi-harness init [--pack <node|next|rails>] [--yes] [--force] [--dir <path>] [--no-hooks]
+ *   npx --yes --package github:flatanimals/pi-harness pi-harness init [--pack <node|next|rails>] [--yes] [--force] [--dir <path>] [--no-hooks]
  *
  * Detects the stack from project files and scaffolds:
  * - .pi/harness.json (validated against schema)
@@ -548,8 +548,10 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
         if (!hookCanRunPiHarness(targetDir)) {
           result.hookWarning =
             "The pre-commit hook needs a pi-harness binary and none was found in node_modules/.bin or on PATH, " +
-            "so every commit will fail until you install one: npm install -g @flatanimals/pi-harness " +
-            "(Node projects can use npm install -D @flatanimals/pi-harness instead). " +
+            "so every commit will fail until you install one from GitHub source: " +
+            "git clone https://github.com/flatanimals/pi-harness.git && npm ci --omit=dev --prefix pi-harness && npm install -g ./pi-harness " +
+            "(keep the clone; the global command links to it). Node projects with a package.json can use " +
+            "npm install -D github:flatanimals/pi-harness instead. The npm package @flatanimals/pi-harness is coming soon, not yet published. " +
             "Or re-run init with --no-hooks and remove the block from .git/hooks/pre-commit.";
         }
       } catch (err) {
@@ -701,7 +703,7 @@ function printHelp(): void {
 pi-harness init - Initialize Pi harness configuration
 
 Usage:
-  npx @flatanimals/pi-harness init [options] [directory]
+  npx --yes --package github:flatanimals/pi-harness pi-harness init [options] [directory]
   node bin/pi-harness.mjs init [options] [directory]
 
 Options:
@@ -713,12 +715,12 @@ Options:
   --help, -h          Show this help
 
 Examples:
-  npx @flatanimals/pi-harness init
+  npx --yes --package github:flatanimals/pi-harness pi-harness init
   node bin/pi-harness.mjs init --pack next
   node bin/pi-harness.mjs init --force ./my-app
 
 After init, install the harness:
-  pi install npm:@flatanimals/pi-harness
+  pi install git:github.com/flatanimals/pi-harness
 
 Then enable it in Pi:
   /trust
@@ -783,7 +785,7 @@ export function run(args: string[]): void {
   console.log(`
 Next steps:
   1. Review and customize .pi/harness.json and AGENTS.md
-  2. Install the harness: pi install npm:@flatanimals/pi-harness
+  2. Install the harness: pi install git:github.com/flatanimals/pi-harness
   3. Enable in Pi: /trust
 `);
 }
@@ -809,7 +811,7 @@ if (isEntryPoint()) {
     run(args);
   } else {
     console.error(`Unknown command: ${args[0]}`);
-    console.error("Usage: npx @flatanimals/pi-harness init [options]");
+    console.error("Usage: npx --yes --package github:flatanimals/pi-harness pi-harness init [options]");
     process.exit(1);
   }
 }
