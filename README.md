@@ -6,7 +6,7 @@ A config-driven harness for the [Pi coding agent](https://github.com/earendil-wo
 
 pi-harness sits between Pi and your repository. You describe the project once in `harness.json`, and the harness enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage. I built it for my own work and am opening it up so others can use it and tell me what's missing.
 
-**Status:** early (v0.1.0). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js, Vite React and Rails apps. The React pack and Tailwind overlay are new and have not had regular use yet. Expect rough edges and breaking changes before 1.0.
+**Status:** early (v0.2.0). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js, Vite React and Rails apps. The React pack and Tailwind overlay are new and have not had regular use yet. Expect rough edges and breaking changes before 1.0.
 
 ## What is this?
 

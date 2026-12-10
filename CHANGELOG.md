@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
 ### Added
 
 - Opt-in strict checks: `"checks": { "strict": true }` in `harness.json`, or `pi-harness init --strict`.
@@ -33,6 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Next.js projects now also get the `frontend` overlay (and `tailwind` when detected) appended to
   their generated `AGENTS.md`. Their `harness.json` is unchanged.
+
+### Fixed
+
+- Next pack: when a project has no `typecheck` script, the fallback typecheck now runs
+  `next typegen` before `npx tsc --noEmit`. Next 15.5+ declares globals such as `LayoutProps` in
+  generated types (`.next/types`), which a fresh clone does not have, so a bare `tsc` failed on
+  an untouched app.
 
 ## [0.1.0] - 2026-12-09
 
@@ -87,5 +96,6 @@ install from GitHub source. The CLI command is `pi-harness`.
 - The untrusted-project secret-scan test used a low-entropy fake key that gitleaks ignores, so it
   failed on any machine with gitleaks installed.
 
-[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/flatanimals/pi-harness/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/flatanimals/pi-harness/releases/tag/v0.1.0
