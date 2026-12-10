@@ -1,6 +1,6 @@
 {
   "name": "@flatanimals/pi-harness",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "General-purpose Pi coding-agent harness: config-driven core + stack packs, extensible per codebase",
   "homepage": "https://github.com/flatanimals/pi-harness#readme",
   "bugs": {
