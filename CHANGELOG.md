@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Opt-in strict checks: `"checks": { "strict": true }` in `harness.json`, or `pi-harness init --strict`.
+  Lint checks then treat warnings as failures by adding the linter's own flag when the check runs
+  (ESLint and `next lint` `--max-warnings 0`, oxlint `--deny-warnings`, Biome `--error-on-warnings`,
+  RuboCop `--fail-level refactor`). Default behavior is unchanged: warnings do not fail the gate.
+  The setting can be toggled without re-running init.
+
 - `react` stack pack for React + TypeScript frontends that are not Next.js (Vite, Create React
   App and similar). `init` selects it for a `package.json` with `react` and `react-dom` and no
   `next`. Check commands (typecheck, lint, test) are built only from scripts and tools the

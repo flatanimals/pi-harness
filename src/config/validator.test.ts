@@ -167,6 +167,23 @@ describe("validateConfig", () => {
       expect(result.errors[0]?.path).toMatch(/defaultTimeout/);
     });
 
+    it("accepts checks.strict as a boolean", () => {
+      expect(validateConfig({ checks: { strict: true } }).valid).toBe(true);
+      expect(validateConfig({ checks: { strict: false } }).valid).toBe(true);
+    });
+
+    it("rejects a non-boolean checks.strict", () => {
+      for (const value of ["true", 1, null]) {
+        const result = validateConfig({ checks: { strict: value } });
+        expect(result.valid).toBe(false);
+        expect(result.errors[0]?.path).toMatch(/strict/);
+      }
+    });
+
+    it("rejects unknown keys under checks", () => {
+      expect(validateConfig({ checks: { strikt: true } }).valid).toBe(false);
+    });
+
     it("only accepts 'settle' or 'off' for runOn", () => {
       const result = validateConfig({ checks: { runOn: "always" } });
       expect(result.valid).toBe(false);

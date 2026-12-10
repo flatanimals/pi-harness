@@ -518,6 +518,61 @@ end
   });
 });
 
+describe("init --strict", () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = createTempDir();
+  });
+
+  afterEach(() => {
+    cleanupTempDir(tempDir);
+  });
+
+  const harness = () => JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+
+  const projects: Array<[string, () => void]> = [
+    ["node", () => writeFileSync(join(tempDir, "package.json"), JSON.stringify({ name: "n", scripts: { lint: "eslint ." } }))],
+    ["next", () => writeFileSync(join(tempDir, "package.json"), JSON.stringify({ name: "x", dependencies: { next: "^15" }, scripts: { lint: "eslint" } }))],
+    ["react", () => writeFileSync(join(tempDir, "package.json"), JSON.stringify({ name: "r", dependencies: { react: "^19", "react-dom": "^19" }, scripts: { lint: "oxlint" } }))],
+    ["rails", () => {
+      writeFileSync(join(tempDir, "Gemfile"), "gem 'rails'\ngem 'rubocop'\n");
+      mkdirSync(join(tempDir, "config"), { recursive: true });
+      writeFileSync(join(tempDir, "config", "application.rb"), "module App\nend\n");
+    }],
+  ];
+
+  for (const [pack, create] of projects) {
+    it(`${pack}: writes no checks.strict by default`, () => {
+      create();
+      expect(scaffold(tempDir, { yes: true, force: false, dir: tempDir, noHooks: true }).errors).toEqual([]);
+      expect(harness().checks.strict).toBeUndefined();
+    });
+
+    it(`${pack}: --strict writes checks.strict true and leaves the lint commands unchanged`, () => {
+      create();
+      scaffold(tempDir, { yes: true, force: false, dir: tempDir, noHooks: true });
+      const before = harness().components.map((c: { lint?: unknown }) => c.lint);
+      rmSync(join(tempDir, ".pi"), { recursive: true, force: true });
+      rmSync(join(tempDir, "AGENTS.md"), { force: true });
+
+      expect(scaffold(tempDir, { yes: true, force: false, dir: tempDir, noHooks: true, strict: true }).errors).toEqual([]);
+      expect(harness().checks.strict).toBe(true);
+      expect(harness().components.map((c: { lint?: unknown }) => c.lint)).toEqual(before);
+    });
+  }
+
+  it("the CLI flag --strict is accepted", () => {
+    writeFileSync(join(tempDir, "package.json"), JSON.stringify({ name: "n" }));
+    const r = spawnSync("npx", ["tsx", "src/cli/init.ts", "--yes", "--no-hooks", "--strict", tempDir], {
+      cwd: join(__dirname, "../.."),
+      encoding: "utf8",
+    });
+    expect(r.status).toBe(0);
+    expect(harness().checks.strict).toBe(true);
+  });
+});
+
 describe("run-log .gitignore entry", () => {
   let tempDir: string;
   const gitignore = () => readFileSync(join(tempDir, ".gitignore"), "utf-8");

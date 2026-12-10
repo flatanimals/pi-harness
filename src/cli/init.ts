@@ -40,6 +40,8 @@ interface InitOptions {
   dir: string;
   /** When true, skip pre-commit hook install. Default false. */
   noHooks?: boolean;
+  /** When true, write checks.strict: true (lint warnings fail the checks gate). Default false: the key is left out. */
+  strict?: boolean;
 }
 
 interface RailsDetection {
@@ -205,7 +207,7 @@ export interface PackConfig {
   protectedPaths: string[];
   planDir: string;
   approval: { mode: string; exemptPaths: string[] };
-  checks: { maxRetries: number; defaultTimeout: number; runOn: string };
+  checks: { maxRetries: number; defaultTimeout: number; runOn: string; strict?: boolean };
   runLog: { enabled: boolean; dir: string };
   secretScan?: {
     enabled: boolean;
@@ -568,6 +570,9 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
   }
 
   const harnessConfig = buildConfig(detection);
+  if (options.strict) {
+    harnessConfig.checks.strict = true;
+  }
 
   const validation = validateConfig(harnessConfig);
   if (!validation.valid) {
@@ -777,6 +782,8 @@ function parseArgs(args: string[]): InitOptions {
       options.force = true;
     } else if (arg === "--no-hooks") {
       options.noHooks = true;
+    } else if (arg === "--strict") {
+      options.strict = true;
     } else if (arg === "--dir" || arg === "-d") {
       options.dir = resolve(args[++i] ?? process.cwd());
     } else if (arg === "--help" || arg === "-h") {
@@ -803,6 +810,7 @@ Options:
   --yes, -y           Run non-interactively (no prompts)
   --force, -f         Overwrite existing files
   --no-hooks          Skip installing the secret-scan pre-commit hook
+  --strict            Lint warnings fail the checks gate (writes checks.strict: true)
   --dir, -d <path>    Target directory (default: current directory)
   --help, -h          Show this help
 

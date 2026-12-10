@@ -104,6 +104,10 @@
           "type": "string",
           "enum": ["settle", "off"],
           "description": "When to run checks: 'settle' (before agent settles) or 'off' (disabled)"
+        },
+        "strict": {
+          "type": "boolean",
+          "description": "When true, lint checks treat warnings as failures by adding the linter's own flag (ESLint --max-warnings 0, oxlint --deny-warnings, Biome --error-on-warnings, RuboCop --fail-level refactor). Default false: warnings do not fail the checks gate."
         }
       },
       "additionalProperties": false
