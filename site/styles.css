@@ -266,19 +266,28 @@ h3 {
 }
 
 .status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
   max-width: 46rem;
   margin: 0 0 2rem;
-  padding: 0.6rem 0.9rem;
-  border: 1px solid var(--warn-border);
-  border-left-width: 4px;
-  border-radius: 6px;
-  background: var(--warn-bg);
-  color: var(--warn-text);
+  color: var(--muted);
   font-size: 0.95rem;
 }
 
-.status strong {
-  font-family: var(--font-mono);
+.status-version {
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: 600 0.85rem var(--font-mono);
+  white-space: nowrap;
+}
+
+.status-note {
+  flex-basis: 100%;
 }
 
 .actions {
