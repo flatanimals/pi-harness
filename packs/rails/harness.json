@@ -5,44 +5,44 @@
       "name": "models",
       "paths": ["app/models/**"],
       "test": {
-        "command": "bundle exec rspec spec/models",
+        "command": "bundle exec rspec $(ls -d spec/models 2>/dev/null)",
         "timeout": 120000
       },
       "lint": {
-        "command": "bundle exec rubocop app/models"
+        "command": "bundle exec rubocop $(ls -d app/models 2>/dev/null)"
       }
     },
     {
       "name": "controllers",
       "paths": ["app/controllers/**"],
       "test": {
-        "command": "bundle exec rspec spec/controllers spec/requests",
+        "command": "bundle exec rspec $(ls -d spec/controllers spec/requests 2>/dev/null)",
         "timeout": 120000
       },
       "lint": {
-        "command": "bundle exec rubocop app/controllers"
+        "command": "bundle exec rubocop $(ls -d app/controllers 2>/dev/null)"
       }
     },
     {
       "name": "services",
       "paths": ["app/services/**", "app/jobs/**"],
       "test": {
-        "command": "bundle exec rspec spec/services spec/jobs",
+        "command": "bundle exec rspec $(ls -d spec/services spec/jobs 2>/dev/null)",
         "timeout": 120000
       },
       "lint": {
-        "command": "bundle exec rubocop app/services app/jobs"
+        "command": "bundle exec rubocop $(ls -d app/services app/jobs 2>/dev/null)"
       }
     },
     {
       "name": "lib",
       "paths": ["lib/**"],
       "test": {
-        "command": "bundle exec rspec spec/lib",
+        "command": "bundle exec rspec $(ls -d spec/lib 2>/dev/null)",
         "timeout": 60000
       },
       "lint": {
-        "command": "bundle exec rubocop lib"
+        "command": "bundle exec rubocop $(ls -d lib 2>/dev/null)"
       }
     }
   ],

@@ -25,6 +25,10 @@ export function detectGitleaks(): boolean {
   }
 }
 
+function firstLine(text: string | null | undefined): string | undefined {
+  return text?.split(/\r?\n/).find((l) => l.trim());
+}
+
 function filterFindings(findings: SecretFinding[], options?: ScanOptions): SecretFinding[] {
   const paths = options?.allowlist?.paths ?? [];
   const rules = new Set(options?.allowlist?.rules ?? []);
@@ -93,11 +97,20 @@ export class GitleaksScanner implements Scanner {
       const filePath = join(dir, baseName || "content.txt");
       writeFileSync(filePath, content);
       const reportPath = join(dir, "report.json");
-      spawnSync(
+      // `gitleaks dir` never reads git history, so it needs no --no-git
+      // (that flag is rejected by gitleaks 8.19+, which made the scan silently
+      // find nothing).
+      const result = spawnSync(
         "gitleaks",
-        ["dir", dir, "--no-git", "-f", "json", "-r", reportPath, "--no-banner"],
+        ["dir", dir, "-f", "json", "-r", reportPath, "--no-banner"],
         { encoding: "utf-8", timeout: 60_000, maxBuffer: 10 * 1024 * 1024 }
       );
+      // gitleaks exits 0 (clean) or 1 (leaks found). Anything else means the
+      // scan did not run, which must not be read as "no secrets".
+      if (result.error || (result.status !== 0 && result.status !== 1)) {
+        const detail = result.error?.message ?? firstLine(result.stderr) ?? `exit ${result.status}`;
+        throw new Error(`gitleaks failed: ${detail}`);
+      }
       const findings = existsSync(reportPath)
         ? parseReport(readFileSync(reportPath, "utf-8"))
         : [];

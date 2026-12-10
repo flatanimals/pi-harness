@@ -13,11 +13,11 @@
  * - Any pack-specific prompts/skills
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, realpathSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateConfig } from "../config/validator.js";
-import { installPreCommitHook } from "./hooks.js";
+import { hookCanRunPiHarness, installPreCommitHook } from "./hooks.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "../..");
@@ -214,30 +214,35 @@ function defaultUsage(): NonNullable<PackConfig["usage"]> {
 function buildRailsConfig(detection: RailsDetection): PackConfig {
   const { testRunner, linter, hasBinRails } = detection;
 
-  const testPrefix = hasBinRails ? "bin/rails test" : "bundle exec rails test";
-  const rspecPrefix = "bundle exec rspec";
+  const testPrefix = testRunner === "rspec" ? "bundle exec rspec" : hasBinRails ? "bin/rails test" : "bundle exec rails test";
 
-  const lintCommand = (paths: string): string | undefined => {
+  // Check commands run when the agent settles, long after init. A fresh Rails
+  // app has no test/jobs, test/lib or app/services, and `rails test`, rspec and
+  // rubocop all exit non-zero on a path that does not exist, which would fail
+  // the check on every run. Resolve the paths when the command runs: only the
+  // ones that exist are passed, and with none the tool covers the whole project.
+  const existing = (dirs: string[]) => `$(ls -d ${dirs.join(" ")} 2>/dev/null)`;
+  const testCommand = (rspecDirs: string[], minitestDirs: string[]) =>
+    `${testPrefix} ${existing(testRunner === "rspec" ? rspecDirs : minitestDirs)}`;
+  const lintCommand = (dirs: string[]): string | undefined => {
     if (!linter) return undefined;
-    return linter === "bin_rubocop" ? `bin/rubocop ${paths}` : `bundle exec rubocop ${paths}`;
+    return `${linter === "bin_rubocop" ? "bin/rubocop" : "bundle exec rubocop"} ${existing(dirs)}`;
   };
 
   const components: PackConfig["components"] = [
     {
       name: "models",
       paths: ["app/models/**"],
-      test: {
-        command: testRunner === "rspec" ? `${rspecPrefix} spec/models` : `${testPrefix} test/models`,
-        timeout: 120000,
-      },
+      test: { command: testCommand(["spec/models"], ["test/models"]), timeout: 120000 },
     },
     {
       name: "controllers",
       paths: ["app/controllers/**"],
       test: {
-        command: testRunner === "rspec"
-          ? `${rspecPrefix} spec/controllers spec/requests`
-          : `${testPrefix} test/controllers test/integration`,
+        command: testCommand(
+          ["spec/controllers", "spec/requests"],
+          ["test/controllers", "test/integration"]
+        ),
         timeout: 120000,
       },
     },
@@ -245,25 +250,22 @@ function buildRailsConfig(detection: RailsDetection): PackConfig {
       name: "services",
       paths: ["app/services/**", "app/jobs/**"],
       test: {
-        command: testRunner === "rspec"
-          ? `${rspecPrefix} spec/services spec/jobs`
-          : `${testPrefix} test/jobs`,
+        command: testCommand(
+          ["spec/services", "spec/jobs"],
+          ["test/services", "test/jobs"]
+        ),
         timeout: 120000,
       },
     },
     {
       name: "lib",
       paths: ["lib/**"],
-      test: {
-        command: testRunner === "rspec" ? `${rspecPrefix} spec/lib` : `${testPrefix} test/lib`,
-        timeout: 60000,
-      },
+      test: { command: testCommand(["spec/lib"], ["test/lib"]), timeout: 60000 },
     },
   ];
 
   for (const comp of components) {
-    const lintPaths = comp.paths.map(p => p.replace("/**", "")).join(" ");
-    const lint = lintCommand(lintPaths);
+    const lint = lintCommand(comp.paths.map((p) => p.replace("/**", "")));
     if (lint) {
       comp.lint = { command: lint };
     }
@@ -441,6 +443,8 @@ interface ScaffoldResult {
   filesSkipped: string[];
   errors: string[];
   hookMessage?: string;
+  /** Set when the installed hook cannot find pi-harness and would block every commit. */
+  hookWarning?: string;
 }
 
 export function scaffold(targetDir: string, options: InitOptions): ScaffoldResult {
@@ -540,6 +544,15 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
         result.hookMessage = hookResult.message;
         if (hookResult.installed) {
           result.filesWritten.push(hookResult.path);
+        }
+        if (!hookCanRunPiHarness(targetDir)) {
+          result.hookWarning =
+            "The pre-commit hook needs a pi-harness binary and none was found in node_modules/.bin or on PATH, " +
+            "so every commit will fail until you install one from GitHub source: " +
+            "git clone https://github.com/flatanimals/pi-harness.git && npm ci --omit=dev --prefix pi-harness && npm install -g ./pi-harness " +
+            "(keep the clone; the global command links to it). Node projects with a package.json can use " +
+            "npm install -D github:flatanimals/pi-harness instead. The npm package @flatanimals/pi-harness is coming soon, not yet published. " +
+            "Or re-run init with --no-hooks and remove the block from .git/hooks/pre-commit.";
         }
       } catch (err) {
         result.hookMessage = `Hook install skipped: ${err instanceof Error ? err.message : String(err)}`;
@@ -765,6 +778,9 @@ export function run(args: string[]): void {
   if (result.hookMessage) {
     console.log(`\nHook: ${result.hookMessage}`);
   }
+  if (result.hookWarning) {
+    console.warn(`\nWarning: ${result.hookWarning}`);
+  }
 
   console.log(`
 Next steps:
@@ -774,7 +790,19 @@ Next steps:
 `);
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("init.ts") || process.argv[1]?.endsWith("pi-harness")) {
+// Run only when this file is the script being executed (tsx src/cli/init.ts).
+// bin/pi-harness.mjs imports this module and calls run() itself; the old
+// check also matched an argv[1] ending in "pi-harness", so a bin installed
+// under node_modules/.bin ran init twice and the second run failed.
+function isEntryPoint(): boolean {
+  try {
+    return realpathSync(process.argv[1] ?? "") === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   const args = process.argv.slice(2);
   if (args[0] === "init" || !args[0] || args[0].startsWith("-")) {
     if (args[0] === "init") {

@@ -11,6 +11,7 @@ import {
   HOOK_SNIPPET,
   hookContainsInsecureNpxFallback,
   resolveHooksDir,
+  hookCanRunPiHarness,
 } from "./hooks.js";
 
 describe("pre-commit hook installer", () => {
@@ -84,7 +85,8 @@ describe("pre-commit hook installer", () => {
     expect(hookContainsInsecureNpxFallback(content)).toBe(false);
     expect(content).toContain("node_modules/.bin/pi-harness");
     expect(content).toContain("PI_HARNESS_SKIP_SCAN");
-    expect(content).toContain("npx github:flatanimals/pi-harness");
+    expect(content).toContain("npm install -g ./pi-harness");
+    expect(content).toContain("not yet published");
   });
 
   it("upgrades an old insecure npx fallback in place", () => {
@@ -102,5 +104,42 @@ describe("pre-commit hook installer", () => {
     const content = readFileSync(hookPath, "utf-8");
     expect(hookContainsInsecureNpxFallback(content)).toBe(false);
     expect(content).toContain("node_modules/.bin/pi-harness");
+  });
+});
+
+describe("hookCanRunPiHarness", () => {
+  let dir: string;
+  let binDir: string;
+
+  beforeEach(() => {
+    dir = join(tmpdir(), `pi-hooks-run-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    binDir = join(dir, "global-bin");
+    mkdirSync(binDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is false with no local install and nothing on PATH", () => {
+    expect(hookCanRunPiHarness(dir, binDir)).toBe(false);
+  });
+
+  it("is true with a project-local node_modules/.bin/pi-harness", () => {
+    mkdirSync(join(dir, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(join(dir, "node_modules", ".bin", "pi-harness"), "");
+    expect(hookCanRunPiHarness(dir, "")).toBe(true);
+  });
+
+  it("ignores the temporary npx install that is on PATH only while npx runs", () => {
+    const npxBin = join(dir, ".npm", "_npx", "abc123", "node_modules", ".bin");
+    mkdirSync(npxBin, { recursive: true });
+    writeFileSync(join(npxBin, "pi-harness"), "");
+    expect(hookCanRunPiHarness(dir, npxBin)).toBe(false);
+  });
+
+  it("is true with pi-harness on PATH", () => {
+    writeFileSync(join(binDir, "pi-harness"), "");
+    expect(hookCanRunPiHarness(dir, `/nonexistent:${binDir}`)).toBe(true);
   });
 });

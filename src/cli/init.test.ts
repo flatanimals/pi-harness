@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { detectStack, scaffold, ensureGitignoreEntries } from "./init.js";
 
 function createTempDir(): string {
@@ -315,48 +316,105 @@ describe("scaffold", () => {
     expect(config.components[0].typecheck).toBeUndefined();
   });
 
-  it("generates correct minitest commands for fresh Rails app", () => {
-    writeFileSync(join(tempDir, "Gemfile"), `
-source 'https://rubygems.org'
-gem 'rails', '~> 8.0'
-gem 'rubocop-rails-omakase', require: false
-    `);
-    mkdirSync(join(tempDir, "config"), { recursive: true });
-    writeFileSync(join(tempDir, "config", "application.rb"), `
-module MyApp
-  class Application < Rails::Application
-    config.load_defaults 8.0
-  end
-end
-    `);
-    mkdirSync(join(tempDir, "bin"), { recursive: true });
-    writeFileSync(join(tempDir, "bin", "rails"), "#!/usr/bin/env ruby\n");
-    writeFileSync(join(tempDir, "bin", "rubocop"), "#!/usr/bin/env ruby\n");
-    mkdirSync(join(tempDir, "test", "models"), { recursive: true });
-    mkdirSync(join(tempDir, "test", "controllers"), { recursive: true });
-    mkdirSync(join(tempDir, "test", "integration"), { recursive: true });
-    mkdirSync(join(tempDir, "test", "jobs"), { recursive: true });
-    mkdirSync(join(tempDir, "test", "lib"), { recursive: true });
+  describe("check commands on a fresh Rails app", () => {
+    // `rails new` creates test/models, test/controllers and test/integration
+    // but not test/jobs, test/lib or app/services. The stand-in bin scripts
+    // fail on a missing path like the real tools do, and echo what they ran.
+    function freshRailsApp(extraGemfile = "gem 'rubocop-rails-omakase', require: false"): void {
+      writeFileSync(join(tempDir, "Gemfile"), `source 'https://rubygems.org'\ngem 'rails', '~> 8.0'\n${extraGemfile}\n`);
+      mkdirSync(join(tempDir, "config"), { recursive: true });
+      writeFileSync(join(tempDir, "config", "application.rb"), "module MyApp\n  class Application < Rails::Application\n  end\nend\n");
+      mkdirSync(join(tempDir, "bin"), { recursive: true });
+      const tool = '#!/bin/sh\nif [ "$1" = test ]; then shift; fi\nfor p in "$@"; do [ -e "$p" ] || { echo "missing $p" >&2; exit 2; }; done\necho "ran $*"\n';
+      for (const name of ["rails", "rubocop"]) {
+        writeFileSync(join(tempDir, "bin", name), tool, { mode: 0o755 });
+      }
+      for (const d of ["app/models", "app/controllers", "app/jobs", "lib", "test/models", "test/controllers", "test/integration"]) {
+        mkdirSync(join(tempDir, d), { recursive: true });
+      }
+    }
 
-    scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+    const runCheck = (command: string) =>
+      spawnSync("sh", ["-c", command], { cwd: tempDir, encoding: "utf-8" });
 
-    const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+    it("generates minitest commands", () => {
+      freshRailsApp();
+      scaffold(tempDir, { yes: true, force: false, dir: tempDir });
 
-    const models = config.components.find((c: { name: string }) => c.name === "models");
-    expect(models.test.command).toBe("bin/rails test test/models");
-    expect(models.lint.command).toBe("bin/rubocop app/models");
+      const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+      const byName = (n: string) => config.components.find((c: { name: string }) => c.name === n);
 
-    const controllers = config.components.find((c: { name: string }) => c.name === "controllers");
-    expect(controllers.test.command).toBe("bin/rails test test/controllers test/integration");
-    expect(controllers.lint.command).toBe("bin/rubocop app/controllers");
+      expect(byName("models").test.command).toMatch(/^bin\/rails test \$\(ls -d test\/models\b/);
+      expect(byName("controllers").test.command).toContain("test/controllers test/integration");
+      expect(byName("services").test.command).toContain("test/services test/jobs");
+      expect(byName("services").lint.command).toMatch(/^bin\/rubocop \$\(ls -d app\/services app\/jobs\b/);
+      expect(byName("lib").test.command).toContain("test/lib");
+    });
 
-    const services = config.components.find((c: { name: string }) => c.name === "services");
-    expect(services.test.command).toBe("bin/rails test test/jobs");
-    expect(services.lint.command).toBe("bin/rubocop app/services app/jobs");
+    it("every generated check exits 0 even though test/jobs, test/lib and app/services do not exist", () => {
+      freshRailsApp();
+      scaffold(tempDir, { yes: true, force: false, dir: tempDir });
 
-    const lib = config.components.find((c: { name: string }) => c.name === "lib");
-    expect(lib.test.command).toBe("bin/rails test test/lib");
-    expect(lib.lint.command).toBe("bin/rubocop lib");
+      const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+      for (const comp of config.components) {
+        for (const kind of ["test", "lint"] as const) {
+          const result = runCheck(comp[kind].command);
+          expect(result.status, `${comp.name} ${kind}: ${result.stderr}`).toBe(0);
+        }
+      }
+    });
+
+    it("passes only the existing directories to the tool, and narrows as more appear", () => {
+      freshRailsApp();
+      scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+      const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
+      const services = config.components.find((c: { name: string }) => c.name === "services");
+
+      expect(runCheck(services.lint.command).stdout.trim()).toBe("ran app/jobs");
+      expect(runCheck(services.test.command).stdout.trim()).toBe("ran");
+
+      mkdirSync(join(tempDir, "app", "services"), { recursive: true });
+      mkdirSync(join(tempDir, "test", "services"), { recursive: true });
+      expect(runCheck(services.lint.command).stdout.trim()).toBe("ran app/jobs app/services");
+      expect(runCheck(services.test.command).stdout.trim()).toBe("ran test/services");
+    });
+  });
+
+  describe("pre-commit hook prerequisite", () => {
+    const originalPath = process.env.PATH;
+    afterEach(() => {
+      process.env.PATH = originalPath;
+    });
+
+    function railsRepo(): void {
+      writeFileSync(join(tempDir, "Gemfile"), "source 'https://rubygems.org'\ngem 'rails'\n");
+      mkdirSync(join(tempDir, "config"), { recursive: true });
+      writeFileSync(join(tempDir, "config", "application.rb"), "module MyApp; end\n");
+      spawnSync("git", ["init", "-q"], { cwd: tempDir });
+    }
+
+    it("warns that commits will fail when no pi-harness binary is reachable", () => {
+      railsRepo();
+      process.env.PATH = join(tempDir, "empty");
+      const result = scaffold(tempDir, { yes: true, force: false, dir: tempDir });
+      expect(result.hookWarning).toMatch(/every commit will fail/);
+      expect(result.hookWarning).toContain("npm install -g ./pi-harness");
+      expect(result.hookWarning).toContain("not yet published");
+    });
+
+    it("does not warn when pi-harness is on PATH", () => {
+      railsRepo();
+      mkdirSync(join(tempDir, "gbin"), { recursive: true });
+      writeFileSync(join(tempDir, "gbin", "pi-harness"), "");
+      process.env.PATH = join(tempDir, "gbin");
+      expect(scaffold(tempDir, { yes: true, force: false, dir: tempDir }).hookWarning).toBeUndefined();
+    });
+
+    it("does not warn with --no-hooks", () => {
+      railsRepo();
+      process.env.PATH = join(tempDir, "empty");
+      expect(scaffold(tempDir, { yes: true, force: false, dir: tempDir, noHooks: true }).hookWarning).toBeUndefined();
+    });
   });
 
   it("uses bundle exec rubocop when no bin/rubocop exists", () => {
@@ -379,7 +437,7 @@ end
 
     const config = JSON.parse(readFileSync(join(tempDir, ".pi", "harness.json"), "utf-8"));
     const models = config.components.find((c: { name: string }) => c.name === "models");
-    expect(models.lint.command).toBe("bundle exec rubocop app/models");
+    expect(models.lint.command).toMatch(/^bundle exec rubocop \$\(ls -d app\/models/);
   });
 
   it("omits lint when no rubocop in Gemfile", () => {

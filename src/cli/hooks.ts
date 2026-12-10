@@ -11,7 +11,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 
 export const HOOK_BEGIN = "# >>> pi-harness secret-scan >>>";
@@ -41,8 +41,13 @@ else
   fi
   if [ -z "\$_pi_harness_bin" ]; then
     echo "pi-harness secret-scan: pi-harness not found." >&2
-    echo "Install with: npx github:flatanimals/pi-harness init" >&2
-    echo "or: npm install -D github:flatanimals/pi-harness" >&2
+    echo "Install it from GitHub source. Clone it, install its dependencies, and link it globally" >&2
+    echo "(keep the clone; the global command links to it):" >&2
+    echo "  git clone https://github.com/flatanimals/pi-harness.git" >&2
+    echo "  npm ci --omit=dev --prefix pi-harness" >&2
+    echo "  npm install -g ./pi-harness" >&2
+    echo "Or in a Node project with a package.json: npm install -D github:flatanimals/pi-harness" >&2
+    echo "(@flatanimals/pi-harness on npm is coming soon, not yet published.)" >&2
     echo "To skip as a human only: PI_HARNESS_SKIP_SCAN=1" >&2
     exit 1
   fi
@@ -50,6 +55,22 @@ else
 fi
 ${HOOK_END}
 `;
+
+/**
+ * Whether the pre-commit hook will find a `pi-harness` binary in `cwd`: the
+ * project's node_modules/.bin, or PATH. When it will not, every commit fails
+ * ("pi-harness not found") until one is installed. Running init through npx
+ * installs nothing permanent, and Rails projects have no node_modules.
+ */
+export function hookCanRunPiHarness(cwd: string, pathEnv: string | undefined = process.env.PATH): boolean {
+  if (existsSync(join(cwd, "node_modules", ".bin", "pi-harness"))) return true;
+  // npx puts its temporary install (~/.npm/_npx/<hash>/node_modules/.bin) on PATH
+  // for the duration of the command; it is gone by the first commit.
+  const persistent = (dir: string) => !dir.split(sep).includes("_npx");
+  return (pathEnv ?? "")
+    .split(delimiter)
+    .some((dir) => dir && persistent(dir) && existsSync(join(dir, "pi-harness")));
+}
 
 function gitConfig(cwd: string, key: string): string | null {
   const result = spawnSync("git", ["config", "--get", key], {
