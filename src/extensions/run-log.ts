@@ -7,15 +7,18 @@
  *
  * Records (one "start" and one "end" line per run, one file per day):
  * - Run start/end timestamps and duration
+ * - Shared runId / sessionId (joined with usage-meter JSONL)
+ * - Model and provider when known
  * - Files changed (git status at settle)
  * - Write/edit attempts that reached execution
  * - Approval decisions (from approval-gate)
  * - Blocks (from protected-paths and secret-scan)
- * - Check results (from checks-gate)
+ * - Check results (from checks-gate, including optional eval)
  * - Outcome (aborted or not)
  *
  * Other extensions report through pi.events (see events.ts), so there is no
- * shared module state. All entries are passed through secret redaction.
+ * shared module state beyond the task identity in lifecycle.ts. All entries
+ * are passed through secret redaction.
  */
 
 import { mkdirSync, appendFileSync } from "node:fs";
@@ -26,11 +29,18 @@ import { getEffectiveConfig } from "./effective-config.js";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
 import { HARNESS_EVENTS, type ApprovalEvent, type BlockEvent, type CheckEvent } from "./events.js";
-import { onTaskStart } from "./lifecycle.js";
+import { modelProviderFromMessage } from "../usage/attribution.js";
+import {
+  beginTaskIdentity,
+  onTaskStart,
+  resolveModelProvider,
+  resolveSessionId,
+} from "./lifecycle.js";
 
 interface RunLogEntry {
   timestamp: string;
   runId: string;
+  sessionId: string;
   event: "start" | "end";
   data: Record<string, unknown>;
 }
@@ -39,7 +49,10 @@ type Timestamped<T> = T & { timestamp: string };
 
 interface RunState {
   runId: string;
+  sessionId: string;
   startTime: string;
+  model?: string;
+  provider?: string;
   writeAttempts: Array<Timestamped<{ tool: string; path: string }>>;
   approvalDecisions: Array<Timestamped<ApprovalEvent>>;
   blocks: Array<Timestamped<BlockEvent>>;
@@ -67,24 +80,43 @@ export default function runLog(pi: ExtensionAPI): void {
       return;
     }
 
+    const identity = beginTaskIdentity(resolveSessionId(ctx));
+    const fromCtx = resolveModelProvider(ctx);
     run = {
-      runId: generateRunId(),
+      runId: identity.runId,
+      sessionId: identity.sessionId,
       startTime: new Date().toISOString(),
       writeAttempts: [],
       approvalDecisions: [],
       blocks: [],
       checkResults: [],
     };
+    if (fromCtx.model !== undefined) run.model = fromCtx.model;
+    if (fromCtx.provider !== undefined) run.provider = fromCtx.provider;
+
+    const startData: Record<string, unknown> = {
+      cwd: ctx.cwd,
+      configPath: getConfigPath(ctx.cwd),
+      sessionId: run.sessionId,
+    };
+    if (run.model !== undefined) startData["model"] = run.model;
+    if (run.provider !== undefined) startData["provider"] = run.provider;
 
     writeLogEntry(ctx.cwd, config.runLog.dir, {
       timestamp: run.startTime,
       runId: run.runId,
+      sessionId: run.sessionId,
       event: "start",
-      data: {
-        cwd: ctx.cwd,
-        configPath: getConfigPath(ctx.cwd),
-      },
+      data: startData,
     });
+  });
+
+  // Capture model/provider from assistant messages when context had none yet
+  pi.on("message_end", async (event) => {
+    if (!run) return;
+    const { model, provider } = modelProviderFromMessage(event.message);
+    if (model !== "unknown") run.model = model;
+    if (provider !== "unknown") run.provider = provider;
   });
 
   // Registered after the gates, so this only sees calls that were not blocked
@@ -108,20 +140,26 @@ export default function runLog(pi: ExtensionAPI): void {
     const gitResult = await pi.exec("git", GIT_STATUS_ARGS, { cwd: ctx.cwd });
     const changedFiles = gitResult.code === 0 ? parsePorcelainZ(gitResult.stdout) : [];
 
+    const endData: Record<string, unknown> = {
+      startTime: finished.startTime,
+      duration: Date.now() - new Date(finished.startTime).getTime(),
+      aborted: event.aborted,
+      sessionId: finished.sessionId,
+      changedFiles,
+      writeAttempts: finished.writeAttempts,
+      approvalDecisions: finished.approvalDecisions,
+      blocks: finished.blocks,
+      checkResults: finished.checkResults,
+    };
+    if (finished.model !== undefined) endData["model"] = finished.model;
+    if (finished.provider !== undefined) endData["provider"] = finished.provider;
+
     writeLogEntry(ctx.cwd, config.runLog.dir, {
       timestamp: new Date().toISOString(),
       runId: finished.runId,
+      sessionId: finished.sessionId,
       event: "end",
-      data: {
-        startTime: finished.startTime,
-        duration: Date.now() - new Date(finished.startTime).getTime(),
-        aborted: event.aborted,
-        changedFiles,
-        writeAttempts: finished.writeAttempts,
-        approvalDecisions: finished.approvalDecisions,
-        blocks: finished.blocks,
-        checkResults: finished.checkResults,
-      },
+      data: endData,
     });
   });
 
@@ -135,14 +173,6 @@ export default function runLog(pi: ExtensionAPI): void {
       );
     },
   });
-}
-
-function generateRunId(): string {
-  const now = new Date();
-  const date = now.toISOString().slice(0, 10).replace(/-/g, "");
-  const time = now.toISOString().slice(11, 19).replace(/:/g, "");
-  const random = Math.random().toString(36).slice(2, 6);
-  return `${date}-${time}-${random}`;
 }
 
 function writeLogEntry(cwd: string, dir: string, entry: RunLogEntry): void {

@@ -90,6 +90,11 @@ describe("usage-meter extension", () => {
     const file = readdirSync(dir).find((f) => f.endsWith(".usage.jsonl"))!;
     const lines = readFileSync(join(dir, file), "utf-8").trim().split("\n");
     expect(lines.length).toBeGreaterThanOrEqual(2); // one turn + summary
+    const turn = JSON.parse(lines[0]!) as { runId: string; sessionId: string; model: string; provider: string };
+    expect(turn.runId).toBeTruthy();
+    expect(turn.sessionId).toBe(turn.runId);
+    expect(turn.model).toBe("m");
+    expect(turn.provider).toBe("p");
   });
 
   describe("blocked outcome", () => {

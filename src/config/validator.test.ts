@@ -130,6 +130,27 @@ describe("validateConfig", () => {
       expect(result.valid).toBe(false);
       expect(result.errors[0]?.path).toMatch(/test.*timeout/);
     });
+
+    it("accepts optional components[].eval", () => {
+      const result = validateConfig({
+        components: [
+          {
+            name: "api",
+            paths: ["api/**"],
+            eval: { command: "npm run eval", timeout: 60000 },
+          },
+        ],
+      });
+      expect(result.valid).toBe(true);
+    });
+
+    it("rejects unknown keys on a component (including typos of eval)", () => {
+      const result = validateConfig({
+        components: [{ name: "api", paths: ["api/**"], evall: { command: "npm run eval" } }],
+      });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.message).toContain("unknown property");
+    });
   });
 
   describe("approval validation", () => {

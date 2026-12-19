@@ -52,6 +52,15 @@
               "timeout": { "type": "integer", "minimum": 1000, "description": "Timeout in milliseconds" }
             },
             "required": ["command"]
+          },
+          "eval": {
+            "type": "object",
+            "description": "Optional eval command configuration. Runs alongside test/lint/typecheck in the checks gate when this component's files change. Same trust policy as other check commands (ignored in untrusted projects).",
+            "properties": {
+              "command": { "type": "string", "minLength": 1, "description": "Command to run component evals" },
+              "timeout": { "type": "integer", "minimum": 1000, "description": "Timeout in milliseconds" }
+            },
+            "required": ["command"]
           }
         },
         "required": ["name", "paths"],

@@ -32,6 +32,8 @@ export interface ToolAttribution {
 }
 
 export interface TurnUsageRecord {
+  /** Shared with run-log for the same task (join key). */
+  runId: string;
   sessionId: string;
   turnIndex: number;
   model: string;

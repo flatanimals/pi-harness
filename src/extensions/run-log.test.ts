@@ -39,7 +39,7 @@ function setup(repo: string, gitStdout = "") {
   return { emit, events, api };
 }
 
-function readEntries(repo: string): Array<{ event: string; runId: string; data: Record<string, unknown> }> {
+function readEntries(repo: string): Array<{ event: string; runId: string; sessionId: string; data: Record<string, unknown> }> {
   const dir = join(repo, ".pi", "runs");
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
@@ -69,7 +69,23 @@ describe("run-log extension", () => {
     const entries = readEntries(repo);
     expect(entries.map((e) => e.event)).toEqual(["start", "end"]);
     expect(entries[0]!.runId).toBe(entries[1]!.runId);
+    expect(entries[0]!.sessionId).toBe(entries[1]!.sessionId);
+    expect(entries[0]!.sessionId).toBe(entries[0]!.runId);
     expect(entries[0]!.data["cwd"]).toBe(repo);
+    expect(entries[0]!.data["sessionId"]).toBe(entries[0]!.sessionId);
+  });
+
+  it("records model and provider from assistant messages", async () => {
+    const { emit } = setup(repo);
+    await emit("agent_start");
+    await emit("message_end", {
+      message: { role: "assistant", model: "gpt-test", provider: "openai", usage: { input: 1, output: 1 } },
+    });
+    await emit("agent_settled", { aborted: false });
+
+    const end = readEntries(repo).find((e) => e.event === "end")!;
+    expect(end.data["model"]).toBe("gpt-test");
+    expect(end.data["provider"]).toBe("openai");
   });
 
   it("treats continuations within a task as one run", async () => {

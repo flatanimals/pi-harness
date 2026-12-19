@@ -14,6 +14,8 @@ export interface Component {
   test?: CheckCommand;
   lint?: CheckCommand;
   typecheck?: CheckCommand;
+  /** Optional eval command; runs with test/lint/typecheck in checks-gate when set. */
+  eval?: CheckCommand;
 }
 
 export interface ApprovalConfig {

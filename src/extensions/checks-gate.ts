@@ -5,13 +5,14 @@
  * - Snapshots dirty files (path + content hash) at agent_start
  * - Maps files changed DURING the run to components (new dirty files, and
  *   already-dirty files whose content changed)
- * - Runs test/lint/typecheck commands for affected components
+ * - Runs test/lint/typecheck/eval commands for affected components
  * - Sends failures back to the agent for fixing (up to maxRetries), with
  *   secrets redacted from the output
  *
  * SECURITY: check commands come from harness.json and run via `sh -c`.
  * In a project Pi reports as untrusted they are stripped by the trust
- * policy (config/trust.ts), so nothing runs and the user is warned once.
+ * policy (config/trust.ts), including optional `components[].eval`, so
+ * nothing runs and the user is warned once.
  *
  * Uses agent_before_settle to intercept before the agent says it's done.
  */
@@ -31,7 +32,7 @@ import { rewriteLintCommand } from "../utils/strict-lint.js";
 
 interface CheckResult {
   component: string;
-  checkType: "test" | "lint" | "typecheck";
+  checkType: "test" | "lint" | "typecheck" | "eval";
   success: boolean;
   output: string;
 }
@@ -157,6 +158,7 @@ async function runComponentChecks(
     { type: "test" as const, cmd: component.test },
     { type: "lint" as const, cmd: component.lint },
     { type: "typecheck" as const, cmd: component.typecheck },
+    { type: "eval" as const, cmd: component.eval },
   ];
 
   for (const check of checks) {

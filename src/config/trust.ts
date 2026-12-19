@@ -44,11 +44,11 @@ export function restrictUntrustedConfig(
 
   // Commands from the repo would run via sh -c and skip approval
   let strippedCommands = false;
-  out.components = config.components.map(({ test, lint, typecheck, ...rest }) => {
-    if (test || lint || typecheck) strippedCommands = true;
+  out.components = config.components.map(({ test, lint, typecheck, eval: evalCmd, ...rest }) => {
+    if (test || lint || typecheck || evalCmd) strippedCommands = true;
     return rest;
   });
-  if (strippedCommands) ignored.push("components[].test/lint/typecheck");
+  if (strippedCommands) ignored.push("components[].test/lint/typecheck/eval");
 
   // No writes to arbitrary paths, no data sent to arbitrary endpoints
   out.runLog.dir = reset("runLog.dir", config.runLog.dir, defaults.runLog.dir);

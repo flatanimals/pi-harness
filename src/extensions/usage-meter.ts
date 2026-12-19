@@ -3,6 +3,9 @@
  *
  * Sinks: JSONL (run log), end-of-session summary, optional OTLP, optional Prometheus textfile.
  * Metric labels are cardinality-bounded (model, provider, tool, token_type, phase, outcome).
+ *
+ * Shares `runId` / `sessionId` with run-log via beginTaskIdentity so usage JSONL
+ * can be joined to task outcome logs.
  */
 
 import { resolve } from "node:path";
@@ -26,16 +29,12 @@ import {
   emptyUsage,
   addUsage,
 } from "../usage/index.js";
-import { onTaskStart } from "./lifecycle.js";
+import {
+  beginTaskIdentity,
+  onTaskStart,
+  resolveSessionId,
+} from "./lifecycle.js";
 import { HARNESS_EVENTS, type ApprovalEvent } from "./events.js";
-
-function generateRunId(): string {
-  const now = new Date();
-  const date = now.toISOString().slice(0, 10).replace(/-/g, "");
-  const time = now.toISOString().slice(11, 19).replace(/:/g, "");
-  const random = Math.random().toString(36).slice(2, 6);
-  return `${date}-${time}-${random}`;
-}
 
 export default function usageMeter(pi: ExtensionAPI): void {
   let runId = "";
@@ -64,8 +63,9 @@ export default function usageMeter(pi: ExtensionAPI): void {
     const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
 
-    runId = generateRunId();
-    sessionId = runId;
+    const identity = beginTaskIdentity(resolveSessionId(ctx));
+    runId = identity.runId;
+    sessionId = identity.sessionId;
     phase = "none";
     pending = [];
     results = [];
@@ -177,6 +177,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
     });
 
     const record: TurnUsageRecord = {
+      runId,
       sessionId,
       turnIndex: currentTurn,
       model,
@@ -240,6 +241,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
       });
 
       const record: TurnUsageRecord = {
+        runId,
         sessionId,
         turnIndex: event.turnIndex,
         model,
@@ -271,6 +273,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
       }
       try {
         writeJsonl(ctx.cwd, config.runLog.dir, runId, {
+          runId,
           sessionId,
           turnIndex: -1,
           model: "summary",
