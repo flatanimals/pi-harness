@@ -14,7 +14,7 @@
  * - Headless mode (no UI) fails closed
  * - Read-only bash commands (ls, cat, grep, git status/diff/log, etc.) pass
  * - Unrecognized commands are treated as mutating and need approval
- * - Commands exactly matching a configured component check (test/lint/typecheck) pass
+ * - Commands exactly matching a configured component check (test/lint/typecheck/eval) pass
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -30,7 +30,7 @@ import { onTaskStart } from "./lifecycle.js";
 const normalizeCommand = (c: string) => c.trim().replace(/\s+/g, " ");
 
 /**
- * True when `command` runs one of the test/lint/typecheck commands from
+ * True when `command` runs one of the test/lint/typecheck/eval commands from
  * harness.json, optionally with harmless redirects (`2>&1`, `2>/dev/null`)
  * and read-only pipeline/chain parts (`| tail -20`, `&& git status`).
  * Anything that writes a file or runs another unrecognized command does not
@@ -38,7 +38,9 @@ const normalizeCommand = (c: string) => c.trim().replace(/\s+/g, " ");
  */
 export function isConfiguredCheckCommand(command: string, config: HarnessConfigWithDefaults): boolean {
   const configured = new Set(
-    config.components.flatMap((c) => [c.test, c.lint, c.typecheck]).flatMap((check) => (check ? [normalizeCommand(check.command)] : []))
+    config.components
+      .flatMap((c) => [c.test, c.lint, c.typecheck, c.eval])
+      .flatMap((check) => (check ? [normalizeCommand(check.command)] : []))
   );
   if (configured.size === 0 || !normalizeCommand(command)) return false;
   if (configured.has(normalizeCommand(command))) return true;

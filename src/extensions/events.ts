@@ -20,7 +20,7 @@ export interface ApprovalEvent {
 
 export interface CheckEvent {
   component: string;
-  checkType: "test" | "lint" | "typecheck";
+  checkType: "test" | "lint" | "typecheck" | "eval";
   success: boolean;
 }
 

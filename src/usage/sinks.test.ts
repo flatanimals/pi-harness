@@ -5,6 +5,7 @@ import type { TurnUsageRecord } from "./types.js";
 
 function record(tokensPerCall: number[]): TurnUsageRecord {
   return {
+    runId: "r",
     sessionId: "s",
     turnIndex: 0,
     model: "m",

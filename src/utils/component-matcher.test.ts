@@ -208,4 +208,14 @@ describe("getComponentsWithChecks", () => {
     const components = getComponentsWithChecks(["docs/readme.md"], config);
     expect(components).toHaveLength(0);
   });
+
+  it("treats components[].eval as a check", () => {
+    const config = makeConfig([
+      { name: "api", paths: ["api/**"], eval: { command: "npm run eval" } },
+      { name: "docs", paths: ["docs/**"] },
+    ]);
+
+    const components = getComponentsWithChecks(["api/a.ts", "docs/readme.md"], config);
+    expect(components.map((c) => c.name)).toEqual(["api"]);
+  });
 });

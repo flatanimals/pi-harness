@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional `components[].eval` check command: same shape as `test` / `lint` /
+  `typecheck`, runs in the checks-gate retry loop when the component's files
+  change, and is stripped by the trust policy in untrusted projects.
+- Shared `runId` / `sessionId` (and `model` / `provider` when known) across
+  run-log and usage-meter JSONL so task outcomes can be joined to token/cost
+  usage.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

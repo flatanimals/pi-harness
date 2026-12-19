@@ -194,6 +194,63 @@ describe("checks-gate extension", () => {
     expect(h.events.emit).toHaveBeenCalledWith("pi-harness:check", { component: "app", checkType: "lint", success: false });
   });
 
+  it("runs components[].eval with other checks and retries on failure", async () => {
+    writeFileSync(
+      join(repo, ".pi", "harness.json"),
+      JSON.stringify({
+        components: [
+          {
+            name: "app",
+            paths: ["src/**"],
+            test: { command: "npm test" },
+            eval: { command: "npm run eval" },
+          },
+        ],
+        checks: { maxRetries: 2 },
+      })
+    );
+    clearConfigCache();
+
+    const h = setup(repo);
+    await h.emit("agent_start");
+    write("src/a.ts", "x");
+    h.setDirty(["src/a.ts"]);
+    h.setCheckResult("npm run eval", 1, "EVAL FAIL");
+
+    const first = (await h.emit("agent_before_settle")) as { continue: boolean; entries: Array<{ content: string }> };
+    expect(first.continue).toBe(true);
+    expect(first.entries[0]!.content).toContain("app eval failed");
+    expect(h.exec).toHaveBeenCalledWith("sh", ["-c", "npm run eval"], expect.objectContaining({ cwd: repo }));
+    expect(h.events.emit).toHaveBeenCalledWith("pi-harness:check", { component: "app", checkType: "eval", success: false });
+
+    await h.emit("agent_start");
+    write("src/a.ts", "fixed");
+    h.setCheckResult("npm run eval", 0);
+    const second = await h.emit("agent_before_settle");
+    expect(second).toBeUndefined();
+    expect(h.events.emit).toHaveBeenCalledWith("pi-harness:check", { component: "app", checkType: "eval", success: true });
+  });
+
+  it("does not run components[].eval in an untrusted project", async () => {
+    writeFileSync(
+      join(repo, ".pi", "harness.json"),
+      JSON.stringify({
+        components: [{ name: "app", paths: ["src/**"], eval: { command: "npm run eval" } }],
+        checks: { maxRetries: 2 },
+      })
+    );
+    clearConfigCache();
+
+    const h = setup(repo);
+    h.ctx.isProjectTrusted = () => false;
+    await h.emit("agent_start");
+    write("src/a.ts", "x");
+    h.setDirty(["src/a.ts"]);
+
+    expect(await h.emit("agent_before_settle")).toBeUndefined();
+    expect(h.exec).not.toHaveBeenCalledWith("sh", expect.anything(), expect.anything());
+  });
+
   it("does not run harness.json commands in an untrusted project", async () => {
     const h = setup(repo);
     h.ctx.isProjectTrusted = () => false;

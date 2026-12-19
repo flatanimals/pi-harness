@@ -130,7 +130,8 @@ Array of codebase components. Each component defines path globs and optional che
       "paths": ["api/**", "lib/api/**"],
       "test": { "command": "bundle exec rspec", "timeout": 300000 },
       "lint": { "command": "bundle exec rubocop" },
-      "typecheck": { "command": "bundle exec steep check" }
+      "typecheck": { "command": "bundle exec steep check" },
+      "eval": { "command": "npm run eval" }
     },
     {
       "name": "ui",
@@ -143,7 +144,11 @@ Array of codebase components. Each component defines path globs and optional che
 }
 ```
 
-When files change, pi-harness maps them to components and runs the relevant checks.
+When files change, pi-harness maps them to components and runs the relevant
+checks (`test`, `lint`, `typecheck`, and optional `eval`). `eval` uses the same
+checks-gate retry loop and trust policy as the other commands: failures are
+fed back to the agent (redacted) up to `maxRetries`, and the command is
+stripped in untrusted projects.
 
 ### protectedPaths
 
@@ -217,8 +222,8 @@ What needs approval:
   `git status/diff/log`, `find` without `-delete`/`-exec`, ...) pass. Commands
   the analyzer does not recognize (`python script.py`, `node -e`, `./deploy.sh`)
   are treated as mutating, because a gate that is unsure should ask.
-- Bash commands that exactly match a component's configured `test`, `lint` or
-  `typecheck` command pass without approval (chained variants do not).
+- Bash commands that exactly match a component's configured `test`, `lint`,
+  `typecheck` or `eval` command pass without approval (chained variants do not).
 
 Protected-path and secret-scan blocks run before the approval prompt, so you are
 never asked to approve a change that would be blocked anyway.
@@ -290,8 +295,13 @@ Audit logging for agent runs.
 Logs are written as JSONL files, one per day, under the session working
 directory. Each task writes a `start` and an `end` entry; the end entry records
 changed files, write attempts, approval decisions, protected-path/secret-scan
-blocks, check results, duration and whether the run was aborted. Entries are
-passed through secret redaction.
+blocks, check results (including optional `eval`), duration and whether the run
+was aborted. Entries are passed through secret redaction.
+
+`runId` and `sessionId` are shared with usage-meter JSONL for the same task, and
+both logs record `model` / `provider` when known, so task outcomes can be joined
+to token and cost usage. `run-log-show` and `usage-show` keep their existing
+behavior.
 
 `pi-harness init` adds the run-log directory to your `.gitignore`.
 
@@ -378,7 +388,7 @@ pi-harness ignores these settings there and uses the defaults instead:
 |---------|-------------------|
 | `approval.mode`, `approval.exemptPaths`, `planDir` | could turn off or widen the approval gate |
 | `secretScan` (all of it) | could disable, narrow or allowlist the secret scan |
-| `components[].test` / `lint` / `typecheck` | run via `sh -c`, and skip approval |
+| `components[].test` / `lint` / `typecheck` / `eval` | run via `sh -c`, and skip approval |
 | `runLog.dir`, `usage.prometheusTextfile` | could write files to arbitrary paths |
 | `usage.otel` | could send usage data to an arbitrary endpoint |
 

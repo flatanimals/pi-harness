@@ -121,7 +121,7 @@ export function getComponentsForFiles(
 }
 
 export function hasChecksForComponent(component: Component): boolean {
-  return !!(component.test ?? component.lint ?? component.typecheck);
+  return !!(component.test ?? component.lint ?? component.typecheck ?? component.eval);
 }
 
 export function getComponentsWithChecks(
