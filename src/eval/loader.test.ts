@@ -6,10 +6,13 @@ import { spawnSync } from "node:child_process";
 import {
   loadEvalSuite,
   parseCaseIdArgs,
+  parseModelArgs,
+  resolveBenchmarkOptions,
   selectCases,
   defaultEvalConfigPath,
 } from "./loader.js";
 import { clearEvalValidatorCache } from "./validator.js";
+import type { EvalSuiteConfigResolved } from "./types.js";
 
 function git(cwd: string, ...args: string[]) {
   const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
@@ -112,5 +115,42 @@ describe("eval loader", () => {
 
   it("parseCaseIdArgs supports commas and repeats", () => {
     expect(parseCaseIdArgs(["a,b", "c", "d,e"])).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("parseModelArgs supports commas and repeats", () => {
+    expect(parseModelArgs(["a,b", "c"])).toEqual(["a", "b", "c"]);
+  });
+
+  it("resolveBenchmarkOptions prefers CLI over suite and validates bounds", () => {
+    const suite: EvalSuiteConfigResolved = {
+      casesDir: "evals/cases",
+      baseRef: "HEAD",
+      defaultTimeoutMs: 1000,
+      defaultRunner: "mock",
+      models: ["suite-a"],
+      concurrency: 2,
+      trials: 3,
+      configPath: "/x",
+      projectRoot: root,
+    };
+    expect(resolveBenchmarkOptions({ suite })).toEqual({
+      models: ["suite-a"],
+      concurrency: 2,
+      trials: 3,
+    });
+    expect(
+      resolveBenchmarkOptions({
+        suite,
+        models: ["cli-a", "cli-b"],
+        concurrency: 4,
+        trials: 1,
+      })
+    ).toEqual({ models: ["cli-a", "cli-b"], concurrency: 4, trials: 1 });
+    expect(() => resolveBenchmarkOptions({ suite, concurrency: 0 })).toThrow(
+      /positive integer/
+    );
+    expect(() => resolveBenchmarkOptions({ suite, trials: 0 })).toThrow(
+      /positive integer/
+    );
   });
 });

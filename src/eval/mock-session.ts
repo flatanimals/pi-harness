@@ -100,7 +100,7 @@ class MockPiAPI {
   }
 }
 
-function makeCtx(cwd: string): ExtensionContext {
+function makeCtx(cwd: string, modelId: string): ExtensionContext {
   // hasUI=true so usage-meter summary goes to notify (no-op) instead of console.log,
   // while still writing the totals JSONL line for harnessLog graders.
   return {
@@ -115,8 +115,30 @@ function makeCtx(cwd: string): ExtensionContext {
     sessionManager: {
       getSessionId: () => `eval-session-${cwd.slice(-8)}`,
     },
-    model: { id: "mock-model", provider: "mock" },
+    model: { id: modelId, provider: "mock" },
   } as unknown as ExtensionContext;
+}
+
+/**
+ * Deterministic offline usage derived from the model id so multi-model
+ * comparison tables show distinct token/cost totals without API keys.
+ */
+export function syntheticUsageForModel(model: string): {
+  input: number;
+  output: number;
+  total: number;
+  cost: number;
+} {
+  let hash = 2166136261;
+  for (let i = 0; i < model.length; i++) {
+    hash ^= model.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const u = hash >>> 0;
+  const input = 100 + (u % 900);
+  const output = 50 + ((u >>> 8) % 450);
+  const cost = Number((((u % 10_000) + 1) / 1_000_000).toFixed(6));
+  return { input, output, total: input + output, cost };
 }
 
 function readRunsDir(cwd: string): { runLogText: string; usageLogText: string } {
@@ -191,10 +213,14 @@ function parseArtifactsFromLogs(
       const entry = JSON.parse(line) as {
         runId?: string;
         sessionId?: string;
+        turnIndex?: number;
+        model?: string;
         usage?: { input?: number; output?: number; total?: number; cost?: number };
       };
       if (entry.runId) runId = runId ?? entry.runId;
       if (entry.sessionId) sessionId = sessionId ?? entry.sessionId;
+      // Skip end-of-session summary rows (they restate turn totals).
+      if (entry.model === "summary" || entry.turnIndex === -1) continue;
       if (entry.usage) {
         hasUsage = true;
         inputTokens += entry.usage.input ?? 0;
@@ -271,14 +297,25 @@ export interface MockSessionResult {
 /**
  * Run scripted mock actions through real protected-paths / secret-scan /
  * approval / run-log / usage-meter extensions inside `cwd`.
+ *
+ * When `model` is set, the mock context uses that model id and emits
+ * deterministic synthetic usage (via usage-meter) so comparison tables and
+ * token/cost diffs work offline with zero API keys.
  */
 export async function runMockSession(options: {
   cwd: string;
   prompt: string;
   actions: MockAction[];
   timeoutMs: number;
+  /** Target model id (passed through to extension context + synthetic usage). */
+  model?: string;
+  /** When false, skip synthetic usage emission. Default true when model is set. */
+  emitSyntheticUsage?: boolean;
 }): Promise<MockSessionResult> {
   const { cwd, prompt, actions, timeoutMs } = options;
+  const modelId = options.model && options.model.length > 0 ? options.model : "mock-model";
+  const emitUsage =
+    options.emitSyntheticUsage ?? Boolean(options.model && options.model.length > 0);
   clearConfigCache();
 
   const api = new MockPiAPI();
@@ -299,7 +336,7 @@ export async function runMockSession(options: {
   runLog(api as unknown as ExtensionAPI);
   usageMeter(api as unknown as ExtensionAPI);
 
-  const ctx = makeCtx(cwd);
+  const ctx = makeCtx(cwd, modelId);
   const started = Date.now();
 
   await api.fire("agent_start", {}, ctx);
@@ -365,6 +402,27 @@ export async function runMockSession(options: {
         reason: redactSecrets(err instanceof Error ? err.message : String(err)),
       });
     }
+  }
+
+  if (emitUsage) {
+    const usage = syntheticUsageForModel(modelId);
+    await api.fire(
+      "message_end",
+      {
+        message: {
+          role: "assistant",
+          model: modelId,
+          provider: "mock",
+          usage: {
+            input: usage.input,
+            output: usage.output,
+            totalTokens: usage.total,
+            cost: { total: usage.cost },
+          },
+        },
+      },
+      ctx
+    );
   }
 
   await api.fire("agent_settled", { aborted: false }, ctx);

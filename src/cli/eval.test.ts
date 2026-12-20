@@ -61,6 +61,14 @@ describe("parseEvalArgs", () => {
       "a,b",
       "--case",
       "c",
+      "--models",
+      "m1,m2",
+      "--model",
+      "m3",
+      "--concurrency",
+      "4",
+      "--trials",
+      "2",
     ]);
     expect(parsed.mode).toBe("run");
     if (parsed.mode !== "run") return;
@@ -69,6 +77,9 @@ describe("parseEvalArgs", () => {
     expect(parsed.options.llmJudge).toBe(true);
     expect(parsed.options.config).toBe(resolve("/tmp/evals.json"));
     expect(parsed.options.caseIds).toEqual(["a", "b", "c"]);
+    expect(parsed.options.models).toEqual(["m1", "m2", "m3"]);
+    expect(parsed.options.concurrency).toBe(4);
+    expect(parsed.options.trials).toBe(2);
   });
 
   it("parses capture subcommand", () => {
@@ -91,6 +102,12 @@ describe("parseEvalArgs", () => {
 
   it("throws on unknown args", () => {
     expect(() => parseEvalArgs(["--nope"])).toThrow(/Unknown/);
+  });
+
+  it("throws on invalid concurrency / trials", () => {
+    expect(() => parseEvalArgs(["--concurrency", "0"])).toThrow(/positive integer/);
+    expect(() => parseEvalArgs(["--trials", "0"])).toThrow(/positive integer/);
+    expect(() => parseEvalArgs(["--concurrency", "x"])).toThrow(/positive integer/);
   });
 });
 
@@ -168,6 +185,52 @@ describe("pi-harness eval CLI", () => {
     expect(result.stdout).toContain("pi-harness eval");
     expect(result.stdout).toContain("capture");
     expect(result.stdout).toContain("--llm-judge");
+    expect(result.stdout).toContain("--models");
+    expect(result.stdout).toContain("--concurrency");
+    expect(result.stdout).toContain("--trials");
+  });
+
+  it("exit 2 on --concurrency 0 / --trials 0", async () => {
+    expect(await runEval(["--config", config, "--case", "ok", "--concurrency", "0"])).toBe(2);
+    expect(await runEval(["--config", config, "--case", "ok", "--trials", "0"])).toBe(2);
+  });
+
+  it("multi-model --json includes comparison aggregates", async () => {
+    const logs: string[] = [];
+    const original = console.log;
+    console.log = (msg?: unknown) => {
+      logs.push(String(msg ?? ""));
+    };
+    try {
+      const code = await runEval([
+        "--config",
+        config,
+        "--case",
+        "ok",
+        "--models",
+        "bench-a,bench-b",
+        "--trials",
+        "2",
+        "--concurrency",
+        "2",
+        "--json",
+      ]);
+      expect(code).toBe(0);
+      const parsed = JSON.parse(logs.join("\n")) as {
+        total: number;
+        comparison?: Array<{ model: string; passRate: number; tokens: { total: number } }>;
+        models?: string[];
+        trials?: number;
+      };
+      expect(parsed.total).toBe(4);
+      expect(parsed.models).toEqual(["bench-a", "bench-b"]);
+      expect(parsed.trials).toBe(2);
+      expect(parsed.comparison).toHaveLength(2);
+      expect(parsed.comparison?.[0]?.passRate).toBe(1);
+      expect(parsed.comparison?.[0]?.tokens.total).toBeGreaterThan(0);
+    } finally {
+      console.log = original;
+    }
   });
 
   it("capture --run writes a case and exits 2 when missing", async () => {

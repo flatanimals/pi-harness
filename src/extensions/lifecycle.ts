@@ -14,6 +14,8 @@
  * so their JSONL files can be joined without inventing a second correlation key.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
 import type { AgentStartEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 type AgentStartHandler = (event: AgentStartEvent, ctx: ExtensionContext) => void | Promise<void>;
@@ -24,16 +26,37 @@ export interface TaskIdentity {
   sessionId: string;
 }
 
-let currentIdentity: TaskIdentity | null = null;
-/** True from the first `beginTaskIdentity` of a task until settle. */
-let identityOpen = false;
+interface IdentityStore {
+  current: TaskIdentity | null;
+  open: boolean;
+}
+
+/**
+ * Per-async-context identity so concurrent eval worktrees in one process do
+ * not share or clear each other's runId. Sequential Pi sessions use the
+ * process-global fallback store.
+ */
+const identityAls = new AsyncLocalStorage<IdentityStore>();
+const globalIdentity: IdentityStore = { current: null, open: false };
+
+function identityStore(): IdentityStore {
+  return identityAls.getStore() ?? globalIdentity;
+}
+
+/**
+ * Run `fn` with an isolated task-identity store (used by parallel eval runs).
+ */
+export function runWithIsolatedTaskIdentity<T>(fn: () => T): T {
+  return identityAls.run({ current: null, open: false }, fn);
+}
 
 /** Stable-enough id: `YYYYMMDD-HHMMSS-xxxx` (date prefix is the JSONL filename). */
 export function generateRunId(): string {
   const now = new Date();
   const date = now.toISOString().slice(0, 10).replace(/-/g, "");
   const time = now.toISOString().slice(11, 19).replace(/:/g, "");
-  const random = Math.random().toString(36).slice(2, 6);
+  // Extra entropy so concurrent isolations in the same second never collide.
+  const random = randomBytes(3).toString("hex").slice(0, 4);
   return `${date}-${time}-${random}`;
 }
 
@@ -42,25 +65,28 @@ export function generateRunId(): string {
  * run-log and usage-meter write the same `runId` / `sessionId`.
  */
 export function beginTaskIdentity(sessionId?: string): TaskIdentity {
-  if (!identityOpen || !currentIdentity) {
+  const store = identityStore();
+  if (!store.open || !store.current) {
     const runId = generateRunId();
-    currentIdentity = {
+    store.current = {
       runId,
       sessionId: sessionId && sessionId.length > 0 ? sessionId : runId,
     };
-    identityOpen = true;
+    store.open = true;
   }
-  return currentIdentity;
+  return store.current;
 }
 
 export function getTaskIdentity(): TaskIdentity | null {
-  return identityOpen ? currentIdentity : null;
+  const store = identityStore();
+  return store.open ? store.current : null;
 }
 
 /** Clear after the task settles so the next prompt gets a fresh id. */
 export function endTaskIdentity(): void {
-  identityOpen = false;
-  currentIdentity = null;
+  const store = identityStore();
+  store.open = false;
+  store.current = null;
 }
 
 /** Pi session id when the session manager is present (tests often omit it). */

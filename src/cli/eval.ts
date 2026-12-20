@@ -4,6 +4,7 @@
  *
  * Usage:
  *   pi-harness eval [--list] [--case <id>] [--json] [--config <path>] [--llm-judge]
+ *                   [--models m1,m2 | --model m] [--concurrency n] [--trials n]
  *   pi-harness eval capture --run <id> [--id <case-id>] [--out <path>] [--runs-dir <dir>] [--json] [--force]
  *
  * Exit codes:
@@ -19,6 +20,8 @@ import {
   defaultEvalConfigPath,
   loadEvalSuite,
   parseCaseIdArgs,
+  parseModelArgs,
+  resolveBenchmarkOptions,
   selectCases,
 } from "../eval/loader.js";
 import { isLlmJudgeEnabled } from "../eval/llm-judge.js";
@@ -33,6 +36,12 @@ export interface EvalCliOptions {
   caseIds: string[];
   help: boolean;
   llmJudge: boolean;
+  /** Explicit CLI models (undefined ⇒ use suite defaults). */
+  models?: string[];
+  /** Explicit CLI concurrency (undefined ⇒ use suite default). */
+  concurrency?: number;
+  /** Explicit CLI trials (undefined ⇒ use suite default). */
+  trials?: number;
 }
 
 export interface CaptureCliOptions {
@@ -49,6 +58,17 @@ export interface CaptureCliOptions {
 export type ParsedEvalCli =
   | { mode: "run"; options: EvalCliOptions }
   | { mode: "capture"; options: CaptureCliOptions };
+
+function parsePositiveInt(flag: string, raw: string): number {
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`${flag} must be a positive integer (got ${raw})`);
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`${flag} must be a positive integer (got ${raw})`);
+  }
+  return n;
+}
 
 export function parseEvalArgs(args: string[]): ParsedEvalCli {
   if (args[0] === "capture") {
@@ -68,6 +88,8 @@ function parseRunArgs(args: string[]): EvalCliOptions {
   };
 
   const caseValues: string[] = [];
+  const modelValues: string[] = [];
+  let modelsProvided = false;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -79,20 +101,52 @@ function parseRunArgs(args: string[]): EvalCliOptions {
       const value = args[++i];
       if (!value) throw new Error("--config requires a path");
       options.config = resolve(value);
+    } else if (arg.startsWith("--config=")) {
+      options.config = resolve(arg.slice("--config=".length));
     } else if (arg === "--case") {
       const value = args[++i];
       if (!value) throw new Error("--case requires an id");
       caseValues.push(value);
     } else if (arg.startsWith("--case=")) {
       caseValues.push(arg.slice("--case=".length));
-    } else if (arg.startsWith("--config=")) {
-      options.config = resolve(arg.slice("--config=".length));
+    } else if (arg === "--models" || arg === "--model") {
+      const value = args[++i];
+      if (!value) throw new Error(`${arg} requires a model id`);
+      modelsProvided = true;
+      modelValues.push(value);
+    } else if (arg.startsWith("--models=")) {
+      modelsProvided = true;
+      modelValues.push(arg.slice("--models=".length));
+    } else if (arg.startsWith("--model=")) {
+      modelsProvided = true;
+      modelValues.push(arg.slice("--model=".length));
+    } else if (arg === "--concurrency") {
+      const value = args[++i];
+      if (!value) throw new Error("--concurrency requires a positive integer");
+      options.concurrency = parsePositiveInt("--concurrency", value);
+    } else if (arg.startsWith("--concurrency=")) {
+      options.concurrency = parsePositiveInt(
+        "--concurrency",
+        arg.slice("--concurrency=".length)
+      );
+    } else if (arg === "--trials") {
+      const value = args[++i];
+      if (!value) throw new Error("--trials requires a positive integer");
+      options.trials = parsePositiveInt("--trials", value);
+    } else if (arg.startsWith("--trials=")) {
+      options.trials = parsePositiveInt("--trials", arg.slice("--trials=".length));
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
 
   options.caseIds = parseCaseIdArgs(caseValues);
+  if (modelsProvided) {
+    options.models = parseModelArgs(modelValues);
+    if (options.models.length === 0) {
+      throw new Error("--models / --model requires at least one non-empty model id");
+    }
+  }
   return options;
 }
 
@@ -159,6 +213,10 @@ Usage:
 Options:
   --list              List discovered cases (id + description); do not run
   --case <id>         Run one case (repeatable; comma-separated ids allowed)
+  --models <m1,m2>    Run selected cases across models head-to-head
+  --model <m>         Repeatable alias for --models (cumulative)
+  --concurrency <n>   Max parallel isolated worktree runs (default: 1)
+  --trials <n>        Repeat each (case, model) pair n times (default: 1)
   --json              Emit a machine-readable JSON summary to stdout
   --config <path>     Path to suite config (default: .pi/evals.json)
   --llm-judge         Opt in to an advisory LLM judge (also EVAL_LLM_JUDGE=1)
@@ -178,6 +236,9 @@ Exit codes:
   1  one or more cases failed grading
   2  invalid config/schema/unknown case id/runtime setup error / capture failure
 
+Suite defaults: optional models / concurrency / trials in .pi/evals.json.
+Multi-model or multi-trial runs print a comparison table (pass rate, mean
+rubric, tokens/cost, duration) and include comparison aggregates in --json.
 Rubric scores are offline and deterministic (0–100 weighted from grader outcomes).
 The LLM judge is advisory only and never changes exit codes.
 Cases live under the suite's casesDir (default: evals/cases) as .json or .jsonl.
@@ -268,6 +329,20 @@ export async function runEval(args: string[]): Promise<number> {
     return EVAL_EXIT.setupError;
   }
 
+  let benchmark: { models: string[]; concurrency: number; trials: number };
+  try {
+    const resolveOpts: Parameters<typeof resolveBenchmarkOptions>[0] = {
+      suite: loaded.suite,
+    };
+    if (options.models !== undefined) resolveOpts.models = options.models;
+    if (options.concurrency !== undefined) resolveOpts.concurrency = options.concurrency;
+    if (options.trials !== undefined) resolveOpts.trials = options.trials;
+    benchmark = resolveBenchmarkOptions(resolveOpts);
+  } catch (err) {
+    console.error(redactSecrets(err instanceof Error ? err.message : String(err)));
+    return EVAL_EXIT.setupError;
+  }
+
   const selected = selectCases(loaded.cases, options.caseIds);
   if (!selected.ok) {
     console.error(redactSecrets(selected.error));
@@ -280,6 +355,9 @@ export async function runEval(args: string[]): Promise<number> {
         JSON.stringify(
           {
             configPath: loaded.suite.configPath,
+            models: benchmark.models,
+            concurrency: benchmark.concurrency,
+            trials: benchmark.trials,
             cases: selected.cases.map((c) => ({
               id: c.id,
               description: c.description ?? "",
@@ -309,6 +387,9 @@ export async function runEval(args: string[]): Promise<number> {
   const llmJudge = isLlmJudgeEnabled(options.llmJudge);
   const summary = await runEvalSuite(selected.cases, loaded.suite, {
     llmJudge: { enabled: llmJudge },
+    models: benchmark.models,
+    concurrency: benchmark.concurrency,
+    trials: benchmark.trials,
   });
 
   if (options.json) {

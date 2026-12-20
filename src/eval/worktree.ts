@@ -1,12 +1,14 @@
 /**
  * Isolated temporary git worktrees for eval case execution.
  * Always cleaned up in `finally`, including on failure or timeout.
+ * Temp paths include a random suffix so concurrent runs never collide.
  */
 
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 
 export interface WorktreeHandle {
   /** Absolute path to the detached worktree. */
@@ -34,6 +36,12 @@ export function assertGitRepo(cwd: string): { ok: true } | { ok: false; error: s
   return { ok: true };
 }
 
+function uniqueWorktreeDir(): string {
+  const stamp = Date.now().toString(36);
+  const rand = randomBytes(4).toString("hex");
+  return mkdtempSync(join(tmpdir(), `pi-harness-eval-${stamp}-${rand}-`));
+}
+
 /**
  * Create a detached worktree at a temp path from `baseRef` (default HEAD).
  * Caller must invoke `cleanup()` (typically in `finally`).
@@ -50,7 +58,7 @@ export function createEvalWorktree(
     return { ok: false, error: `Invalid baseRef "${baseRef}": ${rev.stderr.trim() || rev.stdout.trim()}` };
   }
 
-  const path = mkdtempSync(join(tmpdir(), "pi-harness-eval-"));
+  const path = uniqueWorktreeDir();
   let cleaned = false;
 
   const cleanup = (): void => {

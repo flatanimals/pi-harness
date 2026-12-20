@@ -47,6 +47,12 @@ export interface EvalSuiteConfig {
   defaultRunner?: EvalRunnerKind;
   /** Default rubric for cases that omit rubric (case fields override). */
   defaultRubric?: EvalRubric;
+  /** Optional suite-level models for head-to-head benchmarking. */
+  models?: string[];
+  /** Max parallel (case, model, trial) runs. Default: 1. */
+  concurrency?: number;
+  /** Repeat each (case, model) pair this many times. Default: 1. */
+  trials?: number;
 }
 
 export interface EvalSuiteConfigResolved {
@@ -55,6 +61,12 @@ export interface EvalSuiteConfigResolved {
   defaultTimeoutMs: number;
   defaultRunner: EvalRunnerKind;
   defaultRubric?: EvalRubric;
+  /** Suite-level models (empty ⇒ single run without an explicit model). */
+  models: string[];
+  /** Max parallel (case, model, trial) runs. */
+  concurrency: number;
+  /** Trials per (case, model). */
+  trials: number;
   /** Absolute path to the suite config file. */
   configPath: string;
   /** Project root (dirname of config's parent when config is `.pi/evals.json`). */
@@ -212,6 +224,10 @@ export interface CaseRunArtifacts {
 export interface CaseResult {
   id: string;
   description?: string;
+  /** Model used for this run when multi-model benchmarking is enabled. */
+  model?: string;
+  /** 1-based trial index when trials > 1. */
+  trial?: number;
   passed: boolean;
   skipped?: boolean;
   error?: string;
@@ -224,6 +240,34 @@ export interface CaseResult {
   artifacts: CaseRunArtifacts;
 }
 
+/** Per-model aggregate metrics for multi-model / multi-trial benchmarking. */
+export interface ModelAggregate {
+  model: string;
+  /** Runs that passed grading. */
+  passed: number;
+  /** Total runs for this model. */
+  total: number;
+  /** Pass rate in [0, 1]. */
+  passRate: number;
+  /** Mean weighted rubric score when any run reported a rubric. */
+  meanRubricScore?: number;
+  /** Runs that contributed a rubric score. */
+  rubricCount: number;
+  tokens: {
+    input: number;
+    output: number;
+    total: number;
+  };
+  /** Sum of reported costUsd across runs (0 when none reported). */
+  costUsd: number;
+  /** Whether any run reported usage/cost. */
+  hasUsage: boolean;
+  durationMs: {
+    total: number;
+    mean: number;
+  };
+}
+
 export interface EvalSummary {
   configPath: string;
   passed: number;
@@ -231,6 +275,17 @@ export interface EvalSummary {
   total: number;
   /** Whether the advisory LLM judge was requested for this suite run. */
   llmJudgeEnabled?: boolean;
+  /** Models selected for this suite run (empty when none specified). */
+  models?: string[];
+  /** Concurrency used for this suite run. */
+  concurrency?: number;
+  /** Trials per (case, model) for this suite run. */
+  trials?: number;
+  /**
+   * Per-model aggregates when comparing multiple models and/or trials.
+   * Omitted for classic single-model, single-trial runs (backward compatible).
+   */
+  comparison?: ModelAggregate[];
   cases: CaseResult[];
 }
 

@@ -20,7 +20,7 @@ pi-harness provides a reusable foundation for running Pi in production codebases
 - **Checks gate**: Run tests/lint/typecheck before the agent settles; retry on failure
 - **Run logging**: Audit trail of agent runs, decisions, and outcomes
 - **Usage meter**: Token/cost accounting with JSONL, summary, OTLP and Prometheus sinks
-- **Eval suite**: `pi-harness eval` runs tracked cases in isolated git worktrees with weighted offline rubrics, optional advisory LLM judge, and `eval capture --run` (mock runner for offline CI)
+- **Eval suite**: `pi-harness eval` runs tracked cases in isolated git worktrees with weighted offline rubrics, optional advisory LLM judge, `eval capture --run`, and multi-model / parallel worktree benchmarking (mock runner for offline CI)
 - **Generic prompts**: /plan, /build, /verify, /review, /ship
 - **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff, secret-hygiene
 
@@ -391,13 +391,17 @@ pi-harness eval --case mock-pass-write
 pi-harness eval --json
 pi-harness eval --config path/to/evals.json
 pi-harness eval --llm-judge
+pi-harness eval --models model-a,model-b --concurrency 4 --trials 3
 pi-harness eval capture --run <runId>
 ```
 
-Each case runs in an isolated detached `git worktree` (cleaned up on success or
-failure). The default `mock` runner applies scripted tool actions through the
-real gates with no API keys or network. Set `runner: "pi"` for a headless Pi
-session when `pi` is on PATH.
+Each `(case, model, trial)` run uses an isolated detached `git worktree`
+(always cleaned up on success or failure). Up to `--concurrency` runs execute
+in parallel (default `1`). The default `mock` runner applies scripted tool
+actions through the real gates with no API keys or network and accepts the
+target model for deterministic offline token/cost comparison. Set
+`runner: "pi"` for a headless Pi session when `pi` is on PATH (`--model` is
+forwarded).
 
 Deterministic graders: `command` (exit/stdout/stderr), `file` (exists/content/regex),
 `gitDiff`, and `harnessLog` (run-log / usage-meter assertions such as
@@ -424,6 +428,15 @@ optional `EVAL_LLM_JUDGE_API_KEY` / `EVAL_LLM_JUDGE_MODEL`). The judge is
 overrides deterministic pass/fail or exit codes. Uses built-in `fetch` (no extra
 runtime deps); tests inject a mock transport.
 
+### Multi-model benchmarking
+
+Optional suite defaults in `.pi/evals.json`: `models`, `concurrency`, `trials`
+(CLI flags override). When more than one model or more than one trial is used,
+the human report includes a comparison table (pass rate, mean weighted rubric,
+token totals, cost, duration total/mean) and `--json` adds a `comparison`
+array of per-model aggregates. Classic single-model, single-trial `--json`
+fields stay backward-compatible.
+
 ### Capture a run into a case
 
 ```bash
@@ -440,8 +453,8 @@ Fixtures may set `approval.mode: "off"` for headless runs. They cannot disable
 `secret-scan` or strip default `protectedPaths`; trust policy is unchanged.
 
 Exit codes: `0` all selected cases passed (or capture succeeded), `1` grading
-failure, `2` invalid config / unknown case id / worktree setup error / capture
-failure.
+failure, `2` invalid config / unknown case id / invalid `--concurrency` or
+`--trials` / worktree setup error / capture failure.
 
 ## Untrusted projects
 
