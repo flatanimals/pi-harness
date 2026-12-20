@@ -8,8 +8,15 @@ import { clearConfigCache } from "../config/loader.js";
 import type { HarnessConfig } from "../config/types.js";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { gradeAll } from "./graders/index.js";
+import {
+  formatLlmJudgeLine,
+  isLlmJudgeEnabled,
+  runLlmJudge,
+  type LlmJudgeOptions,
+} from "./llm-judge.js";
 import { runMockSession } from "./mock-session.js";
 import { checkPiOnPath, runPiSession } from "./pi-runner.js";
+import { formatRubricLine, resolveRubric, scoreRubric } from "./rubric.js";
 import { applySecureHarnessOverrides } from "./security.js";
 import type {
   CaseResult,
@@ -18,6 +25,13 @@ import type {
   EvalSummary,
 } from "./types.js";
 import { createEvalWorktree } from "./worktree.js";
+
+export interface RunEvalSuiteOptions {
+  /** Opt-in advisory LLM judge (CLI flag and/or env). */
+  llmJudge?: LlmJudgeOptions;
+  /** Env for judge opt-in / config (defaults to process.env). */
+  env?: NodeJS.ProcessEnv;
+}
 
 function loadBaseHarness(projectRoot: string): HarnessConfig {
   const candidates = [
@@ -53,11 +67,14 @@ function applyFixtureFiles(worktreePath: string, files: Record<string, string> |
 
 export async function runEvalCase(
   evalCase: EvalCase,
-  suite: EvalSuiteConfigResolved
+  suite: EvalSuiteConfigResolved,
+  options: RunEvalSuiteOptions = {}
 ): Promise<CaseResult> {
   const timeoutMs = evalCase.timeoutMs ?? suite.defaultTimeoutMs;
   const runnerKind = evalCase.runner ?? suite.defaultRunner;
   const started = Date.now();
+  const env = options.env ?? process.env;
+  const judgeEnabled = isLlmJudgeEnabled(options.llmJudge?.enabled, env);
 
   const wt = createEvalWorktree(suite.projectRoot, suite.baseRef);
   if (!wt.ok) {
@@ -135,15 +152,33 @@ export async function runEvalCase(
       artifacts,
     });
 
-    const passed = graderResults.every((g) => g.passed);
-    return {
+    const rubricConfig = resolveRubric(evalCase.rubric, suite.defaultRubric);
+    const rubric = scoreRubric(evalCase.graders, graderResults, rubricConfig);
+
+    const caseResult: CaseResult = {
       id: evalCase.id,
       ...(evalCase.description !== undefined ? { description: evalCase.description } : {}),
-      passed,
+      // Deterministic pass/fail comes only from the offline rubric (never the LLM judge).
+      passed: rubric.passed,
       durationMs: Date.now() - started,
       graders: graderResults,
+      rubric,
       artifacts,
     };
+
+    if (judgeEnabled) {
+      const judgeOpts: LlmJudgeOptions = {
+        ...(options.llmJudge ?? {}),
+        enabled: true,
+      };
+      caseResult.llmJudge = await runLlmJudge(
+        { evalCase, caseResult, rubric },
+        judgeOpts,
+        env
+      );
+    }
+
+    return caseResult;
   } catch (err) {
     return {
       id: evalCase.id,
@@ -161,26 +196,34 @@ export async function runEvalCase(
 
 export async function runEvalSuite(
   cases: EvalCase[],
-  suite: EvalSuiteConfigResolved
+  suite: EvalSuiteConfigResolved,
+  options: RunEvalSuiteOptions = {}
 ): Promise<EvalSummary> {
+  const env = options.env ?? process.env;
+  const llmJudgeEnabled = isLlmJudgeEnabled(options.llmJudge?.enabled, env);
   const results: CaseResult[] = [];
   for (const evalCase of cases) {
-    results.push(await runEvalCase(evalCase, suite));
+    results.push(await runEvalCase(evalCase, suite, options));
   }
   const passed = results.filter((r) => r.passed).length;
   const failed = results.length - passed;
-  return {
+  const summary: EvalSummary = {
     configPath: suite.configPath,
     passed,
     failed,
     total: results.length,
     cases: results,
   };
+  if (llmJudgeEnabled) summary.llmJudgeEnabled = true;
+  return summary;
 }
 
 export function formatHumanSummary(summary: EvalSummary): string {
   const lines: string[] = [];
   lines.push(`pi-harness eval: ${summary.passed}/${summary.total} passed`);
+  if (summary.llmJudgeEnabled) {
+    lines.push("  (advisory LLM judge enabled — does not affect pass/fail)");
+  }
   for (const c of summary.cases) {
     const mark = c.passed ? "PASS" : "FAIL";
     const desc = c.description ? ` — ${c.description}` : "";
@@ -188,10 +231,23 @@ export function formatHumanSummary(summary: EvalSummary): string {
     if (c.error) {
       lines.push(`         error: ${redactSecrets(c.error)}`);
     }
+    if (c.rubric) {
+      lines.push(`         ${formatRubricLine(c.rubric)}`);
+      for (const criterion of c.rubric.criteria) {
+        const cMark = criterion.passed ? "ok" : "miss";
+        const id = criterion.id ? ` ${criterion.id}` : "";
+        lines.push(
+          `           [${cMark}] #${criterion.graderIndex} ${criterion.graderType}${id} weight=${criterion.weight} → ${criterion.contribution}`
+        );
+      }
+    }
     for (const g of c.graders) {
       if (!g.passed) {
         lines.push(`         grader(${g.graderType}): ${redactSecrets(g.reason)}`);
       }
+    }
+    if (c.llmJudge) {
+      lines.push(`         ${formatLlmJudgeLine(c.llmJudge)}`);
     }
   }
   return lines.join("\n");

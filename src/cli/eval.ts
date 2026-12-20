@@ -3,24 +3,28 @@
  * pi-harness eval — run tracked eval cases in isolated git worktrees.
  *
  * Usage:
- *   pi-harness eval [--list] [--case <id>] [--json] [--config <path>]
+ *   pi-harness eval [--list] [--case <id>] [--json] [--config <path>] [--llm-judge]
+ *   pi-harness eval capture --run <id> [--id <case-id>] [--out <path>] [--runs-dir <dir>] [--json] [--force]
  *
  * Exit codes:
- *   0  all selected cases passed
+ *   0  all selected cases passed (or capture succeeded)
  *   1  one or more cases failed grading
- *   2  invalid config/schema/unknown case id/runtime setup error
+ *   2  invalid config/schema/unknown case id/runtime setup error / capture failure
  */
 
-import { resolve } from "node:path";
-import { redactSecrets } from "../secret-scan/redact.js";
+import { existsSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
+import { captureEvalCase } from "../eval/capture.js";
 import {
   defaultEvalConfigPath,
   loadEvalSuite,
   parseCaseIdArgs,
   selectCases,
 } from "../eval/loader.js";
+import { isLlmJudgeEnabled } from "../eval/llm-judge.js";
 import { formatHumanSummary, runEvalSuite } from "../eval/runner.js";
 import { EVAL_EXIT } from "../eval/types.js";
+import { redactSecrets } from "../secret-scan/redact.js";
 
 export interface EvalCliOptions {
   list: boolean;
@@ -28,15 +32,39 @@ export interface EvalCliOptions {
   config: string;
   caseIds: string[];
   help: boolean;
+  llmJudge: boolean;
 }
 
-export function parseEvalArgs(args: string[]): EvalCliOptions {
+export interface CaptureCliOptions {
+  runId: string;
+  caseId?: string;
+  outPath?: string;
+  runsDir?: string;
+  json: boolean;
+  force: boolean;
+  help: boolean;
+  config: string;
+}
+
+export type ParsedEvalCli =
+  | { mode: "run"; options: EvalCliOptions }
+  | { mode: "capture"; options: CaptureCliOptions };
+
+export function parseEvalArgs(args: string[]): ParsedEvalCli {
+  if (args[0] === "capture") {
+    return { mode: "capture", options: parseCaptureArgs(args.slice(1)) };
+  }
+  return { mode: "run", options: parseRunArgs(args) };
+}
+
+function parseRunArgs(args: string[]): EvalCliOptions {
   const options: EvalCliOptions = {
     list: false,
     json: false,
     config: defaultEvalConfigPath(),
     caseIds: [],
     help: false,
+    llmJudge: false,
   };
 
   const caseValues: string[] = [];
@@ -45,6 +73,7 @@ export function parseEvalArgs(args: string[]): EvalCliOptions {
     const arg = args[i]!;
     if (arg === "--list") options.list = true;
     else if (arg === "--json") options.json = true;
+    else if (arg === "--llm-judge") options.llmJudge = true;
     else if (arg === "--help" || arg === "-h") options.help = true;
     else if (arg === "--config") {
       const value = args[++i];
@@ -67,38 +96,163 @@ export function parseEvalArgs(args: string[]): EvalCliOptions {
   return options;
 }
 
+export function parseCaptureArgs(args: string[]): CaptureCliOptions {
+  const options: CaptureCliOptions = {
+    runId: "",
+    json: false,
+    force: false,
+    help: false,
+    config: defaultEvalConfigPath(),
+  };
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--json") options.json = true;
+    else if (arg === "--force") options.force = true;
+    else if (arg === "--help" || arg === "-h") options.help = true;
+    else if (arg === "--run") {
+      const value = args[++i];
+      if (!value) throw new Error("--run requires a run id");
+      options.runId = value;
+    } else if (arg.startsWith("--run=")) {
+      options.runId = arg.slice("--run=".length);
+    } else if (arg === "--id") {
+      const value = args[++i];
+      if (!value) throw new Error("--id requires a case id");
+      options.caseId = value;
+    } else if (arg.startsWith("--id=")) {
+      options.caseId = arg.slice("--id=".length);
+    } else if (arg === "--out") {
+      const value = args[++i];
+      if (!value) throw new Error("--out requires a path");
+      options.outPath = resolve(value);
+    } else if (arg.startsWith("--out=")) {
+      options.outPath = resolve(arg.slice("--out=".length));
+    } else if (arg === "--runs-dir") {
+      const value = args[++i];
+      if (!value) throw new Error("--runs-dir requires a path");
+      options.runsDir = resolve(value);
+    } else if (arg.startsWith("--runs-dir=")) {
+      options.runsDir = resolve(arg.slice("--runs-dir=".length));
+    } else if (arg === "--config") {
+      const value = args[++i];
+      if (!value) throw new Error("--config requires a path");
+      options.config = resolve(value);
+    } else if (arg.startsWith("--config=")) {
+      options.config = resolve(arg.slice("--config=".length));
+    } else {
+      throw new Error(`Unknown capture argument: ${arg}`);
+    }
+  }
+
+  return options;
+}
+
 function printHelp(): void {
   console.log(`
 pi-harness eval - Run tracked eval cases in isolated git worktrees
 
 Usage:
   pi-harness eval [options]
+  pi-harness eval capture --run <id> [options]
 
 Options:
   --list              List discovered cases (id + description); do not run
   --case <id>         Run one case (repeatable; comma-separated ids allowed)
   --json              Emit a machine-readable JSON summary to stdout
   --config <path>     Path to suite config (default: .pi/evals.json)
+  --llm-judge         Opt in to an advisory LLM judge (also EVAL_LLM_JUDGE=1)
   -h, --help          Show this help
 
-Exit codes:
-  0  all selected cases passed
-  1  one or more cases failed grading
-  2  invalid config/schema/unknown case id/runtime setup error
+Capture options:
+  --run <id>          Required. Correlated runId from run-log / usage-meter
+  --id <case-id>      Case id to write (default: captured-<runId>)
+  --out <path>        Output file (default: evals/cases/<id>.json)
+  --runs-dir <dir>    Runs directory (default: .pi/runs)
+  --force             Overwrite an existing case file
+  --json              Emit capture result as JSON
+  --config <path>     Suite config used to resolve project root
 
+Exit codes:
+  0  all selected cases passed (or capture wrote a case)
+  1  one or more cases failed grading
+  2  invalid config/schema/unknown case id/runtime setup error / capture failure
+
+Rubric scores are offline and deterministic (0–100 weighted from grader outcomes).
+The LLM judge is advisory only and never changes exit codes.
 Cases live under the suite's casesDir (default: evals/cases) as .json or .jsonl.
 Mock runner mode needs no API keys; use runner=pi for a headless Pi session.
 `);
 }
 
+function resolveCaptureProjectRoot(configPath: string): string {
+  const loaded = loadEvalSuite(configPath);
+  if (loaded.success) return loaded.suite.projectRoot;
+  const parent = dirname(resolve(configPath));
+  if (basename(parent) === ".pi") return dirname(parent);
+  if (existsSync(parent)) return parent;
+  return process.cwd();
+}
+
 export async function runEval(args: string[]): Promise<number> {
-  let options: EvalCliOptions;
+  let parsed: ParsedEvalCli;
   try {
-    options = parseEvalArgs(args);
+    parsed = parseEvalArgs(args);
   } catch (err) {
     console.error(redactSecrets(err instanceof Error ? err.message : String(err)));
     return EVAL_EXIT.setupError;
   }
+
+  if (parsed.mode === "capture") {
+    const options = parsed.options;
+    if (options.help) {
+      printHelp();
+      return EVAL_EXIT.allPassed;
+    }
+    if (!options.runId) {
+      console.error(redactSecrets("capture requires --run <id>"));
+      return EVAL_EXIT.setupError;
+    }
+
+    const projectRoot = resolveCaptureProjectRoot(options.config);
+    const captureOpts: Parameters<typeof captureEvalCase>[0] = {
+      runId: options.runId,
+      projectRoot,
+      force: options.force,
+    };
+    if (options.caseId !== undefined) captureOpts.caseId = options.caseId;
+    if (options.outPath !== undefined) captureOpts.outPath = options.outPath;
+    if (options.runsDir !== undefined) captureOpts.runsDir = options.runsDir;
+
+    const result = captureEvalCase(captureOpts);
+    if (!result.ok) {
+      console.error(redactSecrets(result.error));
+      return EVAL_EXIT.setupError;
+    }
+
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            casePath: result.casePath,
+            case: result.evalCase,
+            run: result.run,
+          },
+          null,
+          2
+        )
+      );
+    } else {
+      console.log(
+        redactSecrets(
+          `Captured run ${result.run.runId} → ${result.casePath} (case id: ${result.evalCase.id})`
+        )
+      );
+    }
+    return EVAL_EXIT.allPassed;
+  }
+
+  const options = parsed.options;
 
   if (options.help) {
     printHelp();
@@ -152,7 +306,10 @@ export async function runEval(args: string[]): Promise<number> {
     return EVAL_EXIT.setupError;
   }
 
-  const summary = await runEvalSuite(selected.cases, loaded.suite);
+  const llmJudge = isLlmJudgeEnabled(options.llmJudge);
+  const summary = await runEvalSuite(selected.cases, loaded.suite, {
+    llmJudge: { enabled: llmJudge },
+  });
 
   if (options.json) {
     console.log(JSON.stringify(summary, null, 2));

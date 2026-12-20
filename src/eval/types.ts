@@ -7,6 +7,34 @@ import type { HarnessConfig } from "../config/types.js";
 
 export type EvalRunnerKind = "mock" | "pi";
 
+export type EvalGraderType = "command" | "file" | "gitDiff" | "harnessLog";
+
+/** One weighted criterion; match by graderIndex and/or graderType. */
+export interface RubricCriterion {
+  /** Optional id for human/JSON breakdown. */
+  id?: string;
+  /** 0-based index into the case graders array. */
+  graderIndex?: number;
+  /** Apply weight to graders of this type lacking an explicit index weight. */
+  graderType?: EvalGraderType;
+  /** Positive weight. */
+  weight: number;
+}
+
+/**
+ * Offline weighted rubric.
+ * Score is 0–100 = (sum of passed weights / sum of weights) × 100.
+ */
+export interface EvalRubric {
+  /**
+   * Minimum score (0–100) required to pass.
+   * Default: 100 (equal weights ⇒ all graders must pass).
+   */
+  passThreshold?: number;
+  /** Optional per-grader / per-type weights; unlisted graders get weight 1. */
+  criteria?: RubricCriterion[];
+}
+
 export interface EvalSuiteConfig {
   $schema?: string;
   /** Directory of JSON/JSONL case files relative to project root. Default: evals/cases */
@@ -17,6 +45,8 @@ export interface EvalSuiteConfig {
   defaultTimeoutMs?: number;
   /** Default runner when a case omits runner. Default: mock */
   defaultRunner?: EvalRunnerKind;
+  /** Default rubric for cases that omit rubric (case fields override). */
+  defaultRubric?: EvalRubric;
 }
 
 export interface EvalSuiteConfigResolved {
@@ -24,6 +54,7 @@ export interface EvalSuiteConfigResolved {
   baseRef: string;
   defaultTimeoutMs: number;
   defaultRunner: EvalRunnerKind;
+  defaultRubric?: EvalRubric;
   /** Absolute path to the suite config file. */
   configPath: string;
   /** Project root (dirname of config's parent when config is `.pi/evals.json`). */
@@ -112,12 +143,54 @@ export interface EvalCase {
   /** Scripted actions for runner=mock. */
   actions?: MockAction[];
   graders: EvalGrader[];
+  /** Optional case-level weighted rubric (overrides suite defaultRubric). */
+  rubric?: EvalRubric;
 }
 
 export interface GraderResult {
   graderType: EvalGrader["type"];
   passed: boolean;
   reason: string;
+}
+
+/** Per-criterion contribution in a weighted rubric breakdown (score scale 0–100). */
+export interface RubricCriterionResult {
+  id?: string;
+  graderIndex: number;
+  graderType: EvalGraderType;
+  weight: number;
+  passed: boolean;
+  /** Points contributed toward the 0–100 score (0 if failed). */
+  contribution: number;
+}
+
+/**
+ * Deterministic offline weighted score.
+ * `score` is normalized to 0–100.
+ */
+export interface RubricScore {
+  /** Weighted score in [0, 100]. */
+  score: number;
+  /** Always 100 (documents the normalized scale). */
+  maxScore: 100;
+  passThreshold: number;
+  passed: boolean;
+  totalWeight: number;
+  earnedWeight: number;
+  criteria: RubricCriterionResult[];
+}
+
+/** Opt-in advisory LLM judge result; never affects exit codes. */
+export interface LlmJudgeAdvisory {
+  enabled: true;
+  /** Advisory score 0–100 when the judge returned a parseable response. */
+  score?: number;
+  /** Secret-redacted rationale. */
+  rationale?: string;
+  model?: string;
+  /** Secret-redacted error when the judge failed (timeout, malformed, transport). */
+  error?: string;
+  durationMs?: number;
 }
 
 export interface CaseRunArtifacts {
@@ -144,6 +217,10 @@ export interface CaseResult {
   error?: string;
   durationMs: number;
   graders: GraderResult[];
+  /** Present whenever graders ran; offline weighted score (0–100). */
+  rubric?: RubricScore;
+  /** Present only when the advisory LLM judge was opted in. */
+  llmJudge?: LlmJudgeAdvisory;
   artifacts: CaseRunArtifacts;
 }
 
@@ -152,6 +229,8 @@ export interface EvalSummary {
   passed: number;
   failed: number;
   total: number;
+  /** Whether the advisory LLM judge was requested for this suite run. */
+  llmJudgeEnabled?: boolean;
   cases: CaseResult[];
 }
 

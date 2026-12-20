@@ -28,10 +28,59 @@
       "type": "string",
       "enum": ["mock", "pi"],
       "description": "Default runner when a case omits runner. mock = offline scripted actions; pi = headless Pi session"
+    },
+    "defaultRubric": {
+      "$ref": "#/definitions/rubric",
+      "description": "Default weighted rubric applied to cases that omit rubric (case rubric fields override)"
     }
   },
   "additionalProperties": false,
   "definitions": {
+    "rubricCriterion": {
+      "type": "object",
+      "required": ["weight"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional criterion id for report breakdown"
+        },
+        "graderIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0-based index into the case graders array"
+        },
+        "graderType": {
+          "type": "string",
+          "enum": ["command", "file", "gitDiff", "harnessLog"],
+          "description": "Apply this weight to every grader of this type that has no explicit graderIndex weight"
+        },
+        "weight": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Positive weight for the matched grader(s)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rubric": {
+      "type": "object",
+      "description": "Offline weighted rubric. Score is 0–100 = (sum of passed weights / sum of weights) × 100. No network calls.",
+      "properties": {
+        "passThreshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Minimum score (0–100) required to pass. Default: 100 (equivalent to all graders passing under equal weights)"
+        },
+        "criteria": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/rubricCriterion" },
+          "description": "Optional per-grader or per-grader-type weights. Unlisted graders default to weight 1."
+        }
+      },
+      "additionalProperties": false
+    },
     "harnessOverrides": {
       "type": "object",
       "description": "Partial harness.json overlay written into the case worktree. secret-scan, protected-paths defaults, and trust policy cannot be disabled or bypassed.",
@@ -249,6 +298,10 @@
           "type": "array",
           "minItems": 1,
           "items": { "$ref": "#/definitions/grader" }
+        },
+        "rubric": {
+          "$ref": "#/definitions/rubric",
+          "description": "Optional case-level weighted rubric (overrides suite defaultRubric fields)"
         }
       },
       "additionalProperties": false
