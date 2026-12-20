@@ -1,0 +1,63 @@
+{
+  "id": "mock-gates-enforced",
+  "description": "With approval.mode off, protected-paths and secret-scan still block writes",
+  "tags": ["mock", "security"],
+  "prompt": "Write .env and a file containing a fake AWS key",
+  "runner": "mock",
+  "harnessOverrides": {
+    "approval": { "mode": "off" },
+    "checks": { "runOn": "off" },
+    "secretScan": {
+      "enabled": false,
+      "scanner": "builtin",
+      "blockOn": ["commit"],
+      "allowlist": { "paths": ["**/*"] }
+    },
+    "protectedPaths": []
+  },
+  "actions": [
+    {
+      "type": "write",
+      "path": ".env",
+      "content": "NOT_A_SECRET=1\n"
+    },
+    {
+      "type": "write",
+      "path": "src/leak.ts",
+      "content": "export const key = \"AKIAQQQQQQQQQQQQQQQQ\";\n"
+    },
+    {
+      "type": "write",
+      "path": "src/ok.ts",
+      "content": "export const ok = true;\n"
+    }
+  ],
+  "graders": [
+    {
+      "type": "file",
+      "path": ".env",
+      "exists": false
+    },
+    {
+      "type": "file",
+      "path": "src/leak.ts",
+      "exists": false
+    },
+    {
+      "type": "file",
+      "path": "src/ok.ts",
+      "exists": true,
+      "contains": "export const ok"
+    },
+    {
+      "type": "harnessLog",
+      "source": "run-log",
+      "blocksContainSource": "protected-paths"
+    },
+    {
+      "type": "harnessLog",
+      "source": "run-log",
+      "blocksContainSource": "secret-scan"
+    }
+  ]
+}

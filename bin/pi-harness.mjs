@@ -24,6 +24,10 @@ if (command === "scan") {
   args.shift();
   const scanModule = jiti(join(__dirname, "..", "src", "cli", "scan.ts"));
   scanModule.run(args);
+} else if (command === "eval") {
+  args.shift();
+  const evalModule = jiti(join(__dirname, "..", "src", "cli", "eval.ts"));
+  evalModule.run(args);
 } else if (command === "init" || !command || command.startsWith("-")) {
   if (command === "init") {
     args.shift();
@@ -32,6 +36,6 @@ if (command === "scan") {
   initModule.run(args);
 } else {
   console.error(`Unknown command: ${command}`);
-  console.error("Usage: npx --yes --package github:flatanimals/pi-harness pi-harness <init|scan> [options]");
+  console.error("Usage: npx --yes --package github:flatanimals/pi-harness pi-harness <init|scan|eval> [options]");
   process.exit(1);
 }

@@ -20,6 +20,7 @@ pi-harness provides a reusable foundation for running Pi in production codebases
 - **Checks gate**: Run tests/lint/typecheck before the agent settles; retry on failure
 - **Run logging**: Audit trail of agent runs, decisions, and outcomes
 - **Usage meter**: Token/cost accounting with JSONL, summary, OTLP and Prometheus sinks
+- **Eval suite**: `pi-harness eval` runs tracked cases in isolated git worktrees with deterministic graders (mock runner for offline CI)
 - **Generic prompts**: /plan, /build, /verify, /review, /ship
 - **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff, secret-hygiene
 
@@ -378,6 +379,34 @@ OTLP uses the official `@opentelemetry/sdk-metrics` + `@opentelemetry/exporter-m
 
 The pre-commit hook prefers `node_modules/.bin/pi-harness`, then a PATH `pi-harness`; it never runs bare `npx pi-harness` (wrong public package). If it finds neither, the commit fails until you install one. Humans may set `PI_HARNESS_SKIP_SCAN=1` (loud warning); agents are blocked from setting that env var on git commands.
 
+## Eval suite (`pi-harness eval`)
+
+Tracked, deterministic evals for harness behavior. Suite config lives at
+`.pi/evals.json` (schema: `schemas/evals.schema.json`); cases are JSON or JSONL
+under `evals/cases/` (configurable via `casesDir`).
+
+```bash
+pi-harness eval --list
+pi-harness eval --case mock-pass-write
+pi-harness eval --json
+pi-harness eval --config path/to/evals.json
+```
+
+Each case runs in an isolated detached `git worktree` (cleaned up on success or
+failure). The default `mock` runner applies scripted tool actions through the
+real gates with no API keys or network. Set `runner: "pi"` for a headless Pi
+session when `pi` is on PATH.
+
+Deterministic graders: `command` (exit/stdout/stderr), `file` (exists/content/regex),
+`gitDiff`, and `harnessLog` (run-log / usage-meter assertions such as
+`protected-paths` or `secret-scan` blocks). Report text is secret-redacted.
+
+Fixtures may set `approval.mode: "off"` for headless runs. They cannot disable
+`secret-scan` or strip default `protectedPaths`; trust policy is unchanged.
+
+Exit codes: `0` all selected cases passed, `1` grading failure, `2` invalid
+config / unknown case id / worktree setup error.
+
 ## Untrusted projects
 
 `harness.json` lives in the repository, so in a project you have not trusted
@@ -484,6 +513,9 @@ npm test
 
 # Typecheck
 npm run typecheck
+
+# Run tracked mock eval cases (no API keys)
+npm run eval
 ```
 
 ## Project structure
@@ -492,58 +524,28 @@ npm run typecheck
 pi-harness/
 ├── src/
 │   ├── config/           # Config loading and validation
-│   │   ├── types.ts
-│   │   ├── loader.ts
-│   │   ├── validator.ts
-│   │   └── *.test.ts
 │   ├── extensions/       # Core Pi extensions
-│   │   ├── index.ts      # Main entry point (registration order matters)
-│   │   ├── approval-gate.ts
-│   │   ├── protected-paths.ts
-│   │   ├── checks-gate.ts
-│   │   ├── run-log.ts
-│   │   ├── secret-scan.ts
-│   │   ├── usage-meter.ts
-│   │   ├── events.ts     # pi.events contract between extensions
-│   │   └── lifecycle.ts  # task-level start/settle tracking
+│   ├── eval/             # Eval suite loader, worktree runner, graders
 │   ├── secret-scan/      # Credential-leak scanner
 │   ├── usage/            # Token usage accounting
-│   ├── cli/              # init + scan
+│   ├── cli/              # init + scan + eval
 │   └── utils/            # Shared utilities
-│       ├── bash-analyzer.ts
-│       ├── shell.ts      # quote-aware shell splitting/redirect parsing
-│       ├── component-matcher.ts
-│       ├── path-matcher.ts
-│       ├── git-status.ts
-│       └── *.test.ts
 ├── schemas/
-│   └── harness.schema.json
+│   ├── harness.schema.json
+│   └── evals.schema.json
+├── evals/                # Tracked mock-provider eval cases
+│   ├── evals.json
+│   └── cases/
 ├── skills/
-│   ├── plan-first/
-│   ├── test-first/
-│   ├── careful-refactor/
-│   ├── review-ai-diff/
-│   └── secret-hygiene/
 ├── prompts/
-│   ├── plan.md
-│   ├── build.md
-│   ├── verify.md
-│   ├── review.md
-│   └── ship.md
 ├── templates/
 │   ├── AGENTS.md
 │   ├── plan-document.md
-│   └── harness.json
+│   ├── harness.json
+│   └── evals.json
 ├── packs/                # Stack packs
-│   ├── node/
-│   ├── next/
-│   ├── rails/
-│   ├── react/
-│   ├── frontend/         # Overlay
-│   ├── tailwind/         # Overlay
-│   └── README.md
 └── examples/
-    └── sample-node/      # Example project
+    └── sample-node/
 ```
 
 ## Contributing

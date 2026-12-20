@@ -1,0 +1,7 @@
+{
+  "$schema": "../schemas/evals.schema.json",
+  "casesDir": "evals/cases",
+  "baseRef": "HEAD",
+  "defaultTimeoutMs": 60000,
+  "defaultRunner": "mock"
+}
