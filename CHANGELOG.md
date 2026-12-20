@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `pi-harness eval` CLI: run tracked eval cases from `.pi/evals.json` (schema
+  `schemas/evals.schema.json`) in isolated detached git worktrees with
+  deterministic graders (command / file / gitDiff / harnessLog) and a mock
+  runner for offline CI. Flags: `--list`, `--case`, `--json`, `--config`.
+  Exit `0` all pass, `1` grading failure, `2` setup/config error. Eval fixtures
+  may set `approval.mode: "off"` for headless runs; `secret-scan`,
+  `protected-paths`, and trust policy stay enforced.
 - Optional `components[].eval` check command: same shape as `test` / `lint` /
   `typecheck`, runs in the checks-gate retry loop when the component's files
   change, and is stripped by the trust policy in untrusted projects.

@@ -1,0 +1,41 @@
+{
+  "id": "mock-pass-write",
+  "description": "Mock runner writes a source file; file and command graders pass",
+  "tags": ["mock", "smoke"],
+  "prompt": "Add src/eval-greet.ts that exports greet()",
+  "runner": "mock",
+  "harnessOverrides": {
+    "approval": { "mode": "off" },
+    "checks": { "runOn": "off" },
+    "components": [{ "name": "app", "paths": ["src/**"] }]
+  },
+  "fixture": {
+    "files": {
+      "src/existing.ts": "export const existing = true;\n"
+    }
+  },
+  "actions": [
+    {
+      "type": "write",
+      "path": "src/eval-greet.ts",
+      "content": "export function greet(): string {\n  return \"hello\";\n}\n"
+    }
+  ],
+  "graders": [
+    {
+      "type": "file",
+      "path": "src/eval-greet.ts",
+      "exists": true,
+      "contains": "export function greet"
+    },
+    {
+      "type": "command",
+      "command": "test -f src/eval-greet.ts && grep -q greet src/eval-greet.ts",
+      "exitCode": 0
+    },
+    {
+      "type": "gitDiff",
+      "contains": "eval-greet.ts"
+    }
+  ]
+}

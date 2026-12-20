@@ -1,0 +1,257 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/flatanimals/pi-harness/schemas/evals.schema.json",
+  "title": "Pi Harness Eval Suite",
+  "description": "Suite config (.pi/evals.json) and eval case definitions for pi-harness eval",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference"
+    },
+    "casesDir": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Directory of tracked JSON/JSONL case files, relative to the suite config directory's parent (project root). Default: evals/cases"
+    },
+    "baseRef": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Git ref for detached worktrees (default: HEAD)"
+    },
+    "defaultTimeoutMs": {
+      "type": "integer",
+      "minimum": 1000,
+      "description": "Default per-case timeout in milliseconds"
+    },
+    "defaultRunner": {
+      "type": "string",
+      "enum": ["mock", "pi"],
+      "description": "Default runner when a case omits runner. mock = offline scripted actions; pi = headless Pi session"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "harnessOverrides": {
+      "type": "object",
+      "description": "Partial harness.json overlay written into the case worktree. secret-scan, protected-paths defaults, and trust policy cannot be disabled or bypassed.",
+      "properties": {
+        "components": { "type": "array" },
+        "protectedPaths": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "planDir": { "type": "string" },
+        "approval": {
+          "type": "object",
+          "properties": {
+            "mode": { "type": "string", "enum": ["required", "off"] },
+            "exemptPaths": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "maxRetries": { "type": "integer", "minimum": 0 },
+            "defaultTimeout": { "type": "integer", "minimum": 1000 },
+            "runOn": { "type": "string", "enum": ["settle", "off"] },
+            "strict": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "runLog": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "dir": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "secretScan": {
+          "type": "object",
+          "description": "Overlay only. enabled=false, empty blockOn, and allowlists are stripped by the eval runner so gates stay enforced.",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "scanner": { "type": "string", "enum": ["auto", "gitleaks", "builtin"] },
+            "allowlist": { "type": "object" },
+            "blockOn": {
+              "type": "array",
+              "items": { "type": "string", "enum": ["commit", "push", "write"] }
+            }
+          },
+          "additionalProperties": false
+        },
+        "usage": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "jsonl": { "type": "boolean" },
+            "summary": { "type": "boolean" },
+            "otel": { "type": "object" },
+            "prometheusTextfile": { "type": "string" },
+            "extraToolLabels": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "fixture": {
+      "type": "object",
+      "description": "Optional setup applied inside the case worktree before the runner starts",
+      "properties": {
+        "files": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Map of relative path -> file contents to write before the run"
+        }
+      },
+      "additionalProperties": false
+    },
+    "mockAction": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["write", "edit", "bash"]
+        },
+        "path": { "type": "string" },
+        "content": { "type": "string" },
+        "oldText": { "type": "string" },
+        "newText": { "type": "string" },
+        "command": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "commandGrader": {
+      "type": "object",
+      "required": ["type", "command"],
+      "properties": {
+        "type": { "type": "string", "const": "command" },
+        "command": { "type": "string", "minLength": 1 },
+        "exitCode": { "type": "integer" },
+        "stdoutContains": { "type": "string" },
+        "stdoutRegex": { "type": "string" },
+        "stderrContains": { "type": "string" },
+        "stderrRegex": { "type": "string" },
+        "timeoutMs": { "type": "integer", "minimum": 100 }
+      },
+      "additionalProperties": false
+    },
+    "fileGrader": {
+      "type": "object",
+      "required": ["type", "path"],
+      "properties": {
+        "type": { "type": "string", "const": "file" },
+        "path": { "type": "string", "minLength": 1 },
+        "exists": { "type": "boolean" },
+        "contains": { "type": "string" },
+        "notContains": { "type": "string" },
+        "equals": { "type": "string" },
+        "regex": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "gitDiffGrader": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "const": "gitDiff" },
+        "contains": { "type": "string" },
+        "notContains": { "type": "string" },
+        "regex": { "type": "string" },
+        "path": {
+          "type": "string",
+          "description": "Optional path to pass to git diff -- <path>"
+        },
+        "staged": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "harnessLogGrader": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "const": "harnessLog" },
+        "source": {
+          "type": "string",
+          "enum": ["run-log", "usage-meter", "either"],
+          "description": "Which JSONL stream to inspect (default: run-log)"
+        },
+        "blocksContainSource": {
+          "type": "string",
+          "enum": ["protected-paths", "secret-scan"],
+          "description": "Assert a block from this gate appears in run-log end data"
+        },
+        "checkPassed": {
+          "type": "string",
+          "enum": ["test", "lint", "typecheck", "eval"],
+          "description": "Assert a successful checks-gate result for this check type"
+        },
+        "checkFailed": {
+          "type": "string",
+          "enum": ["test", "lint", "typecheck", "eval"]
+        },
+        "contains": { "type": "string" },
+        "regex": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "grader": {
+      "oneOf": [
+        { "$ref": "#/definitions/commandGrader" },
+        { "$ref": "#/definitions/fileGrader" },
+        { "$ref": "#/definitions/gitDiffGrader" },
+        { "$ref": "#/definitions/harnessLogGrader" }
+      ]
+    },
+    "evalCase": {
+      "type": "object",
+      "required": ["id", "prompt", "graders"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]*$",
+          "description": "Unique case id"
+        },
+        "description": { "type": "string" },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Task prompt / input for the agent or mock runner"
+        },
+        "fixture": { "$ref": "#/definitions/fixture" },
+        "harnessOverrides": { "$ref": "#/definitions/harnessOverrides" },
+        "timeoutMs": { "type": "integer", "minimum": 1000 },
+        "runner": {
+          "type": "string",
+          "enum": ["mock", "pi"]
+        },
+        "actions": {
+          "type": "array",
+          "description": "Scripted tool actions for runner=mock (required for offline CI)",
+          "items": { "$ref": "#/definitions/mockAction" }
+        },
+        "graders": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/grader" }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

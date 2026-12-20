@@ -44,6 +44,7 @@
     "templates",
     "schemas",
     "packs",
+    "evals",
     "CHANGELOG.md"
   ],
   "pi": {
@@ -62,6 +63,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
+    "eval": "node ./bin/pi-harness.mjs eval --config evals/evals.json",
     "e2e": "npx tsx e2e/run-e2e.ts",
     "e2e:init": "npx tsx e2e/run-init-e2e.ts",
     "e2e:approval": "npx tsx e2e/run-approval-e2e.ts",

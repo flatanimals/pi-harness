@@ -1,0 +1,7 @@
+{
+  "$schema": "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/evals.schema.json",
+  "casesDir": "evals/cases",
+  "baseRef": "HEAD",
+  "defaultTimeoutMs": 120000,
+  "defaultRunner": "mock"
+}
