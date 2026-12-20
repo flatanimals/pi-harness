@@ -14,6 +14,10 @@ describe("validateSuiteConfig", () => {
       baseRef: "HEAD",
       defaultTimeoutMs: 60000,
       defaultRunner: "mock",
+      defaultRubric: {
+        passThreshold: 80,
+        criteria: [{ graderType: "file", weight: 2 }],
+      },
     });
     expect(result.valid).toBe(true);
   });
@@ -80,5 +84,45 @@ describe("validateEvalCase", () => {
   it("rejects unknown top-level case properties", () => {
     const result = validateEvalCase({ ...base, extra: 1 });
     expect(result.valid).toBe(false);
+  });
+
+  it("accepts an optional weighted rubric on a case", () => {
+    const result = validateEvalCase({
+      ...base,
+      rubric: {
+        passThreshold: 70,
+        criteria: [
+          { graderIndex: 0, weight: 2, id: "primary" },
+          { graderType: "command", weight: 1.5 },
+        ],
+      },
+    });
+    expect(result.valid).toBe(true);
+  });
+
+  it("rejects non-positive rubric weights", () => {
+    const result = validateEvalCase({
+      ...base,
+      rubric: { criteria: [{ graderIndex: 0, weight: 0 }] },
+    });
+    expect(result.valid).toBe(false);
+  });
+
+  it("keeps Slice 2 cases valid without rubric fields", () => {
+    expect(
+      validateEvalCase({
+        id: "mock-pass-write",
+        description: "legacy",
+        tags: ["mock"],
+        prompt: "p",
+        runner: "mock",
+        actions: [{ type: "write", path: "a.ts", content: "x" }],
+        graders: [
+          { type: "file", path: "a.ts", exists: true },
+          { type: "command", command: "true", exitCode: 0 },
+          { type: "gitDiff", contains: "a.ts" },
+        ],
+      }).valid
+    ).toBe(true);
   });
 });

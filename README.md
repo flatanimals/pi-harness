@@ -20,7 +20,7 @@ pi-harness provides a reusable foundation for running Pi in production codebases
 - **Checks gate**: Run tests/lint/typecheck before the agent settles; retry on failure
 - **Run logging**: Audit trail of agent runs, decisions, and outcomes
 - **Usage meter**: Token/cost accounting with JSONL, summary, OTLP and Prometheus sinks
-- **Eval suite**: `pi-harness eval` runs tracked cases in isolated git worktrees with deterministic graders (mock runner for offline CI)
+- **Eval suite**: `pi-harness eval` runs tracked cases in isolated git worktrees with weighted offline rubrics, optional advisory LLM judge, and `eval capture --run` (mock runner for offline CI)
 - **Generic prompts**: /plan, /build, /verify, /review, /ship
 - **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff, secret-hygiene
 
@@ -390,6 +390,8 @@ pi-harness eval --list
 pi-harness eval --case mock-pass-write
 pi-harness eval --json
 pi-harness eval --config path/to/evals.json
+pi-harness eval --llm-judge
+pi-harness eval capture --run <runId>
 ```
 
 Each case runs in an isolated detached `git worktree` (cleaned up on success or
@@ -401,11 +403,45 @@ Deterministic graders: `command` (exit/stdout/stderr), `file` (exists/content/re
 `gitDiff`, and `harnessLog` (run-log / usage-meter assertions such as
 `protected-paths` or `secret-scan` blocks). Report text is secret-redacted.
 
+### Weighted rubric (offline)
+
+Optional `rubric` on a case (or `defaultRubric` in the suite) assigns per-grader
+or per-grader-type weights and an optional `passThreshold` (0–100). The score is
+deterministic and offline:
+
+`score = (sum of weights for passed graders / sum of all weights) × 100`
+
+Unlisted graders default to weight `1`. With no rubric (or threshold `100` and
+equal weights), pass/fail matches “all graders passed”. Rubric breakdown appears
+in human and `--json` output. Exit codes stay `0` / `1` / `2` as below.
+
+### Advisory LLM judge (opt-in)
+
+Disabled by default. Enable with `--llm-judge` or `EVAL_LLM_JUDGE=1` /
+`PI_HARNESS_EVAL_LLM_JUDGE=1`. Configure endpoint via `EVAL_LLM_JUDGE_URL` (and
+optional `EVAL_LLM_JUDGE_API_KEY` / `EVAL_LLM_JUDGE_MODEL`). The judge is
+**advisory only**: it records a redacted score/rationale in the report and never
+overrides deterministic pass/fail or exit codes. Uses built-in `fetch` (no extra
+runtime deps); tests inject a mock transport.
+
+### Capture a run into a case
+
+```bash
+pi-harness eval capture --run <runId> [--id <case-id>] [--out <path>] [--runs-dir <dir>] [--force] [--json]
+```
+
+Looks up correlated run-log (`.pi/runs/<YYYYMMDD>.jsonl`) and usage-meter
+(`.pi/runs/<YYYYMMDD>.usage.jsonl`) records by shared `runId`, redacts secrets,
+and writes a schema-valid starter case under `evals/cases/` (or `--out`) with
+graders derived from changed files, blocks, and checks. Exit `2` if the run is
+missing or the target file exists (unless `--force`).
+
 Fixtures may set `approval.mode: "off"` for headless runs. They cannot disable
 `secret-scan` or strip default `protectedPaths`; trust policy is unchanged.
 
-Exit codes: `0` all selected cases passed, `1` grading failure, `2` invalid
-config / unknown case id / worktree setup error.
+Exit codes: `0` all selected cases passed (or capture succeeded), `1` grading
+failure, `2` invalid config / unknown case id / worktree setup error / capture
+failure.
 
 ## Untrusted projects
 

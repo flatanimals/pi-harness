@@ -59,7 +59,7 @@ function applySuiteDefaults(
   configPath: string
 ): EvalSuiteConfigResolved {
   const projectRoot = resolveProjectRoot(configPath);
-  return {
+  const resolved: EvalSuiteConfigResolved = {
     casesDir: raw.casesDir ?? DEFAULT_CASES_DIR,
     baseRef: raw.baseRef ?? DEFAULT_BASE_REF,
     defaultTimeoutMs: raw.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -67,6 +67,10 @@ function applySuiteDefaults(
     configPath: resolve(configPath),
     projectRoot,
   };
+  if (raw.defaultRubric !== undefined) {
+    resolved.defaultRubric = raw.defaultRubric;
+  }
+  return resolved;
 }
 
 function parseJsonlCases(raw: string, source: string): { cases: unknown[]; error?: string } {

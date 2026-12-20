@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Offline weighted rubric scoring for eval cases: optional `rubric` /
+  suite `defaultRubric` with per-grader or per-type weights and
+  `passThreshold` (score 0–100). Breakdown in human and `--json` output;
+  exit codes unchanged.
+- Opt-in advisory LLM judge (`--llm-judge` or `EVAL_LLM_JUDGE=1` /
+  `PI_HARNESS_EVAL_LLM_JUDGE=1`): records redacted advisory score/rationale
+  only; never overrides deterministic pass/fail. Pluggable `fetch` transport
+  (no new runtime deps).
+- `pi-harness eval capture --run <id>`: synthesize a schema-valid eval case
+  from correlated run-log + usage-meter JSONL (secret-redacted); exit `2` on
+  missing run or existing file unless `--force`.
 - `pi-harness eval` CLI: run tracked eval cases from `.pi/evals.json` (schema
   `schemas/evals.schema.json`) in isolated detached git worktrees with
   deterministic graders (command / file / gitDiff / harnessLog) and a mock
