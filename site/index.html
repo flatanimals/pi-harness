@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'sha256-omEuIarh0Oum2i2UU8db+07i898gMDKEapq/MB103BE='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>pi-harness: guardrails and stack packs for the Pi coding agent</title>
-<meta name="description" content="A config-driven harness for the Pi coding agent: approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.">
+<meta name="description" content="A config-driven harness for the Pi coding agent: approval and secret-scan gates, usage metering, eval suites, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
@@ -21,6 +21,7 @@
       <ul>
         <li><a href="#what">What it is</a></li>
         <li><a href="#features">Features</a></li>
+        <li><a href="#eval">Eval</a></li>
         <li><a href="#packs">Stack packs</a></li>
         <li><a href="#quickstart">Quickstart</a></li>
       </ul>
@@ -33,10 +34,10 @@
   <section class="hero" id="top" aria-labelledby="title">
     <div class="wrap">
       <h1 id="title">pi-harness</h1>
-      <p class="tagline">A config-driven harness for the <a href="https://github.com/earendil-works/pi">Pi coding agent</a>: approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.</p>
+      <p class="tagline">A config-driven harness for the <a href="https://github.com/earendil-works/pi">Pi coding agent</a>: approval and secret-scan gates, usage metering, eval suites, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.</p>
       <p class="status">
-        <span class="status-version">v0.2.0</span>
-        <span>New: React pack, frontend and Tailwind overlays, and opt-in strict checks. <a href="https://github.com/flatanimals/pi-harness/releases/tag/v0.2.0">Release notes →</a></span>
+        <span class="status-version">v0.3.0</span>
+        <span>New: eval-driven workflows — <code>pi-harness eval</code>, correlated run logs, weighted rubrics, and multi-model benchmarking. <a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog →</a></span>
         <span class="status-note">Pre-1.0: APIs may change.</span>
       </p>
       <div class="actions">
@@ -122,15 +123,15 @@
         </li>
         <li class="card">
           <h3>Checks gate</h3>
-          <p>Runs test, lint and typecheck for the components the agent changed before it settles, and sends failures back for a retry. Opt-in strict mode (<code>"strict": true</code> or <code>init --strict</code>) makes lint warnings fail the gate.</p>
+          <p>Runs test, lint, typecheck and optional <code>eval</code> for the components the agent changed before it settles, and sends failures back for a retry. Opt-in strict mode (<code>"strict": true</code> or <code>init --strict</code>) makes lint warnings fail the gate. In untrusted projects, check commands (including <code>eval</code>) are stripped.</p>
         </li>
         <li class="card">
           <h3>Run logging</h3>
-          <p>An audit trail of agent runs as JSONL, one file per day. Each task records changed files, approval decisions, blocks and check results, passed through secret redaction.</p>
+          <p>An audit trail of agent runs as JSONL, one file per day. Each task records changed files, approval decisions, blocks and check results, passed through secret redaction. Shares <code>runId</code> / <code>sessionId</code> (and <code>model</code> / <code>provider</code> when known) with the usage meter so outcomes join to token/cost usage.</p>
         </li>
         <li class="card">
           <h3>Usage meter</h3>
-          <p>Token and cost accounting with JSONL, an end-of-session summary, OTLP and Prometheus sinks. Metric labels are cardinality-bounded.</p>
+          <p>Token and cost accounting with JSONL, an end-of-session summary, OTLP and Prometheus sinks. Metric labels are cardinality-bounded. Correlated <code>runId</code> / <code>sessionId</code> fields match the run log for joinable task cost.</p>
         </li>
         <li class="card">
           <h3>Generic prompts</h3>
@@ -153,6 +154,61 @@
           </ul>
         </li>
       </ul>
+    </div>
+  </section>
+
+  <section id="eval" aria-labelledby="eval-title">
+    <div class="wrap">
+      <span class="eyebrow">Eval</span>
+      <h2 id="eval-title">Eval-driven workflows</h2>
+      <p class="lede">Tracked, deterministic evals for harness behavior. Suite config lives at <code>.pi/evals.json</code> (schema: <code>schemas/evals.schema.json</code>); cases are JSON or JSONL under <code>evals/cases/</code>.</p>
+
+      <ul class="grid">
+        <li class="card">
+          <h3><code>pi-harness eval</code></h3>
+          <p>Runs selected cases in isolated detached git worktrees (always cleaned up). Default <code>mock</code> runner applies scripted tool actions through the real gates with no API keys. Flags: <code>--list</code>, <code>--case</code>, <code>--json</code>, <code>--config</code>, <code>--models</code> / <code>--model</code>, <code>--concurrency</code>, <code>--trials</code>, <code>--llm-judge</code>.</p>
+          <p>Exit codes: <code>0</code> all pass, <code>1</code> grading failure, <code>2</code> setup/config error.</p>
+        </li>
+        <li class="card">
+          <h3>Deterministic graders</h3>
+          <p>Report text is secret-redacted. Graders: <code>command</code> (exit/stdout/stderr), <code>file</code> (exists/content/regex), <code>gitDiff</code>, and <code>harnessLog</code> (run-log / usage-meter assertions such as <code>protected-paths</code> or <code>secret-scan</code> blocks).</p>
+        </li>
+        <li class="card">
+          <h3>Security invariants</h3>
+          <p>Fixtures may set <code>approval.mode: "off"</code> for headless runs. They cannot disable <code>secret-scan</code> or strip default <code>protectedPaths</code>; trust policy is unchanged.</p>
+        </li>
+        <li class="card">
+          <h3>Weighted rubrics</h3>
+          <p>Optional case <code>rubric</code> or suite <code>defaultRubric</code> with per-grader or per-type weights and <code>passThreshold</code> (score 0–100). Scoring is offline and deterministic; breakdown appears in human and <code>--json</code> output. Exit codes stay unchanged.</p>
+        </li>
+        <li class="card">
+          <h3>Advisory LLM judge</h3>
+          <p>Opt-in via <code>--llm-judge</code> or <code>EVAL_LLM_JUDGE=1</code> / <code>PI_HARNESS_EVAL_LLM_JUDGE=1</code>. Records a redacted score/rationale only; never overrides deterministic pass/fail. Uses built-in <code>fetch</code> (no extra runtime deps).</p>
+        </li>
+        <li class="card">
+          <h3>Multi-model benchmarks</h3>
+          <p>Compare models with <code>--models</code> / <code>--model</code>, bounded <code>--concurrency</code>, and <code>--trials</code> (suite defaults in <code>.pi/evals.json</code>). Human output includes a comparison table (pass rate, mean rubric, tokens/cost, duration); <code>--json</code> adds <code>comparison</code> aggregates. Mock runner emits deterministic synthetic usage for offline head-to-head runs.</p>
+        </li>
+        <li class="card">
+          <h3><code>eval capture</code></h3>
+          <p><code>pi-harness eval capture --run &lt;id&gt;</code> synthesizes a schema-valid starter case from correlated run-log and usage-meter JSONL (secret-redacted). Exit <code>2</code> on a missing run or existing file unless <code>--force</code>.</p>
+        </li>
+        <li class="card">
+          <h3><code>components[].eval</code></h3>
+          <p>Optional check command in <code>harness.json</code>, same shape as <code>test</code> / <code>lint</code> / <code>typecheck</code>. Runs in the checks-gate retry loop when the component's files change, and is stripped by the trust policy in untrusted projects.</p>
+        </li>
+      </ul>
+
+      <div class="code" data-label="eval commands">
+<pre tabindex="0"><code>pi-harness eval --list
+pi-harness eval --case mock-pass-write
+pi-harness eval --json
+pi-harness eval --config path/to/evals.json
+pi-harness eval --llm-judge
+pi-harness eval --models model-a,model-b --concurrency 4 --trials 3
+pi-harness eval capture --run &lt;runId&gt;</code></pre>
+      </div>
+      <p class="note">Full details, env vars and capture flags are in the <a href="https://github.com/flatanimals/pi-harness#eval-suite-pi-harness-eval">README eval section</a>.</p>
     </div>
   </section>
 

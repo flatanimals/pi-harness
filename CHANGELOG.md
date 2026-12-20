@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
 ### Added
 
 - Multi-model / parallel worktree benchmarking for `pi-harness eval`:
@@ -40,6 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shared `runId` / `sessionId` (and `model` / `provider` when known) across
   run-log and usage-meter JSONL so task outcomes can be joined to token/cost
   usage.
+- GitHub Pages overview site (`site/`): static HTML/CSS docs for gates, stack
+  packs, overlays, and the GitHub-source quickstart, with a Pages deploy
+  workflow.
+
+### Changed
+
+- CI: Actions `checkout` / `setup-node` bumped to `@v7` (Node 24 Actions
+  runtime). Main job runs on Node 24; CLI smoke job on Node 22 (replacing
+  EOL Node 20). Mock eval suite (`npm run eval`) runs on every CI build.
 
 ## [0.2.0] - 2026-12-10
 
@@ -130,6 +141,7 @@ install from GitHub source. The CLI command is `pi-harness`.
 - The untrusted-project secret-scan test used a low-entropy fake key that gitleaks ignores, so it
   failed on any machine with gitleaks installed.
 
-[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/flatanimals/pi-harness/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/flatanimals/pi-harness/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/flatanimals/pi-harness/releases/tag/v0.1.0
