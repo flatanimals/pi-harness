@@ -11,12 +11,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
 
       - name: Install dependencies
@@ -30,6 +30,9 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Eval (mock suite)
+        run: npm run eval
 
       - name: Validate pack configs
         run: |
@@ -48,23 +51,23 @@ jobs:
       - name: Secret-scan + usage e2e
         run: npm run e2e:secret-usage
 
-  cli-node20:
+  cli-node22:
     runs-on: ubuntu-latest
-    name: CLI on Node 20
+    name: CLI on Node 22
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Test CLI bin on Node 20
+      - name: Test CLI bin on Node 22
         run: |
           set -e
           tmpdir=$(mktemp -d)
@@ -104,5 +107,5 @@ jobs:
             console.log('✓ harness.json has', config.components.length, 'component(s)');
           "
           
-          echo "✓ CLI works on Node 20"
+          echo "✓ CLI works on Node 22"
           rm -rf "$tmpdir"
