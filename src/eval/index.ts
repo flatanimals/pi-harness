@@ -3,6 +3,8 @@ export * from "./validator.js";
 export * from "./loader.js";
 export * from "./security.js";
 export * from "./worktree.js";
+export * from "./scheduler.js";
+export * from "./compare.js";
 export * from "./runner.js";
 export * from "./mock-session.js";
 export * from "./pi-runner.js";

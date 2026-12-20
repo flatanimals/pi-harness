@@ -12,6 +12,8 @@ const DEFAULT_CASES_DIR = "evals/cases";
 const DEFAULT_BASE_REF = "HEAD";
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_RUNNER = "mock" as const;
+const DEFAULT_CONCURRENCY = 1;
+const DEFAULT_TRIALS = 1;
 
 export interface LoadSuiteResult {
   success: true;
@@ -64,6 +66,9 @@ function applySuiteDefaults(
     baseRef: raw.baseRef ?? DEFAULT_BASE_REF,
     defaultTimeoutMs: raw.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS,
     defaultRunner: raw.defaultRunner ?? DEFAULT_RUNNER,
+    models: raw.models ? [...raw.models] : [],
+    concurrency: raw.concurrency ?? DEFAULT_CONCURRENCY,
+    trials: raw.trials ?? DEFAULT_TRIALS,
     configPath: resolve(configPath),
     projectRoot,
   };
@@ -71,6 +76,48 @@ function applySuiteDefaults(
     resolved.defaultRubric = raw.defaultRubric;
   }
   return resolved;
+}
+
+/** Parse `--models` / `--model` values: repeatable flags and comma-separated lists. */
+export function parseModelArgs(values: string[]): string[] {
+  const models: string[] = [];
+  for (const value of values) {
+    for (const part of value.split(",")) {
+      const model = part.trim();
+      if (model) models.push(model);
+    }
+  }
+  return models;
+}
+
+/**
+ * Resolve models / concurrency / trials from CLI overrides and suite defaults.
+ * CLI values win when provided; invalid values throw (caller maps to exit 2).
+ */
+export function resolveBenchmarkOptions(options: {
+  suite: EvalSuiteConfigResolved;
+  models?: string[];
+  concurrency?: number;
+  trials?: number;
+}): { models: string[]; concurrency: number; trials: number } {
+  const models =
+    options.models !== undefined ? options.models : options.suite.models;
+  const concurrency =
+    options.concurrency !== undefined ? options.concurrency : options.suite.concurrency;
+  const trials = options.trials !== undefined ? options.trials : options.suite.trials;
+
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new Error(`--concurrency must be a positive integer (got ${concurrency})`);
+  }
+  if (!Number.isInteger(trials) || trials < 1) {
+    throw new Error(`--trials must be a positive integer (got ${trials})`);
+  }
+  for (const m of models) {
+    if (!m || m.trim().length === 0) {
+      throw new Error("model names must be non-empty strings");
+    }
+  }
+  return { models: [...models], concurrency, trials };
 }
 
 function parseJsonlCases(raw: string, source: string): { cases: unknown[]; error?: string } {

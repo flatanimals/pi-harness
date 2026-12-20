@@ -54,6 +54,9 @@ describe("eval runner integration", () => {
       baseRef: "HEAD",
       defaultTimeoutMs: 30000,
       defaultRunner: "mock",
+      models: [],
+      concurrency: 1,
+      trials: 1,
       configPath: join(root, ".pi", "evals.json"),
       projectRoot: root,
     };

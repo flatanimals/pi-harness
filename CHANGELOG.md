@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Multi-model / parallel worktree benchmarking for `pi-harness eval`:
+  `--models` / `--model`, `--concurrency`, `--trials` (plus optional suite
+  defaults in `.pi/evals.json`). Bounded-concurrency isolated worktrees,
+  side-by-side comparison table (pass rate, mean rubric, tokens/cost,
+  duration), and `comparison` aggregates in `--json`. Mock runner accepts
+  the target model and emits deterministic synthetic usage for offline
+  head-to-head runs.
 - Offline weighted rubric scoring for eval cases: optional `rubric` /
   suite `defaultRubric` with per-grader or per-type weights and
   `passThreshold` (score 0–100). Breakdown in human and `--json` output;

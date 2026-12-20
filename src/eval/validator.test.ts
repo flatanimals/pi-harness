@@ -18,6 +18,9 @@ describe("validateSuiteConfig", () => {
         passThreshold: 80,
         criteria: [{ graderType: "file", weight: 2 }],
       },
+      models: ["mock-a", "mock-b"],
+      concurrency: 2,
+      trials: 3,
     });
     expect(result.valid).toBe(true);
   });
@@ -31,6 +34,21 @@ describe("validateSuiteConfig", () => {
   it("rejects invalid defaultRunner", () => {
     const result = validateSuiteConfig({ defaultRunner: "live" });
     expect(result.valid).toBe(false);
+  });
+
+  it("rejects concurrency / trials below 1", () => {
+    expect(validateSuiteConfig({ concurrency: 0 }).valid).toBe(false);
+    expect(validateSuiteConfig({ trials: 0 }).valid).toBe(false);
+  });
+
+  it("keeps Slice 2–3 suite configs valid without Slice 4 fields", () => {
+    expect(
+      validateSuiteConfig({
+        casesDir: "evals/cases",
+        defaultRunner: "mock",
+        defaultRubric: { passThreshold: 100 },
+      }).valid
+    ).toBe(true);
   });
 });
 

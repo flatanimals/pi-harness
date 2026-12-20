@@ -32,6 +32,22 @@
     "defaultRubric": {
       "$ref": "#/definitions/rubric",
       "description": "Default weighted rubric applied to cases that omit rubric (case rubric fields override)"
+    },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Optional suite-level models for head-to-head benchmarking. Overridden by --models / --model CLI flags."
+    },
+    "concurrency": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Max parallel (case, model, trial) runs in isolated worktrees. Default: 1 (sequential)."
+    },
+    "trials": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Repeat each (case, model) pair this many times and aggregate metrics. Default: 1."
     }
   },
   "additionalProperties": false,
