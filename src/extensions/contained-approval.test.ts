@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -198,6 +198,57 @@ describe("contained approval with hard gates", () => {
     expect(publish).toEqual(
       expect.objectContaining({ block: true, reason: expect.stringContaining("ref-guard") })
     );
+  });
+
+  it("blocks contained write and edit that escape the worktree", async () => {
+    const { emit, worktree } = await startWorktree("gateescape");
+    writeFileSync(join(root, "primary.txt"), "secret\n");
+    symlinkSync(root, join(worktree.path, "outlink"));
+
+    const absWrite = await emit("tool_call", {
+      toolName: "write",
+      toolCallId: "e1",
+      input: { path: join(root, "primary.txt"), content: "pwn\n" },
+    });
+    expect(absWrite).toEqual(expect.objectContaining({ block: true }));
+
+    const relWrite = await emit("tool_call", {
+      toolName: "write",
+      toolCallId: "e2",
+      input: { path: "../outside.txt", content: "pwn\n" },
+    });
+    expect(relWrite).toEqual(expect.objectContaining({ block: true }));
+
+    const linkEdit = await emit("tool_call", {
+      toolName: "edit",
+      toolCallId: "e3",
+      input: { path: "outlink/primary.txt", edits: [] },
+    });
+    expect(linkEdit).toEqual(expect.objectContaining({ block: true }));
+
+    const nested = await emit("tool_call", {
+      toolName: "write",
+      toolCallId: "e4",
+      input: { path: "src/nested/new.ts", content: "export {};\n" },
+    });
+    expect(nested).toBeUndefined();
+  });
+
+  it("blocks contained git writes that target the primary checkout", async () => {
+    const { emit } = await startWorktree("gategit");
+    const add = await emit("tool_call", {
+      toolName: "bash",
+      toolCallId: "g1",
+      input: { command: `git -C ${root} add tracked.txt` },
+    });
+    expect(add).toEqual(expect.objectContaining({ block: true }));
+
+    const commit = await emit("tool_call", {
+      toolName: "bash",
+      toolCallId: "g2",
+      input: { command: `git -C ${root} commit -m pwn` },
+    });
+    expect(commit).toEqual(expect.objectContaining({ block: true }));
   });
 
   it("allows git commit on the contained branch", async () => {

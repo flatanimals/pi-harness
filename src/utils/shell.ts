@@ -492,9 +492,50 @@ export function unwrapCommand(name: string, args: string[]): Unwrapped | null {
     }
     case "eval":
       return { kind: "script", script: args.join(" ") };
+    case "npx":
+    case "pnpx":
+    case "bunx":
+      return unwrapPackageRunner(args);
     default:
       return null;
   }
+}
+
+const PACKAGE_RUNNER_FLAGS_WITH_VALUE = new Set([
+  "-p",
+  "--package",
+  "-c",
+  "--call",
+  "--shell",
+  "--node-options",
+  "--userconfig",
+  "--cache",
+]);
+
+/**
+ * Unwrap `npx` / `pnpx` / `bunx` so gates see the inner command
+ * (`npx -y npm publish` → `npm publish`).
+ */
+function unwrapPackageRunner(args: string[]): Unwrapped {
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i]!;
+    if (a === "--") {
+      i += 1;
+      break;
+    }
+    if (!a.startsWith("-") || a === "-") break;
+    if (a.startsWith("--package=") || a.startsWith("--call=")) {
+      i += 1;
+      continue;
+    }
+    if (PACKAGE_RUNNER_FLAGS_WITH_VALUE.has(a)) {
+      i += 2;
+      continue;
+    }
+    i += 1;
+  }
+  return { kind: "tokens", tokens: args.slice(i) };
 }
 
 /** Skip leading options (and the values of options listed in `withValue`). */

@@ -4,7 +4,8 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isPathInsideRoot } from "../utils/path-matcher.js";
 import { clearConfigCache } from "../config/loader.js";
 import type { HarnessConfig } from "../config/types.js";
 import { runWithIsolatedTaskIdentity } from "../extensions/lifecycle.js";
@@ -69,7 +70,13 @@ function writeHarnessConfig(worktreePath: string, config: HarnessConfig): void {
 function applyFixtureFiles(worktreePath: string, files: Record<string, string> | undefined): void {
   if (!files) return;
   for (const [rel, content] of Object.entries(files)) {
+    if (!rel || isAbsolute(rel) || !isPathInsideRoot(rel, worktreePath, worktreePath)) {
+      throw new Error(`eval fixture path escapes the worktree: ${rel}`);
+    }
     const abs = resolve(worktreePath, rel);
+    if (!isPathInsideRoot(abs, worktreePath, worktreePath)) {
+      throw new Error(`eval fixture path escapes the worktree: ${rel}`);
+    }
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, content, "utf-8");
   }

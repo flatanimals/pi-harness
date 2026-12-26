@@ -22,7 +22,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { getEffectiveConfig } from "./effective-config.js";
-import { isPathExempt } from "../utils/path-matcher.js";
+import { isPathExempt, isPathInsideRoot } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
 import { parseRedirects, splitCommands } from "../utils/shell.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
@@ -167,6 +167,8 @@ export default function approvalGate(pi: ExtensionAPI): void {
           allowedCommands: config.containment.allowedCommands,
           isCheckCommand: (candidate) => isConfiguredCheckCommand(candidate, config),
           allowBranchPush: isPushEnabled(config.handoff.pushBranch),
+          cwd: ctx.cwd,
+          worktreeRoot: ctx.cwd,
         });
         if (decision.allow) {
           report(event.toolCallId, "bash", command, "contained");
@@ -217,15 +219,24 @@ export default function approvalGate(pi: ExtensionAPI): void {
 
     const path = String((event.input as { path?: unknown }).path ?? "");
 
-    if (isPathExempt(path, config.approval.exemptPaths, ctx.cwd)) {
-      return undefined;
-    }
-
     if (containedMode) {
       if (!activation?.active) {
         return failClosedContained(event.toolCallId, event.toolName, path, ctx);
       }
+      if (!isPathInsideRoot(path, ctx.cwd, ctx.cwd)) {
+        return failClosedContained(
+          event.toolCallId,
+          event.toolName,
+          path,
+          ctx,
+          `Approval gate: contained mode blocked ${event.toolName} outside the worktree (${path}).`
+        );
+      }
       report(event.toolCallId, event.toolName, path, "contained");
+      return undefined;
+    }
+
+    if (isPathExempt(path, config.approval.exemptPaths, ctx.cwd)) {
       return undefined;
     }
 

@@ -14,6 +14,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { findConfigPath, getDefaultConfig, loadConfig } from "../config/loader.js";
+import { loadCliConfig } from "../config/cli-trust.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
 import { checkPiOnPath, runPiSession } from "../eval/pi-runner.js";
 import { generateRunId } from "../extensions/lifecycle.js";
@@ -356,14 +357,17 @@ export function launcherBudgetSnapshot(
   return snapshot;
 }
 
-function loadRunConfig(cwd: string): { ok: true; config: HarnessConfigWithDefaults } | { ok: false; error: string } {
-  if (!findConfigPath(cwd)) return { ok: true, config: getDefaultConfig() };
+function loadRunConfig(
+  cwd: string
+): { ok: true; config: HarnessConfigWithDefaults; trusted: boolean; ignored: string[] } | { ok: false; error: string } {
+  if (!findConfigPath(cwd)) return { ok: true, config: getDefaultConfig(), trusted: true, ignored: [] };
   const loaded = loadConfig(cwd);
   if (!loaded.success) {
     const details = (loaded.details ?? []).map((d) => `${d.path}: ${d.message}`).join("; ");
     return { ok: false, error: details ? `${loaded.error} (${details})` : loaded.error };
   }
-  return { ok: true, config: loaded.config };
+  const effective = loadCliConfig(cwd);
+  return { ok: true, config: effective.config, trusted: effective.trusted, ignored: effective.ignored };
 }
 
 function validateHandoffSetup(
@@ -453,6 +457,11 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     return RUN_EXIT.setupError;
   }
   const config = loadedConfig.config;
+  if (!loadedConfig.trusted && loadedConfig.ignored.length > 0) {
+    error(
+      `pi-harness: this project is not trusted, so harness.json settings that would weaken the gates were ignored: ${loadedConfig.ignored.join(", ")}. Trust the project to apply them.`
+    );
+  }
   const handoffSetupError = validateHandoffSetup(cwd, config);
   if (handoffSetupError) {
     error(redactSecrets(handoffSetupError));

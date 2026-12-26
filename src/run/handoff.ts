@@ -217,22 +217,12 @@ export interface EvaluateHandoffOptions {
   approvalReason?: string;
 }
 
-function reusableChecks(
-  cwd: string,
-  fingerprint: string,
-  previous: HandoffReport | null | undefined,
-  logDir: string
-): { results: HandoffCheckRecord[]; reused: boolean } | null {
+function reusableChecks(fingerprint: string): { results: HandoffCheckRecord[]; reused: boolean } | null {
+  // Only in-process checks-gate results are authoritative. Worktree handoff
+  // JSON and run-log files are agent-writable and must not prove checks passed.
   const last = getLastChecksPass();
   if (last && last.fingerprint === fingerprint) {
     return { results: toCheckRecords(last.results), reused: true };
-  }
-  if (previous && previous.fingerprint === fingerprint) {
-    return { results: previous.checksRan, reused: true };
-  }
-  const fromLog = readCheckResultsFromRunLog(cwd, logDir);
-  if (fromLog.length > 0 && previous && previous.fingerprint === fingerprint) {
-    return { results: fromLog, reused: true };
   }
   return null;
 }
@@ -325,7 +315,7 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
   }
 
   if (config.handoff.requireChecks) {
-    const reused = reusableChecks(cwd, fingerprint, options.previous, config.runLog.dir);
+    const reused = reusableChecks(fingerprint);
     if (reused) {
       report.checksRan = reused.results;
       report.checksReused = reused.reused;

@@ -79,7 +79,7 @@
           </tbody>
         </table>
       </div>
-      <p>A task is one prompt, including retries and checks-gate continuations until the agent settles. Protected-path and secret-scan blocks run before the approval prompt. Default protected paths are <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, and <code>harness.json</code>. Session gates freeze the loaded config for the duration of a run, so a later on-disk edit to <code>harness.json</code> does not change the active session.</p>
+      <p>A task is one prompt, including retries and checks-gate continuations until the agent settles. Protected-path and secret-scan blocks run before the approval prompt. Default protected paths are <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, <code>harness.json</code>, and <code>.pi/runs/</code>. Session gates freeze the loaded config for the duration of a run, so a later on-disk edit to <code>harness.json</code> does not change the active session.</p>
       <p>When contained mode is active, ordinary <code>write</code> / <code>edit</code> calls pass. Hard gates still hold. Mutating bash is best-effort: read-only commands, configured checks, <code>containment.allowedCommands</code>, and <code>git add</code> / <code>git commit</code> on the contained worktree pass. Destructive or unrecognized mutators stay blocked unless allowlisted. Push of <code>agent/&lt;runId&gt;</code> stays opt-in.</p>
       <p><code>PI_HARNESS_CONTAINED=1</code> is metadata, not proof. Forging it on the primary checkout still fails closed. Untrusted projects reset <code>"contained"</code> to <code>"required"</code>.</p>
       <p>Headless sessions also load ref-guard unless a trusted project sets <code>refGuard.enabled: false</code>. It blocks pushes and switches targeting <code>containment.protectedRefs</code> (default <code>main</code>, <code>master</code>, <code>release/*</code>), plus merge and publish. Interactive TUI/RPC sessions are unaffected. <code>PI_HARNESS_CONTAINED</code> is not required for this fence.</p>
@@ -121,7 +121,7 @@ git log agent/&lt;runId&gt;</code></pre>
       </div>
 
       <h2 id="artifacts">Inspecting run artifacts</h2>
-      <p>The launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> in the directory where you invoked <code>pi-harness run</code> (default <code>.pi/runs</code>). Status is one of <code>ready</code>, <code>blocked-at-handoff</code>, <code>budget-exceeded</code>, <code>dirty-worktree</code>, or <code>approval-blocked</code>. The launcher copies the session budget snapshot and always fills <code>budgetSnapshot.resolved</code> from the caps it stamped for that run.</p>
+      <p>The launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> in the directory where you invoked <code>pi-harness run</code> (default <code>.pi/runs</code>). That file is for inspection; the launcher re-runs checks and does not treat a worktree handoff JSON as proof that checks passed. Status is one of <code>ready</code>, <code>blocked-at-handoff</code>, <code>budget-exceeded</code>, <code>dirty-worktree</code>, or <code>approval-blocked</code>. The launcher copies the session budget snapshot and always fills <code>budgetSnapshot.resolved</code> from the caps it stamped for that run.</p>
       <div class="table-wrap">
         <table class="ref-table">
           <caption>Handoff report fields</caption>

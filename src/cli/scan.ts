@@ -9,7 +9,7 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { getConfig } from "../config/loader.js";
+import { loadCliConfig } from "../config/cli-trust.js";
 import {
   scanDiff,
   scanContent,
@@ -70,37 +70,43 @@ Findings print file, line, and rule id only — never secret values.
 `);
 }
 
-export async function runScan(args: string[]): Promise<void> {
+export async function scanCli(args: string[]): Promise<number> {
   const options = parseArgs(args);
-  const config = getConfig(options.dir);
+  const { config, trusted, ignored } = loadCliConfig(options.dir);
+  if (!trusted && ignored.length > 0) {
+    console.error(
+      `pi-harness: this project is not trusted, so harness.json settings that would weaken the gates were ignored: ${ignored.join(", ")}. Trust the project to apply them.`
+    );
+  }
 
   const mode = config.secretScan?.scanner ?? "auto";
   const allowlist = config.secretScan?.allowlist;
   const opts = allowlist ? { allowlist } : undefined;
 
+  const previousCwd = process.cwd();
   process.chdir(options.dir);
 
   try {
     if (options.file) {
       if (!existsSync(options.file)) {
         console.error(redactSecrets(`File not found: ${options.file}`));
-        process.exit(1);
+        return 1;
       }
       const content = readFileSync(options.file, "utf-8");
       const { findings, scanner } = await scanContent(options.file, content, mode, opts);
       if (findings.length > 0) {
         console.error(redactSecrets(formatFindingsBlock(findings, `file ${options.file}`)));
         console.error(`(scanner: ${scanner})`);
-        process.exit(1);
+        return 1;
       }
       console.log(`clean (scanner: ${scanner})`);
-      process.exit(0);
+      return 0;
     }
 
     const diff = options.push ? getUnpushedDiff(options.dir) : getStagedDiff(options.dir);
     if (!diff.trim()) {
       console.log("clean (empty diff)");
-      process.exit(0);
+      return 0;
     }
 
     const { findings, scanner } = await scanDiff(diff, mode, opts);
@@ -108,14 +114,20 @@ export async function runScan(args: string[]): Promise<void> {
       const ctx = options.push ? "push (unpushed commits)" : "commit (staged diff)";
       console.error(redactSecrets(formatFindingsBlock(findings, ctx)));
       console.error(`(scanner: ${scanner})`);
-      process.exit(1);
+      return 1;
     }
     console.log(`clean (scanner: ${scanner})`);
-    process.exit(0);
+    return 0;
   } catch (err) {
     console.error(redactSecrets(`scan error: ${err instanceof Error ? err.message : String(err)}`));
-    process.exit(1);
+    return 1;
+  } finally {
+    process.chdir(previousCwd);
   }
+}
+
+export async function runScan(args: string[]): Promise<void> {
+  process.exit(await scanCli(args));
 }
 
 export function run(args: string[]): void {

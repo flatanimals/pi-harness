@@ -10,6 +10,7 @@
  * This is a conservative best-effort defense, not a security boundary.
  */
 
+import { readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { pathMatchesPattern } from "./path-matcher.js";
 import {
@@ -345,6 +346,8 @@ function classify(input: string[]): SegmentAnalysis {
   switch (name) {
     case "git":
       return classifyGit(args);
+    case "dd":
+      return mutating("mutating command: dd", extractDdOutputPaths(args));
     case "find":
       return classifyFind(args);
     case "curl":
@@ -671,6 +674,18 @@ function extractPaths(args: string[]): string[] {
   return unique(args.filter(looksLikePath).map(normalizePath));
 }
 
+/** `dd of=<path>` / `of=<quoted>` write targets. */
+function extractDdOutputPaths(args: string[]): string[] {
+  const paths: string[] = [];
+  for (const arg of args) {
+    if (arg.startsWith("of=")) {
+      const value = arg.slice(3).replace(/^["']|["']$/g, "");
+      if (value) paths.push(normalizePath(value));
+    }
+  }
+  return unique([...paths, ...extractPaths(args.filter((a) => !a.startsWith("if=") && !a.startsWith("of=")))]);
+}
+
 function looksLikePath(s: string): boolean {
   const cleaned = s.replace(/^["']|["']$/g, "");
 
@@ -714,4 +729,132 @@ export function pathReferencedInCommand(command: string, protectedPattern: strin
   // Only parsed path arguments count. A substring match on the raw command
   // would block e.g. `git add .gitignore` for the protected path `.git/`.
   return analysis.referencedPaths.some((refPath) => pathMatchesPattern(refPath, protectedPattern, cwd));
+}
+
+const PATCH_APPLY_GIT_SUBS = new Set(["apply", "am"]);
+
+function gitSubcommand(args: string[]): string | null {
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i]!;
+    if (a === "-C" || a === "-c" || a === "--git-dir" || a === "--work-tree" || a === "--namespace" || a === "--config-env" || a === "--exec-path") {
+      i += 2;
+      continue;
+    }
+    if (a.startsWith("-")) {
+      i += 1;
+      continue;
+    }
+    return a;
+  }
+  return null;
+}
+
+function stdinRedirectTargets(segment: string): string[] {
+  const targets: string[] = [];
+  const re = /(?:^|[\s;|&])<(?!<)\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(segment))) {
+    const value = match[1] ?? match[2] ?? match[3];
+    if (value) targets.push(value);
+  }
+  return targets;
+}
+
+function collectSimpleCommands(command: string): Array<{ name: string; args: string[]; segment: string }> {
+  const found: Array<{ name: string; args: string[]; segment: string }> = [];
+  const visitScript = (script: string): void => {
+    const { outer, inner } = extractSubstitutions(stripHeredocBodies(script));
+    for (const segment of splitCommands(outer)) {
+      const parsed = parseRedirects(segment);
+      const tokens = stripEnvAssignments(stripShellKeywords(tokenize(parsed.command)));
+      if (tokens.length === 0) continue;
+      const name = commandName(tokens[0]!);
+      const args = tokens.slice(1);
+      const wrapped = unwrapCommand(name, args);
+      if (wrapped?.kind === "tokens") {
+        if (wrapped.tokens.length === 0) continue;
+        found.push({
+          name: commandName(wrapped.tokens[0]!),
+          args: wrapped.tokens.slice(1),
+          segment,
+        });
+        continue;
+      }
+      if (wrapped?.kind === "script") {
+        visitScript(wrapped.script);
+        continue;
+      }
+      found.push({ name, args, segment });
+    }
+    for (const sub of inner) visitScript(sub);
+  };
+  visitScript(command);
+  return found;
+}
+
+function patchFilesFromCommand(name: string, args: string[], segment: string): string[] | null {
+  if (name === "patch") {
+    const files = [
+      ...positionals(args, ["-p", "-d", "-D", "-o", "-r", "-B", "-z", "--directory", "--output", "--reject-file"]),
+      ...stdinRedirectTargets(segment),
+    ];
+    return files;
+  }
+  if (name === "git") {
+    const sub = gitSubcommand(args);
+    if (!sub || !PATCH_APPLY_GIT_SUBS.has(sub)) return null;
+    const subIndex = args.indexOf(sub);
+    const rest = subIndex >= 0 ? args.slice(subIndex + 1) : [];
+    return [...positionals(rest, ["--directory", "-p", "--exclude", "--include", "--whitespace"]), ...stdinRedirectTargets(segment)];
+  }
+  return null;
+}
+
+function parsePatchTargets(contents: string): string[] {
+  const targets: string[] = [];
+  for (const line of contents.split(/\r?\n/)) {
+    const unified = line.match(/^(?:---|\+\+\+)\s+(?:[ab]\/)?(.+?)(?:\t.*)?$/);
+    if (unified?.[1] && unified[1] !== "/dev/null") {
+      targets.push(unified[1].replace(/^["']|["']$/g, ""));
+      continue;
+    }
+    const diffGit = line.match(/^diff --git a\/(.+) b\/(.+)$/);
+    if (diffGit) {
+      targets.push(diffGit[1]!, diffGit[2]!);
+    }
+  }
+  return unique(targets);
+}
+
+/**
+ * True when `command` applies a patch whose targets cannot be proven safe
+ * against `protectedPaths`. Unreadable or missing patch files fail closed.
+ */
+export function patchApplyBlocked(
+  command: string,
+  protectedPaths: string[],
+  cwd: string = process.cwd()
+): boolean {
+  if (protectedPaths.length === 0) return false;
+  for (const cmd of collectSimpleCommands(command)) {
+    const files = patchFilesFromCommand(cmd.name, cmd.args, cmd.segment);
+    if (files === null) continue;
+    if (files.length === 0) return true;
+    for (const file of files) {
+      const abs = file.startsWith("/") ? file : `${cwd}/${file}`;
+      let contents: string;
+      try {
+        contents = readFileSync(abs, "utf-8");
+      } catch {
+        return true;
+      }
+      const targets = parsePatchTargets(contents);
+      if (targets.length === 0) return true;
+      if (targets.some((target) => protectedPaths.some((pattern) => pathMatchesPattern(target, pattern, cwd)))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

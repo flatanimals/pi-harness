@@ -128,7 +128,7 @@ npx --yes --package github:flatanimals/pi-harness pi-harness init</code></pre>
       <p>The hook prefers <code>node_modules/.bin/pi-harness</code>, then a PATH <code>pi-harness</code>. It never runs bare <code>npx pi-harness</code>. If neither binary is found, init still succeeds but warns that every commit will fail until one is installed. Humans may set <code>PI_HARNESS_SKIP_SCAN=1</code>; agents are blocked from setting that variable on git commands.</p>
 
       <h2 id="scan">pi-harness scan</h2>
-      <p>Hard gate used by the pre-commit hook (<code>pi-harness scan --staged</code>). Findings print file, line, and rule id only, never secret values.</p>
+      <p>Hard gate used by the pre-commit hook (<code>pi-harness scan --staged</code>). Findings print file, line, and rule id only, never secret values. Scan applies the untrusted-project trust policy, so a hostile <code>secretScan.allowlist</code> cannot skip findings.</p>
       <div class="code" data-label="scan usage">
         <div class="code-bar"><span class="code-label">scan usage</span></div>
 <pre tabindex="0"><code>pi-harness scan --staged

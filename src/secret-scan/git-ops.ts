@@ -8,6 +8,8 @@
  * commit messages.
  */
 
+import { spawnSync } from "node:child_process";
+import { isAbsolute, resolve } from "node:path";
 import {
   commandName,
   extractSubstitutions,
@@ -19,6 +21,7 @@ import {
   tokenize,
   unwrapCommand,
 } from "../utils/shell.js";
+import { canonicalPath } from "../utils/path-matcher.js";
 
 export interface GitOpAnalysis {
   isCommit: boolean;
@@ -89,16 +92,23 @@ export function analyzeGitOps(command: string): GitOpAnalysis {
       }
     }
 
-    visitCommand(stripEnvAssignments(tokens));
+    visitCommand(tokens);
   };
 
   const visitCommand = (tokens: string[]): void => {
     if (tokens.length === 0) return;
-    const name = commandName(tokens[0]!);
-    const args = tokens.slice(1);
+    const envTargeting: GitTargeting = {};
+    applyGitEnvAssignments(tokens, envTargeting);
+    const stripped = stripEnvAssignments(tokens);
+    if (stripped.length === 0) return;
+    const name = commandName(stripped[0]!);
+    const args = stripped.slice(1);
 
     const wrapped = unwrapCommand(name, args);
-    if (wrapped?.kind === "tokens") return visitCommand(stripEnvAssignments(wrapped.tokens));
+    if (wrapped?.kind === "tokens") {
+      applyGitEnvAssignments(args, envTargeting);
+      return visitCommand(wrapped.tokens);
+    }
     if (wrapped?.kind === "script") return visitScript(wrapped.script);
     if (name !== "git") return;
 
@@ -137,15 +147,56 @@ export function analyzeGitOps(command: string): GitOpAnalysis {
   return result;
 }
 
+export interface GitTargeting {
+  /** `-C` / `-C=` directory override. */
+  cwdOverride?: string;
+  gitDir?: string;
+  workTree?: string;
+  envGitDir?: string;
+  envWorkTree?: string;
+}
+
 /**
- * Split git argv into global `-c` config values, the subcommand, and the rest.
+ * Split git argv into global `-c` config values, the subcommand, the rest,
+ * and any `-C` / `--git-dir` / `--work-tree` targeting overrides.
  * Only known *global* options are skipped, never commit/push options.
  */
-function parseGit(args: string[]): { sub: string | null; globals: string[]; rest: string[] } {
+function parseGit(args: string[]): {
+  sub: string | null;
+  globals: string[];
+  rest: string[];
+  targeting: GitTargeting;
+} {
   const globals: string[] = [];
+  const targeting: GitTargeting = {};
   let i = 0;
   while (i < args.length) {
     const a = args[i]!;
+    if (a === "-C" || a === "--git-dir" || a === "--work-tree") {
+      const value = args[i + 1];
+      if (value !== undefined) {
+        if (a === "-C") targeting.cwdOverride = value;
+        else if (a === "--git-dir") targeting.gitDir = value;
+        else targeting.workTree = value;
+      }
+      i += 2;
+      continue;
+    }
+    if (a.startsWith("-C") && a.length > 2) {
+      targeting.cwdOverride = a.slice(2).replace(/^=/, "");
+      i += 1;
+      continue;
+    }
+    if (a.startsWith("--git-dir=")) {
+      targeting.gitDir = a.slice("--git-dir=".length);
+      i += 1;
+      continue;
+    }
+    if (a.startsWith("--work-tree=")) {
+      targeting.workTree = a.slice("--work-tree=".length);
+      i += 1;
+      continue;
+    }
     if (GIT_GLOBALS_WITH_VALUE.has(a)) {
       if (a === "-c" && args[i + 1] !== undefined) globals.push(args[i + 1]!);
       i += 2;
@@ -155,10 +206,17 @@ function parseGit(args: string[]): { sub: string | null; globals: string[]; rest
     } else if (a.startsWith("-")) {
       i += 1;
     } else {
-      return { sub: a, globals, rest: args.slice(i + 1) };
+      return { sub: a, globals, rest: args.slice(i + 1), targeting };
     }
   }
-  return { sub: null, globals, rest: [] };
+  return { sub: null, globals, rest: [], targeting };
+}
+
+function applyGitEnvAssignments(tokens: string[], targeting: GitTargeting): void {
+  for (const token of tokens) {
+    if (token.startsWith("GIT_DIR=")) targeting.envGitDir = token.slice("GIT_DIR=".length);
+    if (token.startsWith("GIT_WORK_TREE=")) targeting.envWorkTree = token.slice("GIT_WORK_TREE=".length);
+  }
 }
 
 /** One git invocation found in a bash command string. */
@@ -166,6 +224,7 @@ export interface GitInvocation {
   sub: string;
   rest: string[];
   globals: string[];
+  targeting: GitTargeting;
 }
 
 /**
@@ -183,22 +242,34 @@ export function collectGitInvocations(command: string): GitInvocation[] {
 
   const visitSegment = (segment: string): void => {
     const tokens = stripShellKeywords(tokenize(parseRedirects(segment).command));
-    visitCommand(stripEnvAssignments(tokens));
+    visitCommand(tokens, {});
   };
 
-  const visitCommand = (tokens: string[]): void => {
+  const visitCommand = (tokens: string[], inherited: GitTargeting): void => {
     if (tokens.length === 0) return;
-    const name = commandName(tokens[0]!);
-    const args = tokens.slice(1);
+    const envTargeting: GitTargeting = { ...inherited };
+    applyGitEnvAssignments(tokens, envTargeting);
+    const stripped = stripEnvAssignments(tokens);
+    if (stripped.length === 0) return;
+    const name = commandName(stripped[0]!);
+    const args = stripped.slice(1);
 
     const wrapped = unwrapCommand(name, args);
-    if (wrapped?.kind === "tokens") return visitCommand(stripEnvAssignments(wrapped.tokens));
+    if (wrapped?.kind === "tokens") {
+      applyGitEnvAssignments(args, envTargeting);
+      return visitCommand(wrapped.tokens, envTargeting);
+    }
     if (wrapped?.kind === "script") return visitScript(wrapped.script);
     if (name !== "git") return;
 
-    const { sub, globals, rest } = parseGit(args);
+    const { sub, globals, rest, targeting } = parseGit(args);
     if (!sub) return;
-    found.push({ sub, rest, globals });
+    found.push({
+      sub,
+      rest,
+      globals,
+      targeting: { ...envTargeting, ...targeting },
+    });
   };
 
   visitScript(command);
@@ -385,6 +456,131 @@ export function analyzePush(rest: string[]): PushAnalysis {
     pushesAllBranches,
     targets,
     usesCurrentBranch: !pushesAllBranches && targets.length === 0,
+  };
+}
+
+const GIT_READ_ONLY_SUBS = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "ls-files",
+  "ls-tree",
+  "ls-remote",
+  "rev-parse",
+  "rev-list",
+  "describe",
+  "blame",
+  "annotate",
+  "grep",
+  "shortlog",
+  "cat-file",
+  "merge-base",
+  "show-ref",
+  "for-each-ref",
+  "name-rev",
+  "whatchanged",
+  "count-objects",
+  "check-ignore",
+  "check-attr",
+  "var",
+  "version",
+  "help",
+  "cherry",
+  "range-diff",
+  "diff-tree",
+  "diff-files",
+  "diff-index",
+  "verify-commit",
+  "verify-tag",
+]);
+
+/** True when this git subcommand can mutate the index, work tree, or refs. */
+export function isGitWriteSubcommand(sub: string, rest: string[] = []): boolean {
+  if (GIT_READ_ONLY_SUBS.has(sub)) return false;
+  if (sub === "stash" && (rest[0] === "list" || rest[0] === "show")) return false;
+  if (sub === "branch" || sub === "tag") {
+    const mutating = rest.some(
+      (a) =>
+        a === "-d" ||
+        a === "-D" ||
+        a === "--delete" ||
+        a === "-m" ||
+        a === "-M" ||
+        a === "--move" ||
+        a === "-f" ||
+        a === "--force" ||
+        (!a.startsWith("-") && a !== "")
+    );
+    return mutating;
+  }
+  return true;
+}
+
+export function gitInvocationHasTargetOverride(targeting: GitTargeting): boolean {
+  return Boolean(
+    targeting.cwdOverride || targeting.gitDir || targeting.workTree || targeting.envGitDir || targeting.envWorkTree
+  );
+}
+
+function resolveMaybeRelative(base: string, value: string): string {
+  return isAbsolute(value) ? value : resolve(base, value);
+}
+
+export interface ResolvedGitRepo {
+  workTree: string;
+  gitDir: string;
+  branch: string | null;
+}
+
+/**
+ * Resolve the work tree, git dir, and HEAD branch a git invocation would use.
+ * Returns null when the target cannot be verified (fail closed).
+ */
+export function resolveGitInvocationRepo(sessionCwd: string, targeting: GitTargeting): ResolvedGitRepo | null {
+  const base = targeting.cwdOverride
+    ? resolveMaybeRelative(sessionCwd, targeting.cwdOverride)
+    : sessionCwd;
+
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const gitDir = targeting.gitDir ?? targeting.envGitDir;
+  const workTree = targeting.workTree ?? targeting.envWorkTree;
+  if (gitDir) env.GIT_DIR = resolveMaybeRelative(base, gitDir);
+  if (workTree) env.GIT_WORK_TREE = resolveMaybeRelative(base, workTree);
+
+  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd: base,
+    env,
+    encoding: "utf-8",
+  });
+  const gitDirRun = spawnSync("git", ["rev-parse", "--absolute-git-dir"], {
+    cwd: base,
+    env,
+    encoding: "utf-8",
+  });
+  if (gitDirRun.status !== 0) return null;
+
+  let resolvedWorkTree: string;
+  if (top.status === 0 && (top.stdout ?? "").trim()) {
+    resolvedWorkTree = canonicalPath((top.stdout ?? "").trim());
+  } else if (workTree) {
+    resolvedWorkTree = canonicalPath(resolveMaybeRelative(base, workTree));
+  } else {
+    return null;
+  }
+
+  const branchRun = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+    cwd: base,
+    env,
+    encoding: "utf-8",
+  });
+  const rawBranch = branchRun.status === 0 ? (branchRun.stdout ?? "").trim() : "";
+  const branch = rawBranch && rawBranch !== "HEAD" ? rawBranch : null;
+
+  return {
+    workTree: resolvedWorkTree,
+    gitDir: canonicalPath((gitDirRun.stdout ?? "").trim()),
+    branch,
   };
 }
 

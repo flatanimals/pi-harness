@@ -126,5 +126,31 @@ describe("protected-paths extension", () => {
       const { call } = setup(repo);
       expect(await call("bash", { command })).toBeUndefined();
     });
+
+    it("blocks git apply, patch, and dd writes against protected paths", async () => {
+      writeFileSync(
+        join(repo, "evil.patch"),
+        ["--- a/.env", "+++ b/.env", "@@ -0,0 +1 @@", "+SECRET=1", ""].join("\n")
+      );
+      writeFileSync(
+        join(repo, "harness.patch"),
+        ["--- a/.pi/harness.json", "+++ b/.pi/harness.json", "@@ -1 +1 @@", "-{}", "+{\"pwn\":true}", ""].join(
+          "\n"
+        )
+      );
+      const { call } = setup(repo);
+      expect(await call("bash", { command: "git apply evil.patch" })).toEqual(
+        expect.objectContaining({ block: true })
+      );
+      expect(await call("bash", { command: "git apply harness.patch" })).toEqual(
+        expect.objectContaining({ block: true })
+      );
+      expect(await call("bash", { command: "patch -p1 < evil.patch" })).toEqual(
+        expect.objectContaining({ block: true })
+      );
+      expect(await call("bash", { command: "dd if=/dev/zero of=.env" })).toEqual(
+        expect.objectContaining({ block: true })
+      );
+    });
   });
 });
