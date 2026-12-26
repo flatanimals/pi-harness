@@ -10,8 +10,15 @@ import { realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { getBudgetSnapshot } from "../extensions/budget-gate.js";
 import { getTaskIdentity } from "../extensions/lifecycle.js";
-import { analyzeGitOps, collectGitInvocations } from "../secret-scan/git-ops.js";
+import {
+  analyzeGitOps,
+  collectGitInvocations,
+  gitInvocationHasTargetOverride,
+  isGitWriteSubcommand,
+  resolveGitInvocationRepo,
+} from "../secret-scan/git-ops.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
+import { canonicalPath, isPathInsideRoot } from "../utils/path-matcher.js";
 import { splitCommands } from "../utils/shell.js";
 import { CONTAINED_BRANCH_PREFIX } from "./worktree.js";
 import type { SessionBudget } from "./budget.js";
@@ -175,6 +182,26 @@ function isGitPush(command: string): boolean {
   return invocations.length > 0 && invocations.every((inv) => inv.sub === "push");
 }
 
+function gitWriteEscapesWorktree(command: string, cwd: string, worktreeRoot: string): string | null {
+  const invocations = collectGitInvocations(command);
+  for (const inv of invocations) {
+    if (!isGitWriteSubcommand(inv.sub, inv.rest)) continue;
+    const resolved = resolveGitInvocationRepo(cwd, inv.targeting);
+    if (!resolved) {
+      return `contained mode blocked git ${inv.sub} (could not verify target repository)`;
+    }
+    const root = canonicalPath(worktreeRoot);
+    const target = canonicalPath(resolved.workTree);
+    if (target !== root && !isPathInsideRoot(target, root, root)) {
+      return `contained mode blocked git ${inv.sub} targeting a repository outside the contained worktree`;
+    }
+    if (gitInvocationHasTargetOverride(inv.targeting) && target !== root) {
+      return `contained mode blocked git ${inv.sub} targeting a repository outside the contained worktree`;
+    }
+  }
+  return null;
+}
+
 /**
  * Best-effort contained-mode bash policy. Not a security boundary.
  * Read-only commands, configured checks, allowlisted patterns, git add/commit,
@@ -187,10 +214,15 @@ export function evaluateContainedBash(
     allowedCommands: string[];
     isCheckCommand: (command: string) => boolean;
     allowBranchPush: boolean;
+    cwd?: string;
+    worktreeRoot?: string;
   }
 ): ContainedBashDecision {
   const trimmed = command.trim();
   if (!trimmed) return { allow: true };
+
+  const cwd = options.cwd ?? process.cwd();
+  const worktreeRoot = options.worktreeRoot ?? cwd;
 
   const gitOps = analyzeGitOps(trimmed);
   if (gitOps.hasHookBypass || gitOps.setsSkipScan) {
@@ -200,15 +232,21 @@ export function evaluateContainedBash(
     };
   }
 
+  const gitEscape = gitWriteEscapesWorktree(trimmed, cwd, worktreeRoot);
+  if (gitEscape) return { allow: false, reason: gitEscape };
+
   if (options.isCheckCommand(trimmed)) return { allow: true };
   if (analyzeBashCommand(trimmed).isReadOnly) return { allow: true };
   if (matchesAllowedCommand(trimmed, options.allowedCommands)) return { allow: true };
 
   const segments = splitCommands(trimmed);
   if (segments.length > 1) {
+    let segmentCwd = cwd;
     for (const segment of segments) {
-      const decision = evaluateContainedBash(segment, options);
+      const decision = evaluateContainedBash(segment, { ...options, cwd: segmentCwd, worktreeRoot });
       if (!decision.allow) return decision;
+      const next = containedCdTarget(segment, segmentCwd);
+      if (next !== null) segmentCwd = next;
     }
     return { allow: true };
   }
@@ -228,6 +266,14 @@ export function evaluateContainedBash(
     allow: false,
     reason: `contained mode blocked mutating bash (${analysis.reason ?? "unrecognized or destructive command"})`,
   };
+}
+
+function containedCdTarget(segment: string, cwd: string): string | null {
+  const tokens = segment.trim().split(/\s+/);
+  if (tokens[0] !== "cd" && tokens[0] !== "pushd") return null;
+  const target = tokens.slice(1).find((t) => !t.startsWith("-"));
+  if (!target || target.startsWith("$") || target.startsWith("~")) return cwd;
+  return canonicalPath(target.startsWith("/") ? target : `${cwd}/${target}`);
 }
 
 export function formatMissingRequirements(missing: ContainmentRequirement[]): string {

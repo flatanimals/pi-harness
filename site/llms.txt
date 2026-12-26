@@ -43,12 +43,13 @@ Unknown top-level command exits `1`.
 
 `$schema`, `components`, `protectedPaths`, `planDir`, `approval`, `checks`, `runLog`, `secretScan`, `usage`, `refGuard`, `containment`, `budget`, `handoff`.
 
-Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `checks.maxRetries` `2`; `checks.defaultTimeout` `300000`; `checks.runOn` `settle`; `checks.strict` `false`; `runLog.dir` `.pi/runs`; `secretScan.scanner` `auto`; default `protectedPaths` `.env`, `.git/`, `node_modules/`, `.pi/harness.json`, `harness.json`; `containment.protectedRefs` `main`, `master`, `release/*`; `handoff.requireChecks` `true`; `handoff.requireEval` `false`; `handoff.pushBranch` `false`. Interactive budgets omitted = unlimited. `pi-harness run` always resolves cost/turns/wall-clock.
+Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `checks.maxRetries` `2`; `checks.defaultTimeout` `300000`; `checks.runOn` `settle`; `checks.strict` `false`; `runLog.dir` `.pi/runs`; `secretScan.scanner` `auto`; default `protectedPaths` `.env`, `.git/`, `node_modules/`, `.pi/harness.json`, `harness.json`, `.pi/runs/`; `containment.protectedRefs` `main`, `master`, `release/*`; `handoff.requireChecks` `true`; `handoff.requireEval` `false`; `handoff.pushBranch` `false`. Interactive budgets omitted = unlimited. `pi-harness run` always resolves cost/turns/wall-clock.
 
 ## Security and trust invariants
 
 - Untrusted projects: `harness.json` may add protections, not remove them. Reset/forced: `approval.mode` → `required` (`contained` and `off` ignored), `approval.exemptPaths` and `planDir` reset to defaults, `secretScan` defaults, check commands stripped, `refGuard.enabled: false` ignored, `containment.blockMerge`/`blockPublish` forced true, `protectedRefs` unioned with defaults, `handoff.requireChecks: false` ignored, `handoff.pushBranch: true` ignored, `runLog.dir` / `usage.otel` / `usage.prometheusTextfile` reset.
-- Default protected paths always apply, including `.pi/harness.json` and `harness.json`. Secret-scan stays on in untrusted projects and evals.
+- Default protected paths always apply, including `.pi/harness.json`, `harness.json`, and `.pi/runs/`. Secret-scan stays on in untrusted projects and evals.
+- `pi-harness run` and `pi-harness scan` apply the untrusted-project trust policy. The launcher re-runs checks and does not treat worktree `.handoff.json` as proof that checks passed.
 - Session gates freeze the loaded config for the duration of a run. On-disk edits to `harness.json` do not change the active session.
 - `approval.mode: "contained"` requires linked worktree, branch `agent/<runId>`, resolved cost/turn/wall-clock budgets, and `hasUI === false`. `PI_HARNESS_CONTAINED` is metadata, not proof.
 - Headless ref-guard blocks protected-ref push/switch, merge, and publish. Interactive sessions unaffected.

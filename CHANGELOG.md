@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Contained sessions refuse `git` writes whose `-C`, `--git-dir`, `--work-tree`,
+  `GIT_DIR`, or `GIT_WORK_TREE` target is outside the contained worktree.
+  Headless ref-guard also blocks redirected `git commit` (`-C`, `--git-dir`,
+  `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`) when the target repository HEAD
+  is a protected ref or cannot be verified, and unwraps `npx` / `pnpx` /
+  `bunx` before matching publish, merge, and push commands.
+- Contained `write` and `edit` are confined to the canonical worktree root,
+  including `../` paths, absolute paths, and symlinks that leave the worktree.
+- `pi-harness run` and `pi-harness scan` apply the same untrusted-project trust
+  policy as session gates. Untrusted `harness.json` cannot enable contained
+  approval, auto-push, repo check commands, or a secret-scan allowlist.
+- Protected-path checks treat `dd of=` as a write target and fail closed on
+  `git apply`, `git am`, and `patch` unless every patch target is proven safe.
+- Eval fixture paths cannot write outside the eval worktree.
+- The launcher does not treat agent-writable `.pi/runs/*.handoff.json` as proof
+  that checks passed. Default protected paths include `.pi/runs/`.
+
 ## [0.4.2] - 2026-12-26
 
 ### Fixed

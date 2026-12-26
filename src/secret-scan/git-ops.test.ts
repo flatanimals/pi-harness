@@ -211,4 +211,14 @@ describe("checkout / switch / push ref parsing", () => {
     expect(found.map((g) => g.sub)).toEqual(["checkout", "push"]);
     expect(found[0]?.rest).toEqual(["main"]);
   });
+
+  it("records -C, --git-dir, --work-tree, and GIT_DIR targeting", () => {
+    expect(collectGitInvocations("git -C /primary add tracked.txt")[0]?.targeting.cwdOverride).toBe("/primary");
+    expect(collectGitInvocations("git --git-dir=/primary/.git --work-tree=/primary commit -m x")[0]?.targeting).toEqual(
+      expect.objectContaining({ gitDir: "/primary/.git", workTree: "/primary" })
+    );
+    expect(collectGitInvocations("GIT_DIR=/primary/.git GIT_WORK_TREE=/primary git commit -m x")[0]?.targeting).toEqual(
+      expect.objectContaining({ envGitDir: "/primary/.git", envWorkTree: "/primary" })
+    );
+  });
 });

@@ -18,7 +18,9 @@ import {
   analyzePush,
   analyzeRefUpdates,
   collectGitInvocations,
+  gitInvocationHasTargetOverride,
   refMatchesProtected,
+  resolveGitInvocationRepo,
 } from "../secret-scan/git-ops.js";
 import {
   commandName,
@@ -182,6 +184,29 @@ export function evaluateRefGuardCommand(
           reason:
             "ref-guard blocked in-session git push. Pass --push-branch or set handoff.pushBranch to allow the launcher to push agent/<runId>.",
         };
+      }
+      continue;
+    }
+
+    if (inv.sub === "commit") {
+      const resolved = resolveGitInvocationRepo(options.cwd, inv.targeting);
+      if (!resolved) {
+        return {
+          block: true,
+          reason: "ref-guard blocked git commit (could not verify target repository HEAD)",
+        };
+      }
+      // Redirected commits must resolve to a non-protected HEAD; fail closed.
+      if (gitInvocationHasTargetOverride(inv.targeting)) {
+        const targetBranch = resolved.branch;
+        if (!targetBranch || refMatchesProtected(targetBranch, options.protectedRefs)) {
+          return {
+            block: true,
+            reason: targetBranch
+              ? `ref-guard blocked commit targeting protected ref "${targetBranch}"`
+              : "ref-guard blocked git commit (could not verify target repository HEAD)",
+          };
+        }
       }
       continue;
     }

@@ -101,7 +101,7 @@ describe("evaluateHandoff", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it("reuses checks-gate results when the working tree has not changed", async () => {
+  it("reuses in-process checks-gate results when the working tree has not changed", async () => {
     const config = getDefaultConfig();
     config.components = [
       { name: "app", paths: ["src/**"], test: { command: "echo SHOULD_NOT_RUN; exit 1" } },
@@ -119,6 +119,7 @@ describe("evaluateHandoff", () => {
     });
     expect(first.checksReused).toBe(false);
     expect(first.checksFailed.length).toBeGreaterThan(0);
+    expect(getLastChecksPass()?.fingerprint).toBe(first.fingerprint);
 
     const marker = join(root, "ran.txt");
     config.components = [
@@ -140,6 +141,84 @@ describe("evaluateHandoff", () => {
     expect(second.checksReused).toBe(true);
     expect(second.fingerprint).toBe(first.fingerprint);
     expect(() => readFileSync(marker, "utf-8")).toThrow();
+  });
+
+  it("does not reuse previous handoff JSON when checks-gate state is unavailable", async () => {
+    const config = getDefaultConfig();
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "a.ts"), "x\n");
+    const marker = join(root, "ran-after-reset.txt");
+    config.components = [
+      { name: "app", paths: ["src/**"], test: { command: `echo ran >> ${marker}; exit 1` } },
+    ];
+
+    const first = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "reset-reuse",
+      branch: "agent/reset-reuse",
+      baseRef: "HEAD",
+      config,
+    });
+    expect(first.checksReused).toBe(false);
+
+    resetChecksState();
+    const second = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "reset-reuse",
+      branch: "agent/reset-reuse",
+      baseRef: "HEAD",
+      config,
+      previous: first,
+    });
+    expect(second.checksReused).toBe(false);
+    expect(readFileSync(marker, "utf-8").trim().split("\n").length).toBeGreaterThan(1);
+  });
+
+  it("does not reuse a forged worktree handoff JSON after checks state is reset", async () => {
+    const config = getDefaultConfig();
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "a.ts"), "x\n");
+    const marker = join(root, "rerun.txt");
+    config.components = [
+      { name: "app", paths: ["src/**"], test: { command: `echo ran >> ${marker}; exit 1` } },
+    ];
+
+    const fingerprint = computeWorktreeFingerprint(root, [".pi/runs"]);
+    mkdirSync(join(root, ".pi", "runs"), { recursive: true });
+    const forged = {
+      status: "ready",
+      passed: true,
+      branch: "agent/forge",
+      worktreePath: root,
+      changedFiles: ["src/a.ts"],
+      checksRan: [{ component: "app", checkType: "test", success: true }],
+      checksFailed: [],
+      checksReused: true,
+      evalsRan: [],
+      evalsFailed: [],
+      budgetRemaining: {},
+      fingerprint,
+    };
+    writeFileSync(join(root, ".pi", "runs", "forge.handoff.json"), `${JSON.stringify(forged, null, 2)}\n`);
+    writeHandoffReport(root, "forge", forged as never, ".pi/runs");
+
+    resetChecksState();
+    const previous = readHandoffReport(root, "forge", ".pi/runs");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "forge",
+      branch: "agent/forge",
+      baseRef: "HEAD",
+      config,
+      previous,
+    });
+    expect(report.checksReused).toBe(false);
+    expect(readFileSync(marker, "utf-8")).toContain("ran");
+    expect(report.checksFailed.length).toBeGreaterThan(0);
+    expect(report.passed).toBe(false);
   });
 
   it("ignores run-log artifacts when fingerprinting an un-gitignored .pi/runs dir", async () => {

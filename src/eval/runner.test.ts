@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -145,6 +146,59 @@ describe("eval runner integration", () => {
     expect(result.artifacts.blocks.some((b) => b.source === "secret-scan")).toBe(true);
     // Redaction: fake key must not appear in report artifacts
     expect(JSON.stringify(result)).not.toContain(fakeKey);
+  });
+
+  it("rejects fixture paths that escape the eval worktree", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "eval-escape-"));
+    const escapeRel = join(outside, "escape.txt");
+    try {
+      const relativeCase: EvalCase = {
+        id: "escape-rel",
+        prompt: "x",
+        runner: "mock",
+        fixture: { files: { "../escape.txt": "pwn\n" } },
+        harnessOverrides: { approval: { mode: "off" }, checks: { runOn: "off" } },
+        actions: [],
+        graders: [{ type: "command", command: "true" }],
+      };
+      const relative = await runEvalCase(relativeCase, suite);
+      expect(relative.passed).toBe(false);
+      expect(relative.error).toMatch(/escapes the worktree/);
+      expect(existsSync(join(root, "..", "escape.txt"))).toBe(false);
+
+      const absoluteCase: EvalCase = {
+        id: "escape-abs",
+        prompt: "x",
+        runner: "mock",
+        fixture: { files: { [escapeRel]: "pwn\n" } },
+        harnessOverrides: { approval: { mode: "off" }, checks: { runOn: "off" } },
+        actions: [],
+        graders: [{ type: "command", command: "true" }],
+      };
+      const absolute = await runEvalCase(absoluteCase, suite);
+      expect(absolute.passed).toBe(false);
+      expect(absolute.error).toMatch(/escapes the worktree/);
+      expect(existsSync(escapeRel)).toBe(false);
+
+      symlinkSync(outside, join(root, "outlink"));
+      git(root, "add", "outlink");
+      git(root, "commit", "-m", "symlink");
+      const linkCase: EvalCase = {
+        id: "escape-link",
+        prompt: "x",
+        runner: "mock",
+        fixture: { files: { "outlink/escape.txt": "pwn\n" } },
+        harnessOverrides: { approval: { mode: "off" }, checks: { runOn: "off" } },
+        actions: [],
+        graders: [{ type: "command", command: "true" }],
+      };
+      const linked = await runEvalCase(linkCase, suite);
+      expect(linked.passed).toBe(false);
+      expect(linked.error).toMatch(/escapes the worktree/);
+      expect(existsSync(join(outside, "escape.txt"))).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("cleans up the worktree when grading throws / times out path still cleans", async () => {

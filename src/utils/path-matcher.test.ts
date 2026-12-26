@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { isPathProtected, isPathExempt } from "./path-matcher.js";
+import { isPathProtected, isPathExempt, isPathInsideRoot } from "./path-matcher.js";
 
 describe("isPathProtected", () => {
   const protectedPaths = [".env", ".git/", "node_modules/", ".pi/harness.json", "harness.json", "config/secrets/**"];
@@ -131,5 +131,25 @@ describe("isPathExempt with a session cwd", () => {
 
   it("does not exempt paths that escape the planDir", () => {
     expect(isPathExempt("docs/plans/../../src/index.ts", ["docs/plans/**"], "/repo")).toBe(false);
+  });
+});
+
+describe("isPathInsideRoot", () => {
+  it("accepts nested paths that do not exist yet and rejects escapes", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "inside-root-")));
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "outside-root-")));
+    try {
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(join(root, "src", "a.ts"), "x\n");
+      symlinkSync(outside, join(root, "outlink"));
+      expect(isPathInsideRoot("src/nested/new.ts", root, root)).toBe(true);
+      expect(isPathInsideRoot(join(root, "src", "a.ts"), root, root)).toBe(true);
+      expect(isPathInsideRoot("../outside.txt", root, root)).toBe(false);
+      expect(isPathInsideRoot(join(outside, "x.txt"), root, root)).toBe(false);
+      expect(isPathInsideRoot("outlink/x.txt", root, root)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

@@ -77,6 +77,119 @@ describe("evaluateRefGuardCommand", () => {
     expect(decision.block).toBe(true);
     expect(decision.reason).toMatch(/in-session git push/);
   });
+
+  it.each([
+    "npx npm publish",
+    "npx -y npm publish",
+    "pnpx npm publish",
+    "bunx npm publish",
+    "npx --yes gh pr merge 1",
+  ])("unwraps package runners and blocks %s", (command) => {
+    expect(evaluateRefGuardCommand(command, base).block).toBe(true);
+  });
+});
+
+describe("ref-guard commit targeting", () => {
+  let repo: string;
+
+  beforeEach(() => {
+    repo = realpathSync(mkdtempSync(join(tmpdir(), "ref-guard-commit-")));
+    git(repo, "init");
+    git(repo, "config", "user.email", "guard@example.com");
+    git(repo, "config", "user.name", "Guard");
+    writeFileSync(join(repo, "tracked.txt"), "v1\n");
+    git(repo, "add", "tracked.txt");
+    git(repo, "commit", "-m", "init");
+  });
+
+  afterEach(() => {
+    spawnSync("git", ["worktree", "prune"], { cwd: repo });
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("allows a plain git commit on the session branch even when that branch is protected", () => {
+    const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repo,
+      encoding: "utf-8",
+    }).stdout.trim();
+    const decision = evaluateRefGuardCommand("git commit -m clean", {
+      cwd: repo,
+      protectedRefs: ["main", "master", "release/*"],
+      blockMerge: true,
+      blockPublish: true,
+      allowBranchPush: false,
+      branch,
+    });
+    expect(decision.block).toBe(false);
+  });
+
+  it("blocks git -C commit when the redirected target HEAD is a protected ref", () => {
+    const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repo,
+      encoding: "utf-8",
+    }).stdout.trim();
+    const decision = evaluateRefGuardCommand(`git -C ${repo} commit -m pwn`, {
+      cwd: repo,
+      protectedRefs: ["main", "master", "release/*"],
+      blockMerge: true,
+      blockPublish: true,
+      allowBranchPush: false,
+      branch,
+    });
+    expect(decision.block).toBe(true);
+    expect(decision.reason).toMatch(/protected ref/);
+  });
+
+  it("blocks --git-dir/--work-tree and GIT_DIR/GIT_WORK_TREE commits onto a protected primary HEAD", () => {
+    const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repo,
+      encoding: "utf-8",
+    }).stdout.trim();
+    const wt = mkdtempSync(join(tmpdir(), "ref-guard-wt-"));
+    rmSync(wt, { recursive: true, force: true });
+    git(repo, "worktree", "add", "-b", "agent/runx", wt, "HEAD");
+    const options = {
+      cwd: wt,
+      protectedRefs: ["main", "master", "release/*", branch],
+      blockMerge: true,
+      blockPublish: true,
+      allowBranchPush: false,
+      branch: "agent/runx",
+    };
+    expect(
+      evaluateRefGuardCommand(
+        `git --git-dir=${repo}/.git --work-tree=${repo} commit -m pwn`,
+        options
+      ).block
+    ).toBe(true);
+    expect(
+      evaluateRefGuardCommand(
+        `GIT_DIR=${repo}/.git GIT_WORK_TREE=${repo} git commit -m pwn`,
+        options
+      ).block
+    ).toBe(true);
+    spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: repo });
+  });
+
+  it("blocks git -C primary commit from a linked worktree on a feature branch", () => {
+    const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repo,
+      encoding: "utf-8",
+    }).stdout.trim();
+    const wt = mkdtempSync(join(tmpdir(), "ref-guard-wt-"));
+    rmSync(wt, { recursive: true, force: true });
+    git(repo, "worktree", "add", "-b", "agent/runx", wt, "HEAD");
+    const decision = evaluateRefGuardCommand(`git -C ${repo} commit -m pwn`, {
+      cwd: wt,
+      protectedRefs: ["main", "master", "release/*", branch],
+      blockMerge: true,
+      blockPublish: true,
+      allowBranchPush: false,
+      branch: "agent/runx",
+    });
+    expect(decision.block).toBe(true);
+    spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: repo });
+  });
 });
 
 describe("ref-guard extension", () => {

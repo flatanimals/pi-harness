@@ -195,6 +195,17 @@ describe("unwrapCommand / commandName", () => {
     expect(unwrapCommand("git", ["push"])).toBeNull();
   });
 
+  it.each([
+    ["npx", ["npm", "publish"], ["npm", "publish"]],
+    ["npx", ["-y", "npm", "publish"], ["npm", "publish"]],
+    ["npx", ["--yes", "gh", "pr", "merge", "1"], ["gh", "pr", "merge", "1"]],
+    ["pnpx", ["npm", "publish"], ["npm", "publish"]],
+    ["bunx", ["npm", "publish"], ["npm", "publish"]],
+    ["npx", ["-p", "pkg", "npm", "publish"], ["npm", "publish"]],
+  ])("%s %j runs %j", (name, args, inner) => {
+    expect(unwrapCommand(name, args)).toEqual({ kind: "tokens", tokens: inner });
+  });
+
   it("strips directories from command names", () => {
     expect(commandName("/usr/bin/git")).toBe("git");
   });

@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { clearConfigCache, getConfig } from "../config/loader.js";
@@ -117,6 +117,9 @@ describe("effective config freeze", () => {
     expect(getEffectiveConfig(configCtx).approval.mode).toBe("required");
 
     writeHarness(repo, { approval: { mode: "off" }, secretScan: { scanner: "builtin" } });
+    const harnessPath = join(repo, ".pi", "harness.json");
+    const later = Date.now() / 1000 + 1;
+    utimesSync(harnessPath, later, later);
     expect(getEffectiveConfig(configCtx).approval.mode).toBe("required");
 
     await emit("session_start", { type: "session_start", reason: "new" });

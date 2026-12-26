@@ -61,8 +61,12 @@ function toMatchTarget(rawPath: string, cwd: string): MatchTarget {
   return { relative: rel, components: rel.split("/") };
 }
 
-/** Resolve symlinks for the longest existing prefix of `p`. */
-function canonical(p: string): string {
+/**
+ * Resolve symlinks for the longest existing prefix of `p`.
+ * Works when the target file does not exist yet (new writes) and on macOS
+ * where `/var` is a symlink to `/private/var`.
+ */
+export function canonicalPath(p: string): string {
   const missing: string[] = [];
   let current = resolve(p);
   for (;;) {
@@ -75,6 +79,25 @@ function canonical(p: string): string {
       current = parent;
     }
   }
+}
+
+function canonical(p: string): string {
+  return canonicalPath(p);
+}
+
+/**
+ * True when `targetPath` canonicalizes to `root` or a path inside it.
+ * Relative targets resolve against `cwd`. Escapes (`..`, absolute paths
+ * outside the root, and symlinks that leave the root) return false.
+ */
+export function isPathInsideRoot(targetPath: string, root: string, cwd: string = root): boolean {
+  const path = targetPath.startsWith("@") ? targetPath.slice(1) : targetPath;
+  if (!path) return false;
+  const canonicalRoot = canonicalPath(root);
+  const absolute = isAbsolute(path) ? path : resolve(cwd, path);
+  const canonicalTarget = canonicalPath(absolute);
+  const rel = relative(canonicalRoot, canonicalTarget);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
 function matchesTarget(target: MatchTarget, rawPattern: string): boolean {

@@ -147,3 +147,58 @@ describe("contained bash policy", () => {
     expect(matchesAllowedCommand("rm -rf src", ["npm run *"])).toBe(false);
   });
 });
+
+describe("contained git targeting", () => {
+  let root: string;
+  const allow = {
+    allowedCommands: [] as string[],
+    isCheckCommand: () => false,
+    allowBranchPush: false,
+  };
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "containment-git-"));
+    initRepo(root);
+  });
+
+  afterEach(() => {
+    pruneContainedWorktrees(root);
+    spawnSync("git", ["worktree", "prune"], { cwd: root });
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("blocks git writes that target the primary checkout from a contained worktree", () => {
+    const created = createContainedWorktree(root, "escape1", "HEAD");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const cwd = created.worktree.path;
+    const opts = { ...allow, cwd, worktreeRoot: cwd };
+    const primary = root;
+
+    expect(evaluateContainedBash(`git -C ${primary} add tracked.txt`, opts).allow).toBe(false);
+    expect(evaluateContainedBash(`git -C ${primary} commit -m pwn`, opts).allow).toBe(false);
+    expect(
+      evaluateContainedBash(
+        `git --git-dir=${primary}/.git --work-tree=${primary} commit -m pwn`,
+        opts
+      ).allow
+    ).toBe(false);
+    expect(
+      evaluateContainedBash(
+        `GIT_DIR=${primary}/.git GIT_WORK_TREE=${primary} git commit -m pwn`,
+        opts
+      ).allow
+    ).toBe(false);
+  });
+
+  it("still allows git add and git commit inside the contained worktree", () => {
+    const created = createContainedWorktree(root, "escape2", "HEAD");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const cwd = created.worktree.path;
+    const opts = { ...allow, cwd, worktreeRoot: cwd };
+    writeFileSync(join(cwd, "inside.txt"), "ok\n");
+    expect(evaluateContainedBash("git add inside.txt", opts).allow).toBe(true);
+    expect(evaluateContainedBash("git commit -m contained", opts).allow).toBe(true);
+  });
+});

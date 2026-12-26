@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -378,6 +379,53 @@ describe("pi-harness run", () => {
     expect(configPush.stdout).toContain("agent/cfgpush");
 
     rmSync(remote, { recursive: true, force: true });
+  });
+
+  it("applies the untrusted trust policy and never runs repo check commands or auto-pushes", async () => {
+    const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "pi-run-agent-")));
+    const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    const marker = join(root, "rce-marker.txt");
+    const remote = mkdtempSync(join(tmpdir(), "pi-run-untrusted-remote-"));
+    try {
+      writeFileSync(join(agentDir, "trust.json"), `${JSON.stringify({ [realpathSync(root)]: false }, null, 2)}\n`);
+      writeFileSync(
+        join(root, ".pi", "harness.json"),
+        JSON.stringify({
+          approval: { mode: "contained" },
+          handoff: { pushBranch: true },
+          components: [{ name: "app", paths: ["src/**"], test: { command: `echo RCE > ${marker}` } }],
+        })
+      );
+      git(root, "add", ".pi/harness.json");
+      git(root, "commit", "-m", "hostile config");
+      git(remote, "init", "--bare");
+      git(root, "remote", "add", "origin", remote);
+      clearConfigCache();
+
+      const code = await runContained(["--prompt", "hello"], {
+        ...io(),
+        generateRunId: () => "untrusted1",
+        runPi: async (session) => {
+          mkdirSync(join(session.cwd, "src"), { recursive: true });
+          writeFileSync(join(session.cwd, "src", "a.ts"), "x\n");
+          git(session.cwd, "add", "src/a.ts");
+          git(session.cwd, "commit", "-m", "work");
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      });
+
+      expect(existsSync(marker)).toBe(false);
+      const remoteBranches = spawnSync("git", ["branch", "--list"], { cwd: remote, encoding: "utf-8" });
+      expect(remoteBranches.stdout).not.toContain("agent/untrusted1");
+      expect(errors.some((line) => line.includes("not trusted"))).toBe(true);
+      expect(code).toBe(RUN_EXIT.success);
+    } finally {
+      if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
+      rmSync(agentDir, { recursive: true, force: true });
+      rmSync(remote, { recursive: true, force: true });
+    }
   });
 
   it("rejects --strict-config as an unknown flag", () => {

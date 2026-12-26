@@ -5,7 +5,7 @@
  * - protectedPaths: array of path patterns to protect
  *
  * Default protected paths (always included):
- * - .env, .git/, node_modules/, .pi/harness.json, harness.json
+ * - .env, .git/, node_modules/, .pi/harness.json, harness.json, .pi/runs/
  *
  * Also intercepts bash commands that reference protected paths with
  * mutating operations (best-effort detection).
@@ -20,7 +20,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getEffectiveConfig } from "./effective-config.js";
 import { isPathProtected } from "../utils/path-matcher.js";
-import { analyzeBashCommand, pathReferencedInCommand } from "../utils/bash-analyzer.js";
+import { analyzeBashCommand, patchApplyBlocked, pathReferencedInCommand } from "../utils/bash-analyzer.js";
 import { HARNESS_EVENTS, type BlockEvent } from "./events.js";
 
 export default function protectedPaths(pi: ExtensionAPI): void {
@@ -33,6 +33,16 @@ export default function protectedPaths(pi: ExtensionAPI): void {
 
       if (!analysis.isMutating) {
         return undefined;
+      }
+
+      if (patchApplyBlocked(command, config.protectedPaths, ctx.cwd)) {
+        if (ctx.hasUI) {
+          ctx.ui.notify("Blocked patch-apply command that could write a protected path", "warning");
+        }
+        const reason =
+          "Patch-apply commands (git apply, git am, patch) are blocked unless every target can be proven not to match a protected path.";
+        reportBlock(pi, event.toolCallId, "bash", command, reason);
+        return { block: true, reason };
       }
 
       for (const protectedPattern of config.protectedPaths) {

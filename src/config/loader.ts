@@ -20,6 +20,7 @@ export const DEFAULT_PROTECTED_PATHS = [
   "node_modules/",
   ".pi/harness.json",
   "harness.json",
+  ".pi/runs/",
 ] as const;
 
 const DEFAULT_CONFIG: HarnessConfigWithDefaults = {

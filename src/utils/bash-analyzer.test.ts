@@ -449,6 +449,8 @@ describe("pathReferencedInCommand", () => {
 
   it("matches git checkout targeting file", () => {
     expect(pathReferencedInCommand("git checkout -- .env", ".env")).toBe(true);
+    expect(pathReferencedInCommand("dd if=/dev/zero of=.env", ".env")).toBe(true);
+    expect(pathReferencedInCommand('dd if=/dev/zero of=".env"', ".env")).toBe(true);
   });
 
   it.each([
