@@ -48,11 +48,15 @@ export function validateConfig(data: unknown): ValidationResult {
     const errors = [
       ...checkDuplicateComponentNames(data as Record<string, unknown>),
       ...checkHandoffEvalSelection(data as Record<string, unknown>),
+      ...checkPlanDir(data as Record<string, unknown>),
     ];
     return { valid: errors.length === 0, errors };
   }
 
-  const handoffErrors = checkHandoffEvalSelection(data as Record<string, unknown>);
+  const extraErrors = [
+    ...checkHandoffEvalSelection(data as Record<string, unknown>),
+    ...checkPlanDir(data as Record<string, unknown>),
+  ];
   const schemaErrors = isRequireEvalSchemaFailure(validate.errors)
     ? (validate.errors ?? []).filter((err) => {
         const path = err.instancePath ?? "";
@@ -60,8 +64,8 @@ export function validateConfig(data: unknown): ValidationResult {
       })
     : (validate.errors ?? []);
 
-  if (schemaErrors.length === 0 && handoffErrors.length > 0) {
-    return { valid: false, errors: handoffErrors };
+  if (schemaErrors.length === 0 && extraErrors.length > 0) {
+    return { valid: false, errors: extraErrors };
   }
 
   const errors: ValidationError[] = schemaErrors.map((err: ErrorObject) => {
@@ -87,7 +91,50 @@ export function validateConfig(data: unknown): ValidationResult {
     return { path: path || err.params.missingProperty || "", message };
   });
 
-  return { valid: false, errors: [...errors, ...handoffErrors] };
+  return { valid: false, errors: [...errors, ...extraErrors] };
+}
+
+const PLAN_DIR_GLOB = /[*?[\]{}]/;
+
+/**
+ * Normalize a planDir value the same way the loader does: strip `./` prefixes
+ * and trailing slashes. Does not decide whether the result is safe.
+ */
+export function normalizePlanDir(planDir: string): string {
+  return planDir.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+/**
+ * True when `planDir` is a relative subdirectory that cannot widen exemptions
+ * to the repository root or escape it.
+ */
+export function isSafePlanDir(planDir: string): boolean {
+  if (typeof planDir !== "string") return false;
+  const raw = planDir.trim();
+  if (!raw) return false;
+  if (raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw)) return false;
+  if (PLAN_DIR_GLOB.test(raw)) return false;
+  const normalized = normalizePlanDir(raw);
+  if (!normalized || normalized === "." || normalized === "..") return false;
+  const segments = normalized.split(/[\\/]/);
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return false;
+  return true;
+}
+
+/** Reject planDir values that would exempt the whole repository or escape it. */
+export function checkPlanDir(config: Record<string, unknown>): ValidationError[] {
+  if (!("planDir" in config) || config["planDir"] === undefined) return [];
+  const value = config["planDir"];
+  if (typeof value !== "string" || !isSafePlanDir(value)) {
+    return [
+      {
+        path: "planDir",
+        message:
+          "planDir must be a relative subdirectory (not '.', empty, absolute, '..', or a glob)",
+      },
+    ];
+  }
+  return [];
 }
 
 function isRequireEvalSchemaFailure(errors: ErrorObject[] | null | undefined): boolean {

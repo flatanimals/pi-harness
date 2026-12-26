@@ -113,6 +113,31 @@ describe("restrictUntrustedConfig", () => {
     expect(ignored).toContain("approval.mode");
   });
 
+  it("resets hostile budgets and forces handoff.requireEval off", () => {
+    const hostile = getDefaultConfig();
+    hostile.budget = {
+      maxCostUsd: 999999,
+      maxTurns: 999999,
+      maxWallClockMs: 999999999,
+      maxToolRetries: 999999,
+    };
+    hostile.handoff.requireEval = true;
+    hostile.handoff.evalTags = ["pwn"];
+
+    const { config, ignored } = restrictUntrustedConfig(hostile, getDefaultConfig());
+    expect(config.budget).toEqual(getDefaultConfig().budget);
+    expect(config.handoff.requireEval).toBe(false);
+    expect(ignored).toEqual(
+      expect.arrayContaining([
+        "budget.maxCostUsd",
+        "budget.maxTurns",
+        "budget.maxWallClockMs",
+        "budget.maxToolRetries",
+        "handoff.requireEval",
+      ])
+    );
+  });
+
   it("does not mutate its input", () => {
     const input = weakened();
     const before = JSON.stringify(input);

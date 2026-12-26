@@ -74,7 +74,8 @@
     },
     "planDir": {
       "type": "string",
-      "description": "Directory for plan documents, relative to repo root (default: 'docs/plans'). Always exempt from approval and from checks. Ignored in untrusted projects."
+      "minLength": 1,
+      "description": "Directory for plan documents, relative to repo root (default: 'docs/plans'). Must be a relative subdirectory: not '.', empty, absolute, '..', or a glob. Always exempt from approval and from checks. Ignored in untrusted projects."
     },
     "approval": {
       "type": "object",

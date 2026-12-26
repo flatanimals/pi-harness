@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Secret-scan resolves the repository targeted by `git commit` / `git push`
+  (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`) and fails
+  closed when that target cannot be verified, instead of scanning only the
+  session cwd.
+- Headless ref-guard judges `git push` against the target repository HEAD,
+  including `git -C <primary> push origin`, and blocks `git pull`, `gh api`
+  pull-request merge endpoints, and unresolvable branch switches
+  (`git switch -`, `git checkout -`, `@{-N}`).
+- Untrusted `harness.json` cannot raise or disable `budget` caps and cannot
+  set `handoff.requireEval`. Those settings reset to defaults.
+- Wall-clock timeout kills the Pi process group (`SIGTERM`, then `SIGKILL`)
+  and waits for exit so child tool processes cannot outlive the session.
+- Configured check commands no longer skip approval when chained or piped
+  with network tools such as `curl` or `wget`. Only a closed set of local
+  stdout filters may follow a check.
+- `planDir` must be a relative subdirectory. Values such as `.`, `./`, `..`,
+  absolute paths, and globs are rejected so approval and checks cannot be
+  exempted for the whole repository.
+- Budget caps trip on reaching the configured limit (`maxCostUsd: 1` trips
+  at `$1.00`; `maxTurns: 2` allows two turns and stops before a third).
+- Contained handoff activates only after linked-worktree, `agent/<runId>`,
+  budget, and headless checks succeed. `PI_HARNESS_CONTAINED=1` alone is
+  not enough.
 - Contained sessions refuse `git` writes whose `-C`, `--git-dir`, `--work-tree`,
   `GIT_DIR`, or `GIT_WORK_TREE` target is outside the contained worktree.
   Headless ref-guard also blocks redirected `git commit` (`-C`, `--git-dir`,

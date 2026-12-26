@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -32,30 +32,38 @@ function createBus() {
 }
 
 describe("handoff-gate extension", () => {
+  let primary: string;
   let repo: string;
   const envKeys = ["PI_HARNESS_CONTAINED", "PI_HARNESS_RUN_ID", "PI_HARNESS_BRANCH", "PI_HARNESS_BASE_REF"] as const;
   const originalEnv: Record<string, string | undefined> = {};
 
-  beforeEach(() => {
-    repo = mkdtempSync(join(tmpdir(), "handoff-gate-"));
-    git(repo, "init");
-    git(repo, "config", "user.email", "handoff@example.com");
-    git(repo, "config", "user.name", "Handoff");
-    mkdirSync(join(repo, ".pi"), { recursive: true });
-    mkdirSync(join(repo, "src"), { recursive: true });
-    writeFileSync(join(repo, "tracked.txt"), "v1\n");
-    git(repo, "add", "tracked.txt");
-    git(repo, "commit", "-m", "init");
-    git(repo, "checkout", "-b", "agent/gateRun");
+  const writeHarness = (dir: string) => {
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    mkdirSync(join(dir, "src"), { recursive: true });
     writeFileSync(
-      join(repo, ".pi", "harness.json"),
+      join(dir, ".pi", "harness.json"),
       JSON.stringify({
         components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" } }],
         checks: { maxRetries: 1, runOn: "settle" },
         runLog: { enabled: true, dir: ".pi/runs" },
       })
     );
-    writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node -e \"process.exit(0)\"" } }));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "node -e \"process.exit(0)\"" } }));
+  };
+
+  beforeEach(() => {
+    primary = realpathSync(mkdtempSync(join(tmpdir(), "handoff-gate-")));
+    git(primary, "init");
+    git(primary, "config", "user.email", "handoff@example.com");
+    git(primary, "config", "user.name", "Handoff");
+    writeFileSync(join(primary, "tracked.txt"), "v1\n");
+    git(primary, "add", "tracked.txt");
+    git(primary, "commit", "-m", "init");
+    const wt = mkdtempSync(join(tmpdir(), "handoff-gate-wt-"));
+    rmSync(wt, { recursive: true, force: true });
+    git(primary, "worktree", "add", "-b", "agent/gateRun", wt, "HEAD");
+    repo = realpathSync(wt);
+    writeHarness(repo);
     clearConfigCache();
     resetChecksState();
     resetBudgetState();
@@ -76,15 +84,18 @@ describe("handoff-gate extension", () => {
     resetChecksState();
     resetBudgetState();
     resetHandoffState();
+    spawnSync("git", ["worktree", "remove", "--force", repo], { cwd: primary });
+    rmSync(primary, { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   });
 
-  function setup(options: { checkCode?: number; withBudget?: boolean } = {}) {
+  function setup(options: { checkCode?: number; withBudget?: boolean; cwd?: string } = {}) {
     const handlers = new Map<string, Handler[]>();
     const events = createBus();
+    const cwd = options.cwd ?? repo;
     const exec = vi.fn(async (cmd: string, args: string[]) => {
       if (cmd === "git") {
-        const r = spawnSync("git", args, { cwd: repo, encoding: "utf-8" });
+        const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
         return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
       }
       return { code: options.checkCode ?? 0, stdout: "", stderr: options.checkCode ? "FAIL" : "" };
@@ -95,12 +106,12 @@ describe("handoff-gate extension", () => {
       exec,
       events,
     };
-    if (options.withBudget) budgetGate(api as unknown as Parameters<typeof budgetGate>[0]);
+    budgetGate(api as unknown as Parameters<typeof budgetGate>[0]);
     checksGate(api as unknown as Parameters<typeof checksGate>[0]);
     handoffGate(api as unknown as Parameters<typeof handoffGate>[0]);
     runLog(api as unknown as Parameters<typeof runLog>[0]);
     const ctx = {
-      cwd: repo,
+      cwd,
       hasUI: false,
       isProjectTrusted: () => true,
       abort: vi.fn(),
@@ -236,5 +247,16 @@ describe("handoff-gate extension", () => {
     const settle = (await h.emit("agent_before_settle")) as { continue?: boolean } | undefined;
     expect(settle?.continue).not.toBe(true);
     expect(getLastHandoffReport()?.status).toBe("budget-exceeded");
+  });
+
+  it("does not activate contained handoff from PI_HARNESS_CONTAINED on a primary checkout", async () => {
+    writeHarness(primary);
+    clearConfigCache();
+    const h = setup({ checkCode: 0, cwd: primary });
+    await h.emit("agent_start");
+    writeFileSync(join(primary, "src", "a.ts"), "x\n");
+    await h.emit("agent_before_settle");
+    expect(getLastHandoffReport()).toBeNull();
+    expect(existsSync(join(primary, ".pi", "runs", "gateRun.handoff.json"))).toBe(false);
   });
 });

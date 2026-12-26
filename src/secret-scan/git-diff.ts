@@ -4,9 +4,25 @@
 
 import { spawnSync } from "node:child_process";
 
-function git(args: string[], cwd: string): { stdout: string; status: number; stderr: string } {
+/** Repository a commit/push scan should inspect. */
+export interface GitDiffTarget {
+  cwd: string;
+  gitDir?: string;
+  workTree?: string;
+}
+
+function asTarget(cwdOrTarget: string | GitDiffTarget): GitDiffTarget {
+  return typeof cwdOrTarget === "string" ? { cwd: cwdOrTarget } : cwdOrTarget;
+}
+
+function git(args: string[], cwdOrTarget: string | GitDiffTarget): { stdout: string; status: number; stderr: string } {
+  const target = asTarget(cwdOrTarget);
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (target.gitDir) env.GIT_DIR = target.gitDir;
+  if (target.workTree) env.GIT_WORK_TREE = target.workTree;
   const result = spawnSync("git", args, {
-    cwd,
+    cwd: target.cwd,
+    env,
     encoding: "utf-8",
     maxBuffer: 20 * 1024 * 1024,
     timeout: 30_000,
@@ -19,8 +35,8 @@ function git(args: string[], cwd: string): { stdout: string; status: number; std
 }
 
 /** Staged changes that a `git commit` would include. */
-export function getStagedDiff(cwd: string): string {
-  const { stdout } = git(["diff", "--cached", "--no-ext-diff", "--full-index"], cwd);
+export function getStagedDiff(cwdOrTarget: string | GitDiffTarget): string {
+  const { stdout } = git(["diff", "--cached", "--no-ext-diff", "--full-index"], cwdOrTarget);
   return stdout;
 }
 
@@ -32,7 +48,8 @@ export function getStagedDiff(cwd: string): string {
  * 2. merge-base against remote default branch (origin/HEAD) … HEAD
  * 3. commits reachable from HEAD not on any remote-tracking ref
  */
-export function getUnpushedDiff(cwd: string): string {
+export function getUnpushedDiff(cwdOrTarget: string | GitDiffTarget): string {
+  const cwd = cwdOrTarget;
   // Prefer @{upstream}
   const up = git(["rev-parse", "--abbrev-ref", "@{upstream}"], cwd);
   if (up.status === 0 && up.stdout.trim()) {

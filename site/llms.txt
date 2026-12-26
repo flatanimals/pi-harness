@@ -47,7 +47,7 @@ Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `ch
 
 ## Security and trust invariants
 
-- Untrusted projects: `harness.json` may add protections, not remove them. Reset/forced: `approval.mode` → `required` (`contained` and `off` ignored), `approval.exemptPaths` and `planDir` reset to defaults, `secretScan` defaults, check commands stripped, `refGuard.enabled: false` ignored, `containment.blockMerge`/`blockPublish` forced true, `protectedRefs` unioned with defaults, `handoff.requireChecks: false` ignored, `handoff.pushBranch: true` ignored, `runLog.dir` / `usage.otel` / `usage.prometheusTextfile` reset.
+- Untrusted projects: `harness.json` may add protections, not remove them. Reset/forced: `approval.mode` → `required` (`contained` and `off` ignored), `approval.exemptPaths` and `planDir` reset to defaults, `secretScan` defaults, check commands stripped, `refGuard.enabled: false` ignored, `containment.blockMerge`/`blockPublish` forced true, `protectedRefs` unioned with defaults, `handoff.requireChecks: false` ignored, `handoff.pushBranch: true` ignored, `handoff.requireEval` forced false, `budget` reset to defaults, `runLog.dir` / `usage.otel` / `usage.prometheusTextfile` reset.
 - Default protected paths always apply, including `.pi/harness.json`, `harness.json`, and `.pi/runs/`. Secret-scan stays on in untrusted projects and evals.
 - `pi-harness run` and `pi-harness scan` apply the untrusted-project trust policy. The launcher re-runs checks and does not treat worktree `.handoff.json` as proof that checks passed.
 - Session gates freeze the loaded config for the duration of a run. On-disk edits to `harness.json` do not change the active session.

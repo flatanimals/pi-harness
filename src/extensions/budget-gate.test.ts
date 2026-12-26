@@ -131,6 +131,33 @@ describe("budget-gate extension", () => {
     log.mockRestore();
   });
 
+  it("trips when cost reaches maxCostUsd exactly", async () => {
+    writeConfig({ maxCostUsd: 1 });
+    const { emit, abort } = setup(repo, false);
+    await emit("agent_start");
+    await emit("message_end", assistant(1));
+    expect(isBudgetExceeded()).toBe(true);
+    expect(getBudgetSnapshot().exceededBudget).toBe("maxCostUsd");
+    expect(abort).toHaveBeenCalled();
+  });
+
+  it("allows maxTurns turns and trips before the next turn starts", async () => {
+    writeConfig({ maxTurns: 2 });
+    const { emit, abort } = setup(repo, false);
+    await emit("agent_start");
+    await emit("turn_start", { turnIndex: 0 });
+    expect(isBudgetExceeded()).toBe(false);
+    await emit("turn_start", { turnIndex: 1 });
+    expect(isBudgetExceeded()).toBe(false);
+    expect(getBudgetSnapshot().used.turns).toBe(2);
+
+    await emit("turn_start", { turnIndex: 2 });
+    expect(isBudgetExceeded()).toBe(true);
+    expect(getBudgetSnapshot().exceededBudget).toBe("maxTurns");
+    expect(getBudgetSnapshot().used.turns).toBe(2);
+    expect(abort).toHaveBeenCalled();
+  });
+
   it("trips independently on maxCostUsd and blocks the next tool_call", async () => {
     writeConfig({ maxCostUsd: 1 });
     const { emit, abort, events } = setup(repo, false);

@@ -24,7 +24,7 @@ import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { getEffectiveConfig } from "./effective-config.js";
 import { isPathExempt, isPathInsideRoot } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
-import { parseRedirects, splitCommands } from "../utils/shell.js";
+import { commandName, parseRedirects, splitCommands, tokenize } from "../utils/shell.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
 import { HARNESS_EVENTS, type ApprovalEvent, type ContainmentBlockedEvent } from "./events.js";
 import { onTaskStart } from "./lifecycle.js";
@@ -37,12 +37,22 @@ import {
 
 const normalizeCommand = (c: string) => c.trim().replace(/\s+/g, " ");
 
+/** Local stdout filters that may follow a configured check via `|`. */
+const CHECK_STDOUT_FILTERS = new Set(["head", "tail", "grep", "egrep", "fgrep", "rg", "wc", "cat"]);
+
+function isCheckStdoutFilter(segment: string): boolean {
+  const { command: bare, writes } = parseRedirects(segment);
+  if (writes.length > 0) return false;
+  const tokens = tokenize(bare);
+  if (tokens.length === 0) return false;
+  return CHECK_STDOUT_FILTERS.has(commandName(tokens[0]!));
+}
+
 /**
  * True when `command` runs one of the test/lint/typecheck/eval commands from
  * harness.json, optionally with harmless redirects (`2>&1`, `2>/dev/null`)
- * and read-only pipeline/chain parts (`| tail -20`, `&& git status`).
- * Anything that writes a file or runs another unrecognized command does not
- * qualify.
+ * and a closed set of local stdout filters (`| tail -20`, `| grep FAIL`).
+ * Network tools and other chained commands do not qualify.
  */
 export function isConfiguredCheckCommand(command: string, config: HarnessConfigWithDefaults): boolean {
   const configured = new Set(
@@ -59,7 +69,7 @@ export function isConfiguredCheckCommand(command: string, config: HarnessConfigW
     if (writes.length > 0) return false;
     if (configured.has(normalizeCommand(bare))) {
       sawCheck = true;
-    } else if (!analyzeBashCommand(segment).isReadOnly) {
+    } else if (!isCheckStdoutFilter(segment)) {
       return false;
     }
   }

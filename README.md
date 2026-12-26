@@ -154,8 +154,10 @@ Default protected paths cannot be removed by a project's `harness.json`. Session
 | `containment.blockMerge` / `blockPublish` | Reset to `true` |
 | `containment.protectedRefs` | Union with defaults; cannot shrink |
 | `handoff.requireChecks: false`, `handoff.pushBranch: true` | Ignored |
+| `budget` | Reset to defaults; cannot raise or disable caps |
+| `handoff.requireEval: true` | Forced back to `false` |
 
-Additive settings (`protectedPaths`, component `paths`, `checks`, `runLog.enabled`, other `usage` options, `containment.allowedCommands`, `budget`, `handoff.requireEval` / tags / ids) still apply. You get one warning per project listing what was ignored. Trust the project to apply everything.
+Additive settings (`protectedPaths`, component `paths`, `checks`, `runLog.enabled`, other `usage` options, `containment.allowedCommands`, `handoff` eval tags / ids) still apply. You get one warning per project listing what was ignored. Trust the project to apply everything.
 
 `pi-harness run` and `pi-harness scan` apply the same trust policy. An untrusted project cannot use repo config to activate contained mode, run repo check commands, auto-push, or weaken the secret-scan allowlist.
 

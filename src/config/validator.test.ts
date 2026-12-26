@@ -66,6 +66,19 @@ describe("validateConfig", () => {
     expect(result.errors).toHaveLength(0);
   });
 
+  it.each([".", "./", "../outside", "*", "/tmp/plans", "", "..", "docs/**"])(
+    "rejects unsafe planDir %j",
+    (planDir) => {
+      const result = validateConfig({ planDir });
+      expect(result.valid).toBe(false);
+      expect(result.errors.some((e) => e.path === "planDir")).toBe(true);
+    }
+  );
+
+  it("accepts a relative planDir subdirectory", () => {
+    expect(validateConfig({ planDir: "docs/plans" }).valid).toBe(true);
+  });
+
   it("rejects non-object config", () => {
     expect(validateConfig(null).valid).toBe(false);
     expect(validateConfig([]).valid).toBe(false);

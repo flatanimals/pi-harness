@@ -3,7 +3,7 @@
  * Mock runner is the default for offline CI.
  */
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,31 @@ export interface PiRunnerOptions {
   model?: string;
   /** Overlay merged onto `process.env` for the spawned Pi process. */
   env?: NodeJS.ProcessEnv;
+  /** Grace period after SIGTERM before SIGKILL. Default 2000ms. */
+  killGraceMs?: number;
+  /** Override the spawned binary (tests). Defaults to `pi`. */
+  command?: string;
+  /** Argv for `command` when overriding the binary (tests). */
+  commandArgs?: string[];
+}
+
+const DEFAULT_KILL_GRACE_MS = 2000;
+
+function killProcessTree(proc: ChildProcess, signal: NodeJS.Signals): void {
+  if (process.platform !== "win32" && proc.pid) {
+    try {
+      process.kill(-proc.pid, signal);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ESRCH") return;
+    }
+  }
+  try {
+    proc.kill(signal);
+  } catch {
+    // already exited
+  }
 }
 
 function readRunsDir(cwd: string): { runLogText: string; usageLogText: string } {
@@ -136,24 +161,51 @@ export async function runPiSession(options: PiRunnerOptions): Promise<{
   code: number;
 }> {
   const extensionPath = join(REPO_ROOT, "src", "extensions", "index.ts");
-  const args = buildPiSessionArgs({
-    extensionPath,
-    prompt: options.prompt,
-    ...(options.extraExtensions ? { extraExtensions: options.extraExtensions } : {}),
-    ...(options.model ? { model: options.model } : {}),
-  });
+  const args =
+    options.commandArgs ??
+    buildPiSessionArgs({
+      extensionPath,
+      prompt: options.prompt,
+      ...(options.extraExtensions ? { extraExtensions: options.extraExtensions } : {}),
+      ...(options.model ? { model: options.model } : {}),
+    });
+  const command = options.command ?? "pi";
+  const killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
 
   const started = Date.now();
 
   const result = await new Promise<{ stdout: string; stderr: string; code: number }>((resolvePromise) => {
-    const proc = spawn("pi", args, {
+    const proc = spawn(command, args, {
       cwd: options.cwd,
       env: options.env ? { ...process.env, ...options.env } : process.env,
       stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
     });
 
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    let timedOut = false;
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    let reapTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const clearTimers = () => {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (graceTimer) clearTimeout(graceTimer);
+      if (reapTimer) clearTimeout(reapTimer);
+      timeoutTimer = undefined;
+      graceTimer = undefined;
+      reapTimer = undefined;
+    };
+
+    const settle = (code: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      resolvePromise({ stdout, stderr, code });
+    };
+
     proc.stdout?.on("data", (d: Buffer) => {
       stdout += d.toString("utf-8");
     });
@@ -161,19 +213,27 @@ export async function runPiSession(options: PiRunnerOptions): Promise<{
       stderr += d.toString("utf-8");
     });
 
-    const timer = setTimeout(() => {
-      proc.kill("SIGTERM");
-      resolvePromise({ stdout, stderr, code: 124 });
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(proc, "SIGTERM");
+      graceTimer = setTimeout(() => {
+        if (settled) return;
+        killProcessTree(proc, "SIGKILL");
+        reapTimer = setTimeout(() => settle(124), killGraceMs);
+      }, killGraceMs);
     }, options.timeoutMs);
 
     proc.on("error", (err) => {
-      clearTimeout(timer);
-      resolvePromise({ stdout, stderr: stderr + String(err), code: 127 });
+      if (timedOut) {
+        settle(124);
+        return;
+      }
+      stderr += String(err);
+      settle(127);
     });
 
     proc.on("close", (code) => {
-      clearTimeout(timer);
-      resolvePromise({ stdout, stderr, code: code ?? 1 });
+      settle(timedOut ? 124 : (code ?? 1));
     });
   });
 

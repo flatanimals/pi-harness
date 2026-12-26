@@ -100,7 +100,7 @@
       <p>Type: string[]. User patterns are added to the defaults <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, <code>harness.json</code>, and <code>.pi/runs/</code>. A project cannot remove those defaults. Matching is gitignore-like: a pattern without a slash matches a path component at any depth; a pattern with a slash is anchored to the repo root. Bash commands are analyzed too. Untrusted projects keep additive <code>protectedPaths</code>.</p>
 
       <h3 id="planDir">planDir</h3>
-      <p>Type: string. Default: <code>docs/plans</code>. Writes under this directory are exempt from approval, and changed files under it are skipped by the checks gate. The loader always adds <code>&lt;planDir&gt;/**</code> to <code>approval.exemptPaths</code>. Ignored in untrusted projects (reset to <code>docs/plans</code>).</p>
+      <p>Type: string. Default: <code>docs/plans</code>. Must be a relative subdirectory (not <code>.</code>, empty, absolute, <code>..</code>, or a glob). Writes under this directory are exempt from approval, and changed files under it are skipped by the checks gate. The loader always adds <code>&lt;planDir&gt;/**</code> to <code>approval.exemptPaths</code>. Ignored in untrusted projects (reset to <code>docs/plans</code>).</p>
 
       <h3 id="approval">approval</h3>
       <p>Type: object. Schema requires <code>mode</code> when the object is present. Loader defaults: <code>mode: "required"</code>, <code>exemptPaths: []</code> plus <code>planDir/**</code>.</p>
@@ -272,10 +272,12 @@
             <tr><td><code>containment.protectedRefs</code></td><td>Union with defaults. Extra refs stay; defaults cannot be removed.</td></tr>
             <tr><td><code>handoff.requireChecks: false</code></td><td>Ignored. Forced back to <code>true</code>.</td></tr>
             <tr><td><code>handoff.pushBranch: true</code></td><td>Ignored. Forced back to <code>false</code>.</td></tr>
+            <tr><td><code>budget</code></td><td>Reset to defaults. Cannot raise or disable caps.</td></tr>
+            <tr><td><code>handoff.requireEval: true</code></td><td>Forced back to <code>false</code>.</td></tr>
           </tbody>
         </table>
       </div>
-      <p>Still applied in untrusted projects: additive <code>protectedPaths</code> (defaults <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, <code>harness.json</code>, and <code>.pi/runs/</code> always included), component <code>name</code> / <code>paths</code>, <code>checks</code> tuning, <code>runLog.enabled</code>, non-exporting <code>usage</code> options, <code>containment.allowedCommands</code>, <code>budget</code>, and <code>handoff.requireEval</code> / tags / ids.</p>
+      <p>Still applied in untrusted projects: additive <code>protectedPaths</code> (defaults <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, <code>harness.json</code>, and <code>.pi/runs/</code> always included), component <code>name</code> / <code>paths</code>, <code>checks</code> tuning, <code>runLog.enabled</code>, non-exporting <code>usage</code> options, <code>containment.allowedCommands</code>, and <code>handoff</code> eval tags / ids.</p>
       <p class="callout-info">Eval fixtures are stricter still: secret-scan stays enabled with write/commit/push coverage, default <code>protectedPaths</code> stay present, allowlists from overrides are stripped, ref-guard stays enabled, merge/publish fences stay on, <code>handoff.requireChecks</code> is forced on, and <code>handoff.pushBranch</code> is forced off. Run-log and usage JSONL stay on so graders can assert gate outcomes; OTLP stays off. Isolated eval worktrees always use the builtin secret scanner. Fixtures may set <code>approval.mode: "off"</code>.</p>
 
       <h2 id="evals">.pi/evals.json</h2>

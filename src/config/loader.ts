@@ -11,7 +11,7 @@ import type {
   ChecksConfig,
   RunLogConfig,
 } from "./types.js";
-import { validateConfig, type ValidationError } from "./validator.js";
+import { isSafePlanDir, normalizePlanDir, validateConfig, type ValidationError } from "./validator.js";
 
 /** Built-in paths that stay protected even when a project lists its own. */
 export const DEFAULT_PROTECTED_PATHS = [
@@ -178,8 +178,12 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     exemptPaths: userConfig.approval?.exemptPaths ?? [],
   };
 
-  // planDir (explicit or default) is always exempt: plan-first workflow
-  const planDir = (userConfig.planDir ?? DEFAULT_CONFIG.planDir).replace(/^\.\//, "").replace(/\/+$/, "");
+  // planDir (explicit or default) is always exempt: plan-first workflow.
+  // Invalid values never widen the exemption to the repository root.
+  const requestedPlanDir = userConfig.planDir ?? DEFAULT_CONFIG.planDir;
+  const planDir = isSafePlanDir(requestedPlanDir)
+    ? normalizePlanDir(requestedPlanDir)
+    : DEFAULT_CONFIG.planDir;
   const planExempt = `${planDir}/**`;
   if (!approval.exemptPaths.includes(planExempt)) {
     approval.exemptPaths = [...approval.exemptPaths, planExempt];

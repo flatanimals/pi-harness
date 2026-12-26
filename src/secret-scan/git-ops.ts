@@ -332,6 +332,12 @@ export function analyzeCheckoutOrSwitch(sub: string, rest: string[]): CheckoutSw
       i += 2;
       continue;
     }
+    // `git switch -` / `git checkout -` means the previous branch, not a flag.
+    if (a === "-") {
+      positionals.push(a);
+      i += 1;
+      continue;
+    }
     if (a.startsWith("-")) {
       i += 1;
       continue;
@@ -582,6 +588,11 @@ export function resolveGitInvocationRepo(sessionCwd: string, targeting: GitTarge
     gitDir: canonicalPath((gitDirRun.stdout ?? "").trim()),
     branch,
   };
+}
+
+/** Previous-branch aliases (`-`, `@{-1}`) cannot be resolved to a named ref. */
+export function isOpaqueBranchSwitchTarget(name: string): boolean {
+  return name === "-" || /^@\{-\d+\}$/.test(name);
 }
 
 /** True when `name` matches a protected ref pattern (`main` or `release/*`). */
