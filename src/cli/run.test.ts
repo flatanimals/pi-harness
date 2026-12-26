@@ -298,6 +298,44 @@ describe("pi-harness run", () => {
     expect(code).toBe(RUN_EXIT.runnerError);
   });
 
+  it("does not push when the session crashed or containment blocked, even if handoff is ready", async () => {
+    const remote = mkdtempSync(join(tmpdir(), "pi-run-remote-guard-"));
+    git(remote, "init", "--bare");
+    git(root, "remote", "add", "origin", remote);
+
+    const crashed = await runContained(["--prompt", "hello", "--push-branch"], {
+      ...io(),
+      generateRunId: () => "crashrun",
+      runPi: async () => ({ stdout: "", stderr: "boom", code: 1 }),
+    });
+    expect(crashed).toBe(RUN_EXIT.runnerError);
+    const afterCrash = spawnSync("git", ["branch", "--list"], { cwd: remote, encoding: "utf-8" });
+    expect(afterCrash.stdout).not.toContain("agent/crashrun");
+    expect(errors.some((l) => l.includes("skipping push of agent/crashrun"))).toBe(true);
+
+    writeFileSync(join(root, ".gitignore"), ".pi/runs/\n");
+    git(root, "add", ".pi/harness.json", ".gitignore");
+    git(root, "commit", "-m", "harness");
+    const blocked = await runContained(["--prompt", "hello", "--push-branch"], {
+      ...io(),
+      generateRunId: () => "blockrun",
+      runPi: async (session) => {
+        mkdirSync(join(session.cwd, ".pi", "runs"), { recursive: true });
+        writeFileSync(
+          join(session.cwd, ".pi", "runs", "blockrun.jsonl"),
+          `${JSON.stringify({ event: "containment-blocked", data: { reason: "path outside worktree" } })}\n`
+        );
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(blocked).toBe(RUN_EXIT.blocked);
+    const afterBlock = spawnSync("git", ["branch", "--list"], { cwd: remote, encoding: "utf-8" });
+    expect(afterBlock.stdout).not.toContain("agent/blockrun");
+    expect(errors.some((l) => l.includes("skipping push of agent/blockrun"))).toBe(true);
+
+    rmSync(remote, { recursive: true, force: true });
+  });
+
   it("does not push by default and pushes only agent/<runId> with --push-branch", async () => {
     const remote = mkdtempSync(join(tmpdir(), "pi-run-remote-"));
     git(remote, "init", "--bare");

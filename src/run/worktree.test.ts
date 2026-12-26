@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -8,6 +8,7 @@ import {
   pruneContainedWorktrees,
   removeCleanContainedWorktree,
   worktreeIsDirty,
+  worktreeStatusSummary,
 } from "./worktree.js";
 
 function git(cwd: string, ...args: string[]) {
@@ -49,6 +50,30 @@ describe("contained worktree", () => {
     expect(removed.ok).toBe(true);
     expect(existsSync(created.worktree.path)).toBe(false);
     expect(git(root, "branch", "--list", "agent/testrun1").trim()).toContain("agent/testrun1");
+  });
+
+  it("parses unstaged porcelain paths and honors ignorePrefixes", () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    mkdirSync(join(root, ".pi", "runs"), { recursive: true });
+    writeFileSync(join(root, "src", "foo.ts"), "v1\n");
+    writeFileSync(join(root, ".pi", "runs", "keep.jsonl"), "{}\n");
+    git(root, "add", "src/foo.ts", ".pi/runs/keep.jsonl");
+    git(root, "commit", "-m", "tracked");
+
+    writeFileSync(join(root, "src", "foo.ts"), "v2\n");
+    writeFileSync(join(root, ".pi", "runs", "keep.jsonl"), "{\"n\":1}\n");
+
+    expect(worktreeIsDirty(root, [".pi/runs"])).toBe(true);
+    const outside = worktreeStatusSummary(root, [".pi/runs"]);
+    expect(outside).toMatch(/(^|\n) M src\/foo\.ts(\n|$)/);
+    expect(outside).not.toMatch(/(^|\n) M rc\/foo\.ts(\n|$)/);
+    expect(outside).not.toContain(".pi/runs/keep.jsonl");
+
+    git(root, "checkout", "--", "src/foo.ts");
+    expect(worktreeIsDirty(root, [".pi/runs"])).toBe(false);
+    expect(worktreeStatusSummary(root, [".pi/runs"])).toBe("");
+    expect(worktreeIsDirty(root, [])).toBe(true);
+    expect(worktreeStatusSummary(root, [])).toContain(".pi/runs/keep.jsonl");
   });
 
   it("detects a dirty worktree", () => {

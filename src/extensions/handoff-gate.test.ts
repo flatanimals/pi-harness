@@ -163,6 +163,35 @@ describe("handoff-gate extension", () => {
     expect(existsSync(join(repo, ".pi", "runs", "gateRun.handoff.json"))).toBe(true);
   });
 
+  it("blocks git push when a ready handoff is stale after later file edits", async () => {
+    git(repo, "add", ".pi/harness.json", "package.json");
+    git(repo, "commit", "-m", "harness");
+    const h = setup({ checkCode: 0 });
+    await h.emit("agent_start");
+    await h.emit("agent_before_settle");
+
+    const report = getLastHandoffReport();
+    expect(report?.status).toBe("ready");
+    expect(report?.passed).toBe(true);
+
+    const allowed = await h.emit("tool_call", {
+      toolName: "bash",
+      toolCallId: "push-ready",
+      input: { command: "git push origin agent/gateRun" },
+    });
+    expect(allowed).not.toEqual(expect.objectContaining({ block: true }));
+
+    writeFileSync(join(repo, "tracked.txt"), "v2\n");
+    const stale = await h.emit("tool_call", {
+      toolName: "bash",
+      toolCallId: "push-stale",
+      input: { command: "git push origin agent/gateRun" },
+    });
+    expect(stale).toEqual(
+      expect.objectContaining({ block: true, reason: expect.stringContaining("stale") })
+    );
+  });
+
   it("blocks git push of the contained branch when handoff failed", async () => {
     const h = setup({ checkCode: 1 });
     await settleUntilHandoff(h);

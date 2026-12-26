@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { getDefaultConfig, clearConfigCache } from "../config/loader.js";
-import { resetChecksState, getLastChecksPass } from "../extensions/checks-gate.js";
+import { resetChecksState, getLastChecksPass, computeWorktreeFingerprint } from "../extensions/checks-gate.js";
 import { resetBudgetState } from "../extensions/budget-gate.js";
 import {
   evaluateHandoff,
@@ -140,6 +140,15 @@ describe("evaluateHandoff", () => {
     expect(second.checksReused).toBe(true);
     expect(second.fingerprint).toBe(first.fingerprint);
     expect(() => readFileSync(marker, "utf-8")).toThrow();
+  });
+
+  it("ignores run-log artifacts when fingerprinting an un-gitignored .pi/runs dir", async () => {
+    const before = computeWorktreeFingerprint(root, [".pi/runs"]);
+    mkdirSync(join(root, ".pi", "runs"), { recursive: true });
+    writeFileSync(join(root, ".pi", "runs", "artifact.handoff.json"), "{}\n");
+    writeFileSync(join(root, ".pi", "runs", "artifact.jsonl"), "{}\n");
+    expect(computeWorktreeFingerprint(root, [".pi/runs"])).toBe(before);
+    expect(computeWorktreeFingerprint(root, [])).not.toBe(before);
   });
 
   it("re-runs checks when the working tree changed after the last pass", async () => {

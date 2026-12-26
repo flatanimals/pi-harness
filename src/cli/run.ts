@@ -519,7 +519,8 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     return RUN_EXIT.budgetExceeded;
   }
 
-  const handoffReady = report.status === "ready" && report.passed;
+  const handoffReady =
+    report.status === "ready" && report.passed && session.code === 0 && !containmentBlocked;
   if (pushBranch && handoffReady) {
     if (!worktree.branch.startsWith("agent/") || worktree.branch !== `agent/${runId}`) {
       error(`refusing to push unexpected branch ${worktree.branch}`);

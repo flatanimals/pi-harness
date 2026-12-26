@@ -94,9 +94,10 @@ function statusLines(worktreePath: string, short: boolean): string[] {
 }
 
 function statusPath(line: string): string {
-  const trimmed = line.trim();
-  if (trimmed.startsWith("?? ") || trimmed.startsWith("!! ")) return trimmed.slice(3);
-  return trimmed.length > 3 ? trimmed.slice(3) : trimmed;
+  const path = line.length > 3 ? line.slice(3) : line;
+  const renameSep = " -> ";
+  const renameAt = path.indexOf(renameSep);
+  return renameAt === -1 ? path : path.slice(renameAt + renameSep.length);
 }
 
 /** Run-log / handoff artifacts are local and do not make a handoff incomplete. */

@@ -19,6 +19,7 @@ import { HARNESS_EVENTS, type BlockEvent, type HandoffEvent } from "./events.js"
 import { collectGitInvocations } from "../secret-scan/git-ops.js";
 import { currentGitBranch, isLinkedGitWorktree } from "../run/containment.js";
 import {
+  checksFingerprintMatches,
   evaluateHandoff,
   formatHandoffReport,
   readHandoffReport,
@@ -119,11 +120,16 @@ export default function handoffGate(pi: ExtensionAPI): void {
     const branch = currentGitBranch(ctx.cwd);
     if (!isPushOfContainedBranch(command, branch)) return undefined;
 
-    const report = lastReport ?? (branch ? readHandoffReport(ctx.cwd, branch.slice(CONTAINED_BRANCH_PREFIX.length)) : null);
-    if (report?.status === "ready" && report.passed) return undefined;
+    const config = getEffectiveConfig(ctx);
+    const report = lastReport ?? (branch ? readHandoffReport(ctx.cwd, branch.slice(CONTAINED_BRANCH_PREFIX.length), config.runLog.dir) : null);
+    const fingerprintFresh =
+      !!report && checksFingerprintMatches(ctx.cwd, report.fingerprint, [config.runLog.dir]);
+    if (report?.status === "ready" && report.passed && fingerprintFresh) return undefined;
 
     const reason = report
-      ? `handoff-gate blocked git push (${report.status}${report.reason ? `: ${report.reason}` : ""})`
+      ? report.status === "ready" && report.passed && !fingerprintFresh
+        ? "handoff-gate blocked git push (handoff is stale; working tree changed)"
+        : `handoff-gate blocked git push (${report.status}${report.reason ? `: ${report.reason}` : ""})`
       : "handoff-gate blocked git push (handoff has not passed)";
     const payload: BlockEvent = {
       source: "handoff-gate",

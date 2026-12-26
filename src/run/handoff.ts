@@ -264,8 +264,8 @@ async function runSelectedEvals(
  */
 export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<HandoffReport> {
   const { cwd, config } = options;
-  const fingerprint = computeWorktreeFingerprint(cwd);
   const ignore = [config.runLog.dir];
+  const fingerprint = computeWorktreeFingerprint(cwd, ignore);
   const dirty = worktreeIsDirty(cwd, ignore);
   const gitStatusSummary = dirty ? worktreeStatusSummary(cwd, ignore) : "";
   const changedFiles = changedFilesSince(cwd, options.baseRef);
@@ -404,8 +404,12 @@ export function dirtyWorktreeInstructions(worktreePath: string, branch: string, 
 }
 
 /** True when the current tree still matches a recorded checks-gate fingerprint. */
-export function checksFingerprintMatches(cwd: string, fingerprint: string): boolean {
-  return computeWorktreeFingerprint(cwd) === fingerprint;
+export function checksFingerprintMatches(
+  cwd: string,
+  fingerprint: string,
+  ignorePrefixes: string[] = [".pi/runs"]
+): boolean {
+  return computeWorktreeFingerprint(cwd, ignorePrefixes) === fingerprint;
 }
 
 export function listChangedFiles(cwd: string): string[] {

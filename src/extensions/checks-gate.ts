@@ -70,14 +70,26 @@ function recordChecksPass(fingerprint: string, results: CheckResult[], ran: bool
   lastChecksPass = { fingerprint, results: [...results], ran };
 }
 
+function ignoredFingerprintPath(file: string, ignorePrefixes: string[]): boolean {
+  const normalized = file.replace(/^\.\//, "");
+  return ignorePrefixes.some((prefix) => {
+    const p = prefix.replace(/^\.\//, "").replace(/\/+$/, "");
+    return normalized === p || normalized.startsWith(`${p}/`);
+  });
+}
+
 /**
  * Content fingerprint of the working tree: HEAD plus dirty-file hashes.
  * A later commit or edit changes the fingerprint and makes a recorded pass stale.
+ * Run-log / handoff artifacts under `ignorePrefixes` are excluded so writing
+ * them does not invalidate a recorded pass.
  */
-export function computeWorktreeFingerprint(cwd: string): string {
+export function computeWorktreeFingerprint(cwd: string, ignorePrefixes: string[] = [".pi/runs"]): string {
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8" });
   const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8" });
-  const files = status.status === 0 ? parsePorcelainZ(status.stdout ?? "") : [];
+  const files = (status.status === 0 ? parsePorcelainZ(status.stdout ?? "") : []).filter(
+    (file) => !ignoredFingerprintPath(file, ignorePrefixes)
+  );
   const parts = [`head:${(head.stdout ?? "").trim()}`];
   for (const file of [...files].sort()) {
     parts.push(`${file}:${hashFile(resolve(cwd, file))}`);
@@ -120,14 +132,14 @@ export default function checksGate(pi: ExtensionAPI): void {
     const codeFiles = changedDuringRun.filter((f) => !isInPlanDir(f, config.planDir));
 
     if (codeFiles.length === 0) {
-      recordChecksPass(computeWorktreeFingerprint(ctx.cwd), [], false);
+      recordChecksPass(computeWorktreeFingerprint(ctx.cwd, [config.runLog.dir]), [], false);
       return;
     }
 
     const components = getComponentsWithChecks(codeFiles, config);
 
     if (components.length === 0) {
-      recordChecksPass(computeWorktreeFingerprint(ctx.cwd), [], false);
+      recordChecksPass(computeWorktreeFingerprint(ctx.cwd, [config.runLog.dir]), [], false);
       return;
     }
 
@@ -146,7 +158,7 @@ export default function checksGate(pi: ExtensionAPI): void {
       }
     }
 
-    recordChecksPass(computeWorktreeFingerprint(ctx.cwd), ranResults, true);
+    recordChecksPass(computeWorktreeFingerprint(ctx.cwd, [config.runLog.dir]), ranResults, true);
 
     if (failures.length === 0) {
       return;
@@ -288,7 +300,7 @@ export function runChecksSync(
     }
   }
 
-  recordChecksPass(computeWorktreeFingerprint(cwd), results, results.length > 0);
+  recordChecksPass(computeWorktreeFingerprint(cwd, [config.runLog.dir]), results, results.length > 0);
   return results;
 }
 
