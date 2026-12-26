@@ -120,7 +120,7 @@ git log agent/&lt;runId&gt;</code></pre>
       </div>
 
       <h2 id="artifacts">Inspecting run artifacts</h2>
-      <p>Contained runs write <code>.pi/runs/&lt;runId&gt;.handoff.json</code> (under the configured <code>runLog.dir</code>). Status is one of <code>ready</code>, <code>blocked-at-handoff</code>, <code>budget-exceeded</code>, or <code>dirty-worktree</code>.</p>
+      <p>The launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> in the directory where you invoked <code>pi-harness run</code> (default <code>.pi/runs</code>). Status is one of <code>ready</code>, <code>blocked-at-handoff</code>, <code>budget-exceeded</code>, or <code>dirty-worktree</code>.</p>
       <div class="table-wrap">
         <table class="ref-table">
           <caption>Handoff report fields</caption>
@@ -140,11 +140,12 @@ git log agent/&lt;runId&gt;</code></pre>
           </tbody>
         </table>
       </div>
-      <p>Daily JSONL lives next to the handoff file:</p>
+      <p>Session JSONL is written by Pi in the session working directory. For a contained run that is the worktree, not the launcher checkout:</p>
       <ul>
-        <li>Run log: <code>.pi/runs/YYYYMMDD.jsonl</code> (filename is the first 8 characters of <code>runId</code>).</li>
-        <li>Usage meter: <code>.pi/runs/YYYYMMDD.usage.jsonl</code>.</li>
+        <li>Run log: <code>&lt;runLog.dir&gt;/YYYYMMDD.jsonl</code> (filename is the first 8 characters of <code>runId</code>).</li>
+        <li>Usage meter: <code>&lt;runLog.dir&gt;/YYYYMMDD.usage.jsonl</code>.</li>
       </ul>
+      <p>A clean exit removes the worktree, so those JSONL files go with it. A dirty exit leaves the worktree on disk. <code>eval capture --run</code> looks in the project <code>.pi/runs</code> unless you pass <code>--runs-dir</code>.</p>
       <p>Join the two streams on <code>runId</code> and <code>sessionId</code>. Both record <code>model</code> / <code>provider</code> when known. Run-log events: <code>start</code>, <code>end</code>, <code>budget-exceeded</code>, <code>containment-blocked</code>, <code>handoff</code>, <code>handoff-failed</code>. The start entry records the resolved budget. The end entry records changed files, write attempts, approval decisions, blocks, check results, duration, and abort status. Entries are secret-redacted.</p>
       <p>In an interactive session, <code>run-log-show</code> reports whether logging is enabled, the log dir, and the active <code>runId</code>. <code>usage-show</code> prints current usage totals.</p>
       <div class="code" data-label="inspect a run">
@@ -215,7 +216,7 @@ pi-harness eval --config evals/evals.json --json</code></pre>
           <tbody>
             <tr>
               <td><code>10</code></td>
-              <td>A <code>containment-blocked</code> event was written: <code>approval.mode</code> is <code>"contained"</code> but activation failed (not a linked worktree, branch is not <code>agent/&lt;runId&gt;</code>, budgets missing, or <code>hasUI</code> is true). Forged env vars do not unlock writes.</td>
+              <td>A <code>containment-blocked</code> event was written and the worktree is clean: <code>approval.mode</code> is <code>"contained"</code> but activation failed (not a linked worktree, branch is not <code>agent/&lt;runId&gt;</code>, budgets missing, or <code>hasUI</code> is true). Forged env vars do not unlock writes. A dirty tree returns <code>13</code> instead, or <code>11</code> if a budget also tripped.</td>
               <td>Trust the project, set <code>"approval": { "mode": "contained" }</code>, and start the session with <code>pi-harness run --prompt "…"</code>. Do not export <code>PI_HARNESS_CONTAINED=1</code> on the primary checkout.</td>
             </tr>
             <tr>
@@ -225,12 +226,12 @@ pi-harness eval --config evals/evals.json --json</code></pre>
             </tr>
             <tr>
               <td><code>12</code></td>
-              <td>Handoff status <code>blocked-at-handoff</code>: required checks failed, selected evals failed, or <code>requireEval</code> could not load or select cases.</td>
+              <td>The worktree is clean and handoff status is <code>blocked-at-handoff</code>: required checks failed, selected evals failed, or <code>requireEval</code> could not load or select cases. A dirty tree returns <code>13</code> (or <code>11</code> with a budget trip).</td>
               <td>Open <code>.pi/runs/&lt;runId&gt;.handoff.json</code> and fix the listed checks or eval ids. Re-run the component check command from <code>harness.json</code>, or <code>pi-harness eval --case &lt;id&gt;</code>. Then <code>pi-harness run --prompt "…"</code> again.</td>
             </tr>
             <tr>
               <td><code>13</code></td>
-              <td>The worktree still has uncommitted files outside the run-log dir, or a clean worktree could not be removed. Uncommitted files are not on <code>agent/&lt;runId&gt;</code>.</td>
+              <td>The worktree still has uncommitted files outside the run-log dir, or a clean worktree could not be removed. A dirty tree returns <code>13</code> even when checks, containment, or the Pi session also failed, unless a budget also tripped (<code>11</code>). Uncommitted files are not on <code>agent/&lt;runId&gt;</code>.</td>
               <td>The launcher prints the leftover path and <code>git status</code>. Commit or discard inside that worktree, copy anything you need, then <code>pi-harness run prune</code>. The <code>agent/&lt;runId&gt;</code> ref is kept.</td>
             </tr>
             <tr>
@@ -240,7 +241,7 @@ pi-harness eval --config evals/evals.json --json</code></pre>
             </tr>
             <tr>
               <td><code>15</code></td>
-              <td>The Pi session exited non-zero, and the handoff was not classified as budget, dirty, checks, or containment failure.</td>
+              <td>The worktree is clean, the Pi session exited non-zero, and the handoff was not classified as budget, checks, or containment failure. A dirty tree returns <code>13</code> (or <code>11</code> with a budget trip).</td>
               <td>Read the session stderr printed by the launcher and the run-log <code>end</code> entry for that <code>runId</code>. Re-run with <code>pi-harness run --prompt "…"</code> after fixing the runner error.</td>
             </tr>
           </tbody>

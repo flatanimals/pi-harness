@@ -18,11 +18,11 @@
 Do not run bare `npx pi-harness` (unrelated npm package). Use GitHub source: `npx --yes --package github:flatanimals/pi-harness pi-harness <command>`.
 
 - `init [--pack node|next|react|rails] [--yes] [--force] [--no-hooks] [--strict] [--dir path] [directory]`
-  - Detect order: Rails (`Gemfile` + `config/application.rb`), Next (`next` dep), React (`react` + `react-dom`, no `next`), else Node (`package.json`).
+  - Detect order: Rails (`Gemfile` + `config/application.rb`), Next (`next` in dependencies or devDependencies), React (`react` + `react-dom` in dependencies, devDependencies, or peerDependencies, no `next`), else Node (`package.json`).
   - Writes `.pi/harness.json`, `AGENTS.md`, `docs/plans/`. Installs pre-commit `scan --staged` unless `--no-hooks`. `--strict` writes `checks.strict: true`.
   - Exit: `0` ok, `1` error.
 - `scan [--staged|--push|--file path] [--dir path]`
-  - Default `--staged`. Scanner: `secretScan.scanner` `auto` (gitleaks on PATH, else builtin), `gitleaks`, or `builtin`. Findings: file, line, rule id only.
+  - Default `--staged`. If several modes are set, `--file` wins, else `--push` over `--staged`. Scanner: `secretScan.scanner` `auto` (gitleaks on PATH, else builtin), `gitleaks`, or `builtin`. Findings: file, line, rule id only.
   - Exit: `0` clean, `1` findings or scan error.
 - `eval [--list] [--case id] [--json] [--config path] [--models m1,m2] [--model m] [--concurrency n] [--trials n] [--llm-judge]`
   - Default config `.pi/evals.json`. Isolated detached worktrees. Default runner `mock`. CLI models/concurrency/trials override suite defaults (`concurrency`/`trials` default `1`).
@@ -33,7 +33,8 @@ Do not run bare `npx pi-harness` (unrelated npm package). Use GitHub source: `np
 - `run --prompt text | --prompt-file path [--base-ref ref] [--push-branch] [--max-cost usd] [--max-turns n] [--max-wall-clock dur]`
   - Defaults: `--base-ref HEAD`; launcher budget `5` USD / `50` turns / `1800000` ms. CLI overrides `harness.json`. Wall-clock accepts ms or `30s`/`5m`/`1h`.
   - Creates linked worktree on `agent/<runId>`. Clean exit removes worktree, keeps branch. Dirty exit leaves worktree. Push is opt-in and only after ready handoff.
-  - Exit: `0` clean handoff, `10` containment blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error.
+  - Exit: `0` clean handoff, `10` containment blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error. A dirty tree returns `13`, or `11` if a budget also tripped; `10`/`12`/`15` apply only on a clean tree.
+  - Launcher writes `<runLog.dir>/<runId>.handoff.json` in the invoke directory (default `.pi/runs`). Session JSONL is written in the worktree; a clean exit removes that worktree.
 - `run prune` — remove leftover contained worktrees; keep `agent/<runId>` refs. Exit `0`. Unknown args exit `14`.
 
 Unknown top-level command exits `1`.
@@ -46,9 +47,9 @@ Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `ch
 
 ## Security and trust invariants
 
-- Untrusted projects: `harness.json` may add protections, not remove them. Reset/forced: `approval.mode` → `required` (`contained` and `off` ignored), `secretScan` defaults, check commands stripped, `refGuard.enabled: false` ignored, `containment.blockMerge`/`blockPublish` forced true, `protectedRefs` unioned with defaults, `handoff.requireChecks: false` ignored, `handoff.pushBranch: true` ignored, `runLog.dir` / `usage.otel` / `usage.prometheusTextfile` reset.
+- Untrusted projects: `harness.json` may add protections, not remove them. Reset/forced: `approval.mode` → `required` (`contained` and `off` ignored), `approval.exemptPaths` and `planDir` reset to defaults, `secretScan` defaults, check commands stripped, `refGuard.enabled: false` ignored, `containment.blockMerge`/`blockPublish` forced true, `protectedRefs` unioned with defaults, `handoff.requireChecks: false` ignored, `handoff.pushBranch: true` ignored, `runLog.dir` / `usage.otel` / `usage.prometheusTextfile` reset.
 - Default protected paths always apply. Secret-scan stays on in untrusted projects and evals.
 - `approval.mode: "contained"` requires linked worktree, branch `agent/<runId>`, resolved cost/turn/wall-clock budgets, and `hasUI === false`. `PI_HARNESS_CONTAINED` is metadata, not proof.
 - Headless ref-guard blocks protected-ref push/switch, merge, and publish. Interactive sessions unaffected.
-- Eval fixtures may set `approval.mode: "off"`; they cannot disable secret-scan, strip default protected paths, or turn off ref-guard.
+- Eval fixtures may set `approval.mode: "off"`; they cannot disable secret-scan, strip default protected paths, or turn off ref-guard. Isolated eval worktrees always use the builtin secret scanner.
 - Findings and logs are secret-redacted. Pre-commit hook never invokes bare `npx pi-harness`. Agents cannot set `PI_HARNESS_SKIP_SCAN` on git commands.

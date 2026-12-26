@@ -98,7 +98,7 @@ npx --yes --package github:flatanimals/pi-harness pi-harness init</code></pre>
         <li>Otherwise, if <code>package.json</code> exists:
           <ul>
             <li><strong>Next.js</strong> if <code>next</code> is in <code>dependencies</code> or <code>devDependencies</code>.</li>
-            <li><strong>React</strong> if <code>react</code> and <code>react-dom</code> are present and <code>next</code> is not. Checked after Next.js because a Next app also depends on React.</li>
+            <li><strong>React</strong> if <code>react</code> and <code>react-dom</code> are in <code>dependencies</code>, <code>devDependencies</code>, or <code>peerDependencies</code>, and <code>next</code> is not. Checked after Next.js because a Next app also depends on React.</li>
             <li><strong>Node</strong> for any other readable <code>package.json</code>.</li>
           </ul>
         </li>
@@ -156,7 +156,7 @@ pi-harness scan --file path/to/file</code></pre>
         <li><code>gitleaks</code>: require gitleaks; missing binary is a scan error.</li>
         <li><code>builtin</code>: always use the built-in ruleset.</li>
       </ul>
-      <p>Allowlists from <code>secretScan.allowlist</code> apply. An empty staged or unpushed diff prints <code>clean (empty diff)</code> and exits <code>0</code>.</p>
+      <p>If more than one mode is set, <code>--file</code> wins; otherwise <code>--push</code> wins over <code>--staged</code>. Allowlists from <code>secretScan.allowlist</code> apply. An empty staged or unpushed diff prints <code>clean (empty diff)</code> and exits <code>0</code>.</p>
       <div class="table-wrap">
         <table class="ref-table">
           <caption><code>pi-harness scan</code> exit codes</caption>
@@ -290,7 +290,7 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
           </tbody>
         </table>
       </div>
-      <p>If the worktree is dirty and a budget also tripped, the launcher returns <code>11</code>. Recovery steps are in the <a href="operations.html#troubleshooting">operations guide</a>.</p>
+      <p>A dirty worktree takes precedence over containment, handoff, and runner failures: the launcher returns <code>13</code>, or <code>11</code> when a budget also tripped. Codes <code>10</code>, <code>12</code>, and <code>15</code> apply only when the tree is clean. Recovery steps are in the <a href="operations.html#troubleshooting">operations guide</a>.</p>
 
       <h2 id="prune">pi-harness run prune</h2>
       <p>Removes leftover contained worktrees whose <code>agent/&lt;runId&gt;</code> branch still exists in the parent repo. Branch refs are kept. Dirty leftovers are force-removed because prune is an explicit cleanup command. The primary checkout is never removed.</p>
@@ -320,7 +320,7 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
           </thead>
           <tbody>
             <tr><td><code>PI_HARNESS_CONTAINED</code></td><td>Launcher stamps <code>1</code>. Metadata only; forging it on the primary checkout does not unlock contained writes. Also applies launcher budget defaults when set.</td></tr>
-            <tr><td><code>PI_HARNESS_RUN_ID</code></td><td>Reuse this run id when present; otherwise a new <code>YYYYMMDD-HHMMSS-xxxx</code> id is generated.</td></tr>
+            <tr><td><code>PI_HARNESS_RUN_ID</code></td><td><code>pi-harness run</code> always generates a new <code>YYYYMMDD-HHMMSS-xxxx</code> id and stamps it into the worktree Pi env. Inside that session, run-log and usage-meter reuse the stamped id so the two streams join.</td></tr>
             <tr><td><code>PI_HARNESS_BRANCH</code></td><td>Stamped contained branch name. Metadata only.</td></tr>
             <tr><td><code>PI_HARNESS_BASE_REF</code></td><td>Resolved base SHA stamped by the launcher.</td></tr>
             <tr><td><code>PI_HARNESS_PUSH_BRANCH</code></td><td><code>1</code>/<code>true</code> allows contained-branch push; <code>0</code>/<code>false</code> denies it. Otherwise <code>handoff.pushBranch</code> applies.</td></tr>

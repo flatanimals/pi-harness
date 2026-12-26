@@ -95,8 +95,9 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
             <li><b>pi-harness</b>: sits between Pi and your repository and enforces the gates.</li>
             <li><b>Your repo</b>: described once in <code>harness.json</code>.</li>
           </ol>
-          <p>Out of the box, coding agents don't know which files are off-limits, which checks must pass, or when to stop. Define your repo's components, protected paths, and rules once in <code>harness.json</code>, and <code>pi-harness</code> enforces them across interactive sessions, evals, and headless runs.</p>
+          <p>Out of the box, coding agents don't know which files are off-limits, which checks must pass, or when to stop. Define your repo's components, protected paths, and rules once in <a href="config.html#harness"><code>harness.json</code></a>, and <code>pi-harness</code> enforces them across interactive sessions, evals, and headless runs.</p>
           <p>Requires Pi (<code>@earendil-works/pi-coding-agent</code>) 1.1.0 or newer.</p>
+          <p class="note">Keys and defaults: <a href="config.html">configuration reference</a>. Untrusted projects: <a href="config.html#trust">trust policy</a>.</p>
         </div>
         <figure class="diagram">
           <svg viewBox="0 0 640 392" role="img" aria-labelledby="dg-title dg-desc" xmlns="http://www.w3.org/2000/svg">
@@ -152,12 +153,12 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
     <div class="wrap">
       <span class="eyebrow">Core</span>
       <h2 id="features-title">Features</h2>
-      <p class="lede">Nine gates across three lanes: stop unsafe edits up front, verify and meter every task, and fence autonomous runs.</p>
+      <p class="lede">Nine gates across three lanes: stop unsafe edits up front, verify and meter every task, and fence autonomous runs. Each gate reads <a href="config.html#harness"><code>harness.json</code></a>.</p>
       <ul class="grid grid-gates">
         <li class="card">
           <p class="phase-tag">guardrail</p>
           <h3>Approval gate</h3>
-          <p>Holds the first code change of each task until you approve it (plan writes are always allowed). Set <code>approval.mode</code> to <code>"required"</code> (default), <code>"contained"</code>, or <code>"off"</code>; headless runs fail closed when approval is required.</p>
+          <p>Holds the first code change of each task until you approve it (plan writes are always allowed). Set <code>approval.mode</code> to <code>"required"</code> (default), <code>"contained"</code>, or <code>"off"</code>; headless runs fail closed when approval is required. <a href="config.html#approval">Approval settings →</a></p>
         </li>
         <li class="card">
           <p class="phase-tag">guardrail</p>
@@ -172,17 +173,17 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
         <li class="card">
           <p class="phase-tag">telemetry</p>
           <h3>Checks gate</h3>
-          <p>Runs <code>test</code>, <code>lint</code>, <code>typecheck</code>, and optional <code>eval</code> for changed components before the agent settles, feeding failures back for retry. Opt-in strict mode (<code>"strict": true</code> or <code>init --strict</code>) fails on lint warnings; untrusted projects strip check commands.</p>
+          <p>Runs <code>test</code>, <code>lint</code>, <code>typecheck</code>, and optional <code>eval</code> for changed components before the agent settles, feeding failures back for retry. Opt-in strict mode (<code>"strict": true</code> or <code>init --strict</code>) fails on lint warnings; untrusted projects strip check commands. <a href="config.html#checks">Checks settings →</a></p>
         </li>
         <li class="card">
           <p class="phase-tag">telemetry</p>
           <h3>Run logging</h3>
-          <p>Writes a daily JSONL audit trail of changed files, approvals, blocks, and check results with secrets redacted. Shares <code>runId</code> and <code>sessionId</code> (plus <code>model</code> / <code>provider</code> when known) with the usage meter so outcomes join to cost.</p>
+          <p>Writes a daily JSONL audit trail of changed files, approvals, blocks, and check results with secrets redacted. Shares <code>runId</code> and <code>sessionId</code> (plus <code>model</code> / <code>provider</code> when known) with the usage meter so outcomes join to cost. <a href="operations.html#artifacts">Inspecting run artifacts →</a></p>
         </li>
         <li class="card">
           <p class="phase-tag">telemetry</p>
           <h3>Usage meter</h3>
-          <p>Tracks tokens and cost across JSONL, end-of-session summaries, OTLP, and Prometheus sinks with cardinality-bounded labels. Correlates with the run log via <code>runId</code> and <code>sessionId</code>.</p>
+          <p>Tracks tokens and cost across JSONL, end-of-session summaries, OTLP, and Prometheus sinks with cardinality-bounded labels. Correlates with the run log via <code>runId</code> and <code>sessionId</code>. <a href="operations.html#telemetry">Telemetry sinks →</a></p>
         </li>
         <li class="card">
           <p class="phase-tag">headless</p>
@@ -197,9 +198,10 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
         <li class="card">
           <p class="phase-tag">headless</p>
           <h3>Handoff gate</h3>
-          <p>Writes <code>.pi/runs/&lt;runId&gt;.handoff.json</code> and <code>handoff</code> / <code>handoff-failed</code> log events after checks-gate, reusing check results when the tree is unchanged. Runs evals only when <code>handoff.requireEval</code> is true; dirty worktrees stay on disk without auto-commit.</p>
+          <p>Writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> (default <code>.pi/runs</code>) and <code>handoff</code> / <code>handoff-failed</code> log events after checks-gate, reusing check results when the tree is unchanged. Runs evals only when <code>handoff.requireEval</code> is true; dirty worktrees stay on disk without auto-commit.</p>
         </li>
       </ul>
+      <p class="note">Remaining gate keys: <a href="config.html#protectedPaths">protected paths</a>, <a href="config.html#secretScan">secret scan</a>, <a href="config.html#refGuard">ref-guard</a>, <a href="config.html#budget">budget</a>, <a href="config.html#handoff">handoff</a>.</p>
 
       <div class="kit" role="group" aria-labelledby="kit-title">
         <h3 class="group-title" id="kit-title">Included workflow kit</h3>
@@ -234,7 +236,7 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
     <div class="wrap">
       <span class="eyebrow">Eval</span>
       <h2 id="eval-title">Eval-driven workflows</h2>
-      <p class="lede">Regression-test your harness rules and compare models in isolated git worktrees. Configure suites in <code>.pi/evals.json</code> (schema: <code>schemas/evals.schema.json</code>) and store JSON/JSONL cases under <code>evals/cases/</code>.</p>
+      <p class="lede">Regression-test your harness rules and compare models in isolated git worktrees. Configure suites in <a href="config.html#evals"><code>.pi/evals.json</code></a> (schema: <code>schemas/evals.schema.json</code>) and store JSON/JSONL cases under <code>evals/cases/</code>.</p>
 
       <ul class="grid grid-eval">
         <li class="card">
@@ -244,15 +246,15 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
         </li>
         <li class="card">
           <h3>Deterministic graders</h3>
-          <p>Secret-redacted assertions across <code>command</code> (exit/stdout/stderr), <code>file</code> (exists/content/regex), <code>gitDiff</code>, and <code>harnessLog</code> (run-log and usage-meter events like <code>protected-paths</code> or <code>secret-scan</code> blocks).</p>
+          <p>Secret-redacted assertions across <code>command</code> (exit/stdout/stderr), <code>file</code> (exists/content/regex), <code>gitDiff</code>, and <code>harnessLog</code> (run-log and usage-meter events like <code>protected-paths</code> or <code>secret-scan</code> blocks). <a href="config.html#graders">Graders →</a></p>
         </li>
         <li class="card">
           <h3>Security invariants</h3>
-          <p>Fixtures may set <code>approval.mode: "off"</code> for headless runs, but cannot disable <code>secret-scan</code>, strip default <code>protectedPaths</code>, or turn off <code>ref-guard</code>. Trust policy stays intact.</p>
+          <p>Fixtures may set <code>approval.mode: "off"</code> for headless runs, but cannot disable <code>secret-scan</code>, strip default <code>protectedPaths</code>, or turn off <code>ref-guard</code>. Isolated eval worktrees always use the builtin secret scanner. Trust policy stays intact. <a href="config.html#trust">Trust and eval invariants →</a></p>
         </li>
         <li class="card">
           <h3>Weighted rubrics</h3>
-          <p>Optional case <code>rubric</code> or suite <code>defaultRubric</code> with per-grader or per-type weights and a <code>0–100</code> <code>passThreshold</code>. Scored offline and deterministically; breakdown appears in human and <code>--json</code> output without changing exit codes.</p>
+          <p>Optional case <code>rubric</code> or suite <code>defaultRubric</code> with per-grader or per-type weights and a <code>0–100</code> <code>passThreshold</code>. Scored offline and deterministically; breakdown appears in human and <code>--json</code> output without changing exit codes. <a href="config.html#rubric">Rubric scoring →</a></p>
         </li>
         <li class="card">
           <h3>Advisory LLM judge</h3>
@@ -264,7 +266,7 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
         </li>
         <li class="card">
           <h3><code>eval capture</code></h3>
-          <p><code>pi-harness eval capture --run &lt;id&gt;</code> turns a past run's correlated log and usage JSONL into a secret-redacted starter case. Exits <code>2</code> on a missing run or existing file unless <code>--force</code> is passed.</p>
+          <p><code>pi-harness eval capture --run &lt;id&gt;</code> turns a past run's correlated log and usage JSONL into a secret-redacted starter case. Exits <code>2</code> on a missing run or existing file unless <code>--force</code> is passed. <a href="cli.html#capture">Capture flags →</a></p>
         </li>
         <li class="card">
           <h3><code>components[].eval</code></h3>
@@ -282,7 +284,7 @@ pi-harness eval --llm-judge
 pi-harness eval --models model-a,model-b --concurrency 4 --trials 3
 pi-harness eval capture --run &lt;runId&gt;</code></pre>
       </div>
-      <p class="note">Flags, env vars, and capture options: <a href="cli.html#eval">CLI reference</a>. Suite and case format: <a href="config.html#evals">configuration reference</a>.</p>
+      <p class="note">Flags, env vars, and exit codes: <a href="cli.html#eval">CLI eval reference</a>. Capture: <a href="cli.html#capture">eval capture</a>. Suite, cases, graders, and rubrics: <a href="config.html#evals">configuration reference</a>.</p>
     </div>
   </section>
 
@@ -290,7 +292,7 @@ pi-harness eval capture --run &lt;runId&gt;</code></pre>
     <div class="wrap">
       <span class="eyebrow">Containment</span>
       <h2 id="run-title">Contained run-loop</h2>
-      <p class="lede">Run Pi headlessly on a task without risking your working tree, protected branches, or token budget. <code>pi-harness run</code> isolates each run in an <code>agent/&lt;runId&gt;</code> worktree, enforces caps and ref fences, and writes a structured handoff before marking the branch ready.</p>
+      <p class="lede">Run Pi headlessly on a task without risking your working tree, protected branches, or token budget. <a href="cli.html#run"><code>pi-harness run</code></a> isolates each run in an <code>agent/&lt;runId&gt;</code> worktree, enforces caps and ref fences, and writes a structured handoff before marking the branch ready.</p>
 
       <ol class="lifecycle" aria-label="Contained run lifecycle">
         <li><span class="life-step">1</span> worktree <code>agent/&lt;runId&gt;</code></li>
@@ -301,7 +303,7 @@ pi-harness eval capture --run &lt;runId&gt;</code></pre>
 
       <div class="exit-wrap">
         <table class="exit-table">
-          <caption>Exit codes for <code>pi-harness run</code>. Distinct from eval exit codes.</caption>
+          <caption>Exit codes for <code>pi-harness run</code>. Distinct from eval exit codes. A dirty tree returns <code>13</code>, or <code>11</code> if a budget also tripped. Recovery: <a href="operations.html#troubleshooting">troubleshooting 10–15</a>.</caption>
           <thead>
             <tr>
               <th scope="col">Code</th>
@@ -327,7 +329,7 @@ pi-harness eval capture --run &lt;runId&gt;</code></pre>
         </li>
         <li class="card">
           <h3><code>pi-harness run prune</code></h3>
-          <p>Cleans up leftover contained worktrees whose branches still exist in the parent repo without deleting <code>agent/&lt;runId&gt;</code> refs.</p>
+          <p>Cleans up leftover contained worktrees whose branches still exist in the parent repo without deleting <code>agent/&lt;runId&gt;</code> refs. <a href="cli.html#prune">Prune reference →</a></p>
         </li>
         <li class="card">
           <h3><code>ref-guard</code></h3>
@@ -343,11 +345,11 @@ pi-harness eval capture --run &lt;runId&gt;</code></pre>
         </li>
         <li class="card">
           <h3><code>handoff-gate</code></h3>
-          <p>Writes <code>.pi/runs/&lt;runId&gt;.handoff.json</code> with branch, worktree path, changed files, check/eval results, budget snapshot, and commit/diff summary. When <code>requireEval</code> is true, runs the union of <code>handoff.evalTags</code> and <code>handoff.evalCaseIds</code>. Pushing <code>agent/&lt;runId&gt;</code> requires status <code>ready</code>.</p>
+          <p>The launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> with branch, worktree path, changed files, check/eval results, budget snapshot, and commit/diff summary. When <code>requireEval</code> is true, runs the union of <code>handoff.evalTags</code> and <code>handoff.evalCaseIds</code>. Pushing <code>agent/&lt;runId&gt;</code> requires status <code>ready</code>.</p>
         </li>
         <li class="card">
           <h3>Dirty worktree</h3>
-          <p>Never auto-commits uncommitted work. A dirty exit leaves the worktree on disk, prints <code>git status</code> and <code>pi-harness run prune</code>, and marks the handoff incomplete.</p>
+          <p>Never auto-commits uncommitted work. A dirty exit leaves the worktree on disk, prints <code>git status</code> and <code>pi-harness run prune</code>, and marks the handoff incomplete. <a href="operations.html#worktrees">Worktree lifecycle →</a></p>
         </li>
         <li class="card">
           <h3>Opt-in <code>--push-branch</code></h3>
@@ -362,7 +364,7 @@ pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns
 pi-harness run --prompt "implement the change" --push-branch
 pi-harness run prune</code></pre>
       </div>
-      <p class="note">Flags, budget defaults, and exit codes: <a href="cli.html#run">CLI reference</a>. Day-2 recovery: <a href="operations.html#troubleshooting">operations guide</a>.</p>
+      <p class="note">Flags, budget defaults, and exit codes: <a href="cli.html#run">CLI run reference</a>. Cleanup: <a href="cli.html#prune">run prune</a>. Worktrees and recovery: <a href="operations.html#worktrees">operations guide</a>.</p>
     </div>
   </section>
 
@@ -370,14 +372,14 @@ pi-harness run prune</code></pre>
     <div class="wrap">
       <span class="eyebrow">Stacks</span>
       <h2 id="packs-title">Stack packs</h2>
-      <p class="lede">Prebuilt <code>harness.json</code> presets, <code>AGENTS.md</code> conventions, and protected paths for common stacks. <code>pi-harness init</code> detects your stack automatically, or pass <code>--pack</code> to pick one.</p>
+      <p class="lede">Prebuilt <code>harness.json</code> presets, <code>AGENTS.md</code> conventions, and protected paths for common stacks. <a href="cli.html#init"><code>pi-harness init</code></a> detects your stack automatically, or pass <code>--pack</code> to pick one.</p>
       <ul class="grid grid-packs">
         <li class="card">
           <h3><code>node</code></h3>
           <p>Node.js / TypeScript backend conventions.</p>
           <dl>
             <dt>Detects</dt>
-            <dd>A <code>package.json</code> without a Next.js dependency</dd>
+            <dd>Any other readable <code>package.json</code> after the Rails, Next.js, and React checks</dd>
             <dt>Protects</dt>
             <dd><code>.env*</code>, lockfiles</dd>
           </dl>
@@ -397,7 +399,7 @@ pi-harness run prune</code></pre>
           <p>React + TypeScript frontends that are not Next.js (Vite, Create React App).</p>
           <dl>
             <dt>Detects</dt>
-            <dd>A <code>package.json</code> with <code>react</code> and <code>react-dom</code>, and no <code>next</code></dd>
+            <dd>A <code>package.json</code> with <code>react</code> and <code>react-dom</code> in dependencies, devDependencies, or peerDependencies, and no <code>next</code></dd>
             <dt>Protects</dt>
             <dd><code>.env*</code>, lockfiles, <code>vite.config.*</code>, build output</dd>
           </dl>
@@ -413,7 +415,7 @@ pi-harness run prune</code></pre>
           </dl>
         </li>
       </ul>
-      <p class="note">Detection order is Rails, Next.js, React, then Node. A Next.js app also depends on <code>react</code>, so it is matched first, and a Rails app with a React frontend stays a Rails app.</p>
+      <p class="note">Detection order is Rails, Next.js, React, then Node. A Next.js app also depends on <code>react</code>, so it is matched first, and a Rails app with a React frontend stays a Rails app. <a href="cli.html#init-detect">Init detection →</a></p>
 
       <div class="overlays" role="group" aria-labelledby="overlays-title">
         <h3 class="group-title" id="overlays-title">Overlays</h3>
@@ -464,6 +466,7 @@ pi-harness run prune</code></pre>
             <li><code>--no-hooks</code>: skip the pre-commit hook</li>
             <li><code>--strict</code>: lint warnings fail the checks gate</li>
           </ul>
+          <p class="note">Full flag list: <a href="cli.html#init-flags">init flags</a>.</p>
         </li>
         <li>
           <h3>Install the harness into Pi</h3>
@@ -480,14 +483,15 @@ pi-harness run prune</code></pre>
         </li>
         <li>
           <h3>Give the pre-commit hook a binary</h3>
-          <p>Because <code>npx</code> does not leave a binary behind, the pre-commit hook needs <code>pi-harness</code> in <code>node_modules/.bin</code> or on your PATH. In a Node project, add it as a dev dependency:</p>
+          <p>Because <code>npx</code> does not leave a binary behind, the pre-commit hook needs <code>pi-harness</code> in <code>node_modules/.bin</code> or on your PATH so it can run <a href="cli.html#scan"><code>pi-harness scan</code></a>. In a Node project, add it as a dev dependency:</p>
           <div class="code" data-label="dev dependency command">
             <div class="code-bar"><span class="code-label">dev dependency command</span></div>
 <pre tabindex="0"><code>npm install -D github:flatanimals/pi-harness</code></pre>
           </div>
-          <p>For a global install from a clone, or to skip the hook with <code>--no-hooks</code>, see the <a href="cli.html#init">CLI reference</a> and the <a href="https://github.com/flatanimals/pi-harness#quickstart">README quickstart</a>.</p>
+          <p>For a global install from a clone, or to skip the hook with <code>--no-hooks</code>, see the <a href="cli.html#init">CLI init reference</a> and the <a href="https://github.com/flatanimals/pi-harness#quickstart">README quickstart</a>.</p>
         </li>
       </ol>
+      <p class="note">Coding agents can start from <a href="llms.txt">llms.txt</a> for a compact index of commands, config keys, and trust rules.</p>
       <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
     </div>
   </section>
