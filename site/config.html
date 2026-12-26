@@ -32,7 +32,7 @@
 <main id="main" tabindex="-1">
   <section class="doc-hero" aria-labelledby="title">
     <div class="wrap">
-      <span class="eyebrow">v0.4.1</span>
+      <span class="eyebrow">v0.4.2</span>
       <h1 id="title">Configuration reference</h1>
       <p class="lede">Keys, JSON types, and defaults from <code>schemas/harness.schema.json</code>, <code>schemas/evals.schema.json</code>, and the loader in <code>src/config/loader.ts</code>.</p>
       <p>Raw schemas: <a href="https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json">harness.schema.json</a> · <a href="https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/evals.schema.json">evals.schema.json</a></p>
@@ -55,7 +55,7 @@
 
     <article class="doc-body">
       <h2 id="load">Loading</h2>
-      <p>The loader looks for <code>.pi/harness.json</code>, then <code>harness.json</code>, in the session working directory. Missing config uses built-in defaults. Invalid JSON or schema errors warn and fall back to defaults for in-session gates. <code>pi-harness run</code> treats an invalid present config as a setup error (exit <code>14</code>).</p>
+      <p>The loader looks for <code>.pi/harness.json</code>, then <code>harness.json</code>, in the session working directory. Missing config uses built-in defaults. Invalid JSON or schema errors warn and fall back to defaults for in-session gates. <code>pi-harness run</code> treats an invalid present config as a setup error (exit <code>14</code>). Session gates snapshot the effective config at <code>session_start</code>, or on the first read if that event has not fired yet, and keep that snapshot for the rest of the run.</p>
       <p>Both schemas set <code>additionalProperties: false</code>. Unknown keys fail validation.</p>
       <div class="code" data-label="minimal harness.json">
         <div class="code-bar"><span class="code-label">minimal harness.json</span></div>
@@ -97,7 +97,7 @@
       <p>Check commands run via <code>sh -c</code> and only when Pi reports the project as trusted. Exact matches of a configured check command skip approval.</p>
 
       <h3 id="protectedPaths">protectedPaths</h3>
-      <p>Type: string[]. User patterns are added to the defaults <code>.env</code>, <code>.git/</code>, and <code>node_modules/</code>. Matching is gitignore-like: a pattern without a slash matches a path component at any depth; a pattern with a slash is anchored to the repo root. Bash commands are analyzed too. Untrusted projects keep additive <code>protectedPaths</code>.</p>
+      <p>Type: string[]. User patterns are added to the defaults <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, and <code>harness.json</code>. A project cannot remove those defaults. Matching is gitignore-like: a pattern without a slash matches a path component at any depth; a pattern with a slash is anchored to the repo root. Bash commands are analyzed too. Untrusted projects keep additive <code>protectedPaths</code>.</p>
 
       <h3 id="planDir">planDir</h3>
       <p>Type: string. Default: <code>docs/plans</code>. Writes under this directory are exempt from approval, and changed files under it are skipped by the checks gate. The loader always adds <code>&lt;planDir&gt;/**</code> to <code>approval.exemptPaths</code>. Ignored in untrusted projects (reset to <code>docs/plans</code>).</p>
@@ -275,7 +275,7 @@
           </tbody>
         </table>
       </div>
-      <p>Still applied in untrusted projects: additive <code>protectedPaths</code> (defaults <code>.env</code>, <code>.git/</code>, <code>node_modules/</code> always included), component <code>name</code> / <code>paths</code>, <code>checks</code> tuning, <code>runLog.enabled</code>, non-exporting <code>usage</code> options, <code>containment.allowedCommands</code>, <code>budget</code>, and <code>handoff.requireEval</code> / tags / ids.</p>
+      <p>Still applied in untrusted projects: additive <code>protectedPaths</code> (defaults <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, and <code>harness.json</code> always included), component <code>name</code> / <code>paths</code>, <code>checks</code> tuning, <code>runLog.enabled</code>, non-exporting <code>usage</code> options, <code>containment.allowedCommands</code>, <code>budget</code>, and <code>handoff.requireEval</code> / tags / ids.</p>
       <p class="callout-info">Eval fixtures are stricter still: secret-scan stays enabled with write/commit/push coverage, default <code>protectedPaths</code> stay present, allowlists from overrides are stripped, ref-guard stays enabled, merge/publish fences stay on, <code>handoff.requireChecks</code> is forced on, and <code>handoff.pushBranch</code> is forced off. Run-log and usage JSONL stay on so graders can assert gate outcomes; OTLP stays off. Isolated eval worktrees always use the builtin secret scanner. Fixtures may set <code>approval.mode: "off"</code>.</p>
 
       <h2 id="evals">.pi/evals.json</h2>

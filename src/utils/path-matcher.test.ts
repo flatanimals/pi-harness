@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { isPathProtected, isPathExempt } from "./path-matcher.js";
 
 describe("isPathProtected", () => {
-  const protectedPaths = [".env", ".git/", "node_modules/", "config/secrets/**"];
+  const protectedPaths = [".env", ".git/", "node_modules/", ".pi/harness.json", "harness.json", "config/secrets/**"];
 
   it("matches exact file", () => {
     expect(isPathProtected(".env", protectedPaths)).toBe(".env");
+    expect(isPathProtected(".pi/harness.json", protectedPaths)).toBe(".pi/harness.json");
+    expect(isPathProtected("harness.json", protectedPaths)).toBe("harness.json");
   });
 
   it("matches directory prefix", () => {

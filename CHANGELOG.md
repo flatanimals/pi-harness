@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-26
+
+### Fixed
+
+- Default `protectedPaths` always include `.pi/harness.json` and `harness.json`
+  alongside `.env`, `.git/`, and `node_modules/`. A project's `harness.json`
+  may add paths and cannot remove these defaults. Writes, edits, and mutating
+  bash commands against the config files are blocked, including when
+  `approval.mode` is `"contained"`.
+- Session gates snapshot the effective config at `session_start`, or on the
+  first read if that event has not fired yet. Later on-disk edits to
+  `.pi/harness.json` or `harness.json` do not change the active run.
+
 ## [0.4.1] - 2026-12-26
 
 ### Fixed
@@ -188,7 +201,8 @@ install from GitHub source. The CLI command is `pi-harness`.
 - The untrusted-project secret-scan test used a low-entropy fake key that gitleaks ignores, so it
   failed on any machine with gitleaks installed.
 
-[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/flatanimals/pi-harness/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/flatanimals/pi-harness/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/flatanimals/pi-harness/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/flatanimals/pi-harness/compare/v0.2.0...v0.3.0

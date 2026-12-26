@@ -5,7 +5,7 @@
  * - protectedPaths: array of path patterns to protect
  *
  * Default protected paths (always included):
- * - .env, .git/, node_modules/
+ * - .env, .git/, node_modules/, .pi/harness.json, harness.json
  *
  * Also intercepts bash commands that reference protected paths with
  * mutating operations (best-effort detection).

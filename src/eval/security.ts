@@ -87,11 +87,9 @@ export function applySecureHarnessOverrides(
 
   // --- Security invariants (never bypassed by eval config / fixtures) ---
 
-  const protectedPaths = [
-    ...defaults.protectedPaths,
-    ...(merged.protectedPaths ?? []),
+  merged.protectedPaths = [
+    ...new Set([...defaults.protectedPaths, ...(merged.protectedPaths ?? [])]),
   ];
-  merged.protectedPaths = [...new Set(protectedPaths)];
 
   const scanner =
     merged.secretScan?.scanner === "gitleaks" ||

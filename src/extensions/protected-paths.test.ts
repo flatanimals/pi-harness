@@ -23,7 +23,13 @@ describe("protected-paths extension", () => {
   beforeEach(() => {
     repo = realpathSync(mkdtempSync(join(tmpdir(), "protected-paths-")));
     mkdirSync(join(repo, ".pi"), { recursive: true });
-    writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ protectedPaths: ["*.lock", "db/schema.rb"] }));
+    writeFileSync(
+      join(repo, ".pi", "harness.json"),
+      JSON.stringify({
+        protectedPaths: ["*.lock", "db/schema.rb"],
+        approval: { mode: "contained" },
+      })
+    );
     originalCwd = process.cwd();
     process.chdir(repo);
     clearConfigCache();
@@ -41,6 +47,8 @@ describe("protected-paths extension", () => {
       [".git/hooks/pre-commit", ".git/"],
       ["packages/a/yarn.lock", "*.lock"],
       ["db/schema.rb", "db/schema.rb"],
+      [".pi/harness.json", ".pi/harness.json"],
+      ["harness.json", "harness.json"],
     ])("blocks %s (relative)", async (path, pattern) => {
       const { call, ctx } = setup(repo);
       const result = await call("write", { path, content: "x" });
@@ -51,6 +59,18 @@ describe("protected-paths extension", () => {
     it("blocks absolute paths inside the repo", async () => {
       const { call } = setup(repo);
       const result = await call("edit", { path: join(repo, ".git", "hooks", "pre-commit"), edits: [] });
+      expect(result).toEqual(expect.objectContaining({ block: true }));
+    });
+
+    it.each([".pi/harness.json", "harness.json"])("blocks edit of %s", async (path) => {
+      const { call } = setup(repo);
+      const result = await call("edit", { path, edits: [] });
+      expect(result).toEqual(expect.objectContaining({ block: true }));
+    });
+
+    it.each([".pi/harness.json", "harness.json"])("blocks absolute write of %s", async (rel) => {
+      const { call } = setup(repo);
+      const result = await call("write", { path: join(repo, rel), content: "{}" });
       expect(result).toEqual(expect.objectContaining({ block: true }));
     });
 
@@ -87,6 +107,9 @@ describe("protected-paths extension", () => {
       "ls && rm yarn.lock",
       "cd .git && rm config",
       `rm -rf ${"REPO"}/.git/hooks`,
+      "rm .pi/harness.json",
+      "echo '{}' > harness.json",
+      `rm -rf ${"REPO"}/.pi/harness.json`,
     ])("blocks %j", async (template) => {
       const { call } = setup(repo);
       const command = template.replace("REPO", repo);

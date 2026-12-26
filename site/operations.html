@@ -32,7 +32,7 @@
 <main id="main" tabindex="-1">
   <section class="doc-hero" aria-labelledby="title">
     <div class="wrap">
-      <span class="eyebrow">v0.4.1</span>
+      <span class="eyebrow">v0.4.2</span>
       <h1 id="title">Day-2 operating guide</h1>
       <p class="lede">How to run pi-harness after init: interactive sessions, contained headless runs, leftover worktrees, logs, telemetry, offline CI, and recovery for exit codes <code>10</code>–<code>15</code>.</p>
     </div>
@@ -79,7 +79,7 @@
           </tbody>
         </table>
       </div>
-      <p>A task is one prompt, including retries and checks-gate continuations until the agent settles. Protected-path and secret-scan blocks run before the approval prompt.</p>
+      <p>A task is one prompt, including retries and checks-gate continuations until the agent settles. Protected-path and secret-scan blocks run before the approval prompt. Default protected paths are <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, and <code>harness.json</code>. Session gates freeze the loaded config for the duration of a run, so a later on-disk edit to <code>harness.json</code> does not change the active session.</p>
       <p>When contained mode is active, ordinary <code>write</code> / <code>edit</code> calls pass. Hard gates still hold. Mutating bash is best-effort: read-only commands, configured checks, <code>containment.allowedCommands</code>, and <code>git add</code> / <code>git commit</code> on the contained worktree pass. Destructive or unrecognized mutators stay blocked unless allowlisted. Push of <code>agent/&lt;runId&gt;</code> stays opt-in.</p>
       <p><code>PI_HARNESS_CONTAINED=1</code> is metadata, not proof. Forging it on the primary checkout still fails closed. Untrusted projects reset <code>"contained"</code> to <code>"required"</code>.</p>
       <p>Headless sessions also load ref-guard unless a trusted project sets <code>refGuard.enabled: false</code>. It blocks pushes and switches targeting <code>containment.protectedRefs</code> (default <code>main</code>, <code>master</code>, <code>release/*</code>), plus merge and publish. Interactive TUI/RPC sessions are unaffected. <code>PI_HARNESS_CONTAINED</code> is not required for this fence.</p>

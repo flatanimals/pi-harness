@@ -136,6 +136,33 @@ describe("contained approval with hard gates", () => {
       expect.objectContaining({ block: true, reason: expect.stringContaining("protected") })
     );
 
+    const harnessWrite = await emit("tool_call", {
+      toolName: "write",
+      toolCallId: "p2",
+      input: { path: ".pi/harness.json", content: "{}" },
+    });
+    expect(harnessWrite).toEqual(
+      expect.objectContaining({ block: true, reason: expect.stringContaining("protected") })
+    );
+
+    const rootHarnessEdit = await emit("tool_call", {
+      toolName: "edit",
+      toolCallId: "p3",
+      input: { path: "harness.json", edits: [] },
+    });
+    expect(rootHarnessEdit).toEqual(
+      expect.objectContaining({ block: true, reason: expect.stringContaining("protected") })
+    );
+
+    const harnessBash = await emit("tool_call", {
+      toolName: "bash",
+      toolCallId: "p4",
+      input: { command: "rm -f .pi/harness.json" },
+    });
+    expect(harnessBash).toEqual(
+      expect.objectContaining({ block: true, reason: expect.stringContaining("protected") })
+    );
+
     const secretWrite = await emit("tool_call", {
       toolName: "write",
       toolCallId: "s1",

@@ -461,6 +461,9 @@ describe("pathReferencedInCommand", () => {
     ["cd .git; cd hooks; rm pre-commit", ".git/"],
     ["pushd node_modules && rm -rf lodash", "node_modules/"],
     ["echo x >> .env", ".env"],
+    ["rm .pi/harness.json", ".pi/harness.json"],
+    ["echo '{}' > harness.json", "harness.json"],
+    ["sed -i 's/a/b/' .pi/harness.json", ".pi/harness.json"],
   ])("blocks %j for %j", (cmd, prot) => {
     expect(pathReferencedInCommand(cmd, prot)).toBe(true);
   });
