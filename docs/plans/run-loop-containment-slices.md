@@ -20,6 +20,7 @@ This plan breaks run-loop containment into 3–5 independently shippable slices.
 | **Secret scan** | `src/extensions/secret-scan.ts` | Blocks commit/push/write when secrets detected; uses `analyzeGitOps` from `src/secret-scan/git-ops.ts` |
 | **Task lifecycle** | `src/extensions/lifecycle.ts` | `onTaskStart` / `agent_settled`; `generateRunId()`; `beginTaskIdentity()` currently always allocates a new id |
 | **Eval security** | `src/eval/security.ts` | Force-enables secret-scan / run-log / usage in eval worktrees; fixtures may set `approval.mode: "off"` |
+| **Eval cases / selection** | `src/eval/types.ts`, `src/eval/loader.ts` | Cases may carry `tags?: string[]`. `selectCases` filters by id only; unknown ids are a setup error. There is no tag selector today |
 | **Config schema / trust** | `schemas/harness.schema.json`, `schemas/evals.schema.json`, `src/config/trust.ts` | Both schemas set `additionalProperties: false`. Untrusted projects reset any non-default `approval.mode` back to `"required"` |
 | **CLI dispatcher** | `bin/pi-harness.mjs` | Dispatches `init`, `scan`, `eval` only |
 
@@ -29,7 +30,7 @@ Pi extension hooks used below (from `@earendil-works/pi-coding-agent`):
 - `turn_start` and `tool_execution_end` handlers return void.
 - `message_end` may only replace the message (`MessageEndEventResult`).
 - `agent_before_settle` / `turn_end` may return `{ continue?, entries? }`.
-- `ExtensionContext` exposes `hasUI`, `cwd`, `abort()`, and `shutdown()`.
+- `ExtensionContext` exposes `hasUI`, `cwd`, `abort()`, and `shutdown()`. `hasUI` is true in TUI and RPC modes.
 - `HARNESS_EVENTS` today: `pi-harness:approval`, `pi-harness:check`, `pi-harness:block`. `BlockEvent.source` is `"protected-paths" | "secret-scan"`.
 
 ### Key gaps
@@ -42,16 +43,28 @@ Pi extension hooks used below (from `@earendil-works/pi-coding-agent`):
 
 ---
 
+## Decisions
+
+These close the previous open questions. Slice specs below are written to match them.
+
+1. **Dirty worktree:** Do not auto-commit. If the worktree is dirty at exit, leave it on disk and print the worktree path plus a `git status` summary in the run report. Clean runs remove the worktree and keep the local `agent/<runId>` branch.
+2. **Budget precedence:** CLI flags override `harness.json`. No `--strict-config` flag. Log the resolved effective budget at run start.
+3. **Handoff eval selection:** Union of `handoff.evalTags` matches and `handoff.evalCaseIds`. If neither is set, run the full default suite. This applies only when `handoff.requireEval` is true.
+4. **Branch push:** Local-only by default, including after a successful handoff. Push `agent/<runId>` only when `--push-branch` is passed or `handoff.pushBranch` is true.
+5. **Ref-guard without the launcher:** Activate whenever `ctx.hasUI === false`, unless `refGuard.enabled` is false. Raw headless Pi sessions get the protected-ref fence even without `pi-harness run`. Interactive TUI/RPC sessions (`hasUI === true`) are unaffected.
+
+---
+
 ## Slice 1: `pi-harness run` Launcher + Extension Ref Guard
 
-**Goal:** Provide a first-class CLI command that creates a named-branch worktree, spawns headless Pi inside it, keeps the branch inspectable after the worktree is removed, and enforces git ref protection via an extension guard. This command is the single-worker primitive for any future orchestrator.
+**Goal:** Provide a first-class CLI command that creates a named-branch worktree, spawns headless Pi inside it, keeps committed work inspectable after a clean exit, and enforces git ref protection via an extension guard. This command is the single-worker primitive for any future orchestrator.
 
 ### Design rationale
 
 A Pi extension loads *after* Pi has already started in its `cwd`, so worktree creation cannot live purely inside an extension. Instead:
 
-1. **Launcher (`pi-harness run`)** — Creates the worktree on `agent/<runId>`, spawns Pi, preserves the local branch, removes the worktree directory.
-2. **Extension guard (`ref-guard`)** — Blocks pushes/checkouts/updates of protected refs from inside the running session.
+1. **Launcher (`pi-harness run`)** — Creates the worktree on `agent/<runId>`, spawns Pi, preserves the local branch, and removes the worktree directory only when the tree is clean.
+2. **Extension guard (`ref-guard`)** — Blocks pushes/checkouts/updates of protected refs whenever the session has no dialog UI.
 
 `createEvalWorktree` must not be called unchanged: it detaches HEAD and force-deletes the tree, which would drop uncommitted work and leave no `agent/<runId>` ref.
 
@@ -72,26 +85,31 @@ A Pi extension loads *after* Pi has already started in its `cwd`, so worktree cr
 - Extend `beginTaskIdentity` (or equivalent) so a contained session reuses `PI_HARNESS_RUN_ID`. Otherwise the branch name and run-log/usage `runId` diverge.
 - Spawn headless Pi with `cwd` inside the worktree. Reuse `runPiSession` patterns, but overlay the containment env (today `pi-runner.ts` forwards `process.env` only) and do not hard-code eval-only flags if production runs need a different session mode.
 - On exit:
-  - Always remove the worktree directory after the session ends.
   - Keep the local `agent/<runId>` branch in the parent repo so commits remain inspectable.
-  - If the worktree is dirty, do **not** `worktree remove --force` by default. Either refuse cleanup and leave the worktree path in the exit report, or require the agent to commit before handoff. Force-remove is eval-only behavior.
-  - `--push-branch` (opt-in) pushes `agent/<runId>` to origin after a successful contained run. Default is local-only. Merge and publish stay blocked (Slice 5).
-- Exit codes are run-specific (success, budget exceeded, checks/eval failed, blocked, setup error). Do not reuse `EVAL_EXIT` (`0` pass / `1` grading fail / `2` setup).
+  - **Clean worktree:** remove the worktree directory. Do not use eval-style `worktree remove --force` as the default.
+  - **Dirty worktree:** do not auto-commit and do not remove the worktree. Print the worktree path and a `git status` summary in the run report so the tree can be inspected.
+  - Push `agent/<runId>` only when `--push-branch` is set or `handoff.pushBranch` is true. Default is local-only, including after a later successful handoff (Slice 4). Until Slice 4 lands, `--push-branch` may push after a successful contained session. Merge and publish stay blocked (Slice 5).
+- Exit codes are run-specific (success, budget exceeded, checks/eval failed, blocked, setup error, dirty worktree left for inspection). Do not reuse `EVAL_EXIT` (`0` pass / `1` grading fail / `2` setup).
 
 #### Extension guard: `src/extensions/ref-guard.ts`
 
-- Active only when `PI_HARNESS_CONTAINED=1`.
+- Active when `ctx.hasUI === false`, unless `refGuard.enabled` is false. This covers both `pi-harness run` and a raw headless Pi session. `PI_HARNESS_CONTAINED=1` is **not** required for the fence.
+- Interactive TUI and RPC sessions (`hasUI === true`) are unaffected.
 - Block `git push`, `git checkout`, `git switch`, and ref updates that target `containment.protectedRefs` (default `main`, `master`, `release/*`).
 - Detect git subcommands with the quote-aware parser already used by secret-scan (`analyzeGitOps` / `parseGit` in `src/secret-scan/git-ops.ts`). `analyzeBashCommand` only classifies mutating vs read-only; it does not extract target refs. `git checkout` / `git switch` / `git push` are mutating under the current git classifier, but `git push origin main` vs `git push origin agent/<runId>` cannot be distinguished without parsing args.
 - Register with the hard gates in `src/extensions/index.ts` (before approval-gate), same order as protected-paths and secret-scan.
 - Extend `BlockEvent.source` with `"ref-guard"` and emit `HARNESS_EVENTS.block`.
 - Config:
   ```ts
+  refGuard?: {
+    enabled?: boolean;          // default true; ignored (forced on) in untrusted projects
+  }
   containment?: {
     protectedRefs?: string[];   // default ["main", "master", "release/*"]
   }
   ```
 - Update `src/config/types.ts`, `src/config/loader.ts`, and `schemas/harness.schema.json` (`additionalProperties: false` will reject unknown keys).
+- `refGuard.enabled: false` weakens a gate. Untrusted projects must ignore that setting, same pattern as `approval.mode: "off"`.
 
 ### Reuses
 
@@ -100,17 +118,21 @@ A Pi extension loads *after* Pi has already started in its `cwd`, so worktree cr
 - `src/secret-scan/git-ops.ts` — git subcommand parsing
 - `src/utils/bash-analyzer.ts` — mutating vs read-only classification only
 - `src/extensions/lifecycle.ts` — `generateRunId()`
+- `ctx.hasUI` — same headless signal approval-gate already uses
 
 ### Acceptance criteria
 
-- [ ] `pi-harness run --prompt "..."` creates a named-branch worktree, spawns Pi, removes the worktree directory on a clean exit, and leaves `agent/<runId>` in the parent repo
+- [ ] `pi-harness run --prompt "..."` creates a named-branch worktree, spawns Pi, and leaves `agent/<runId>` in the parent repo
+- [ ] Clean exit removes the worktree directory and keeps `agent/<runId>`
+- [ ] Dirty exit leaves the worktree on disk, does not auto-commit, and prints the worktree path plus `git status` in the run report
 - [ ] Generated branch name follows `agent/<runId>` and matches run-log `runId` via `PI_HARNESS_RUN_ID`
 - [ ] Containment env vars are set in the spawned Pi process
-- [ ] Dirty worktree is not force-deleted; exit report includes the worktree path or requires a commit
-- [ ] `git push origin main` and `git checkout main` are blocked by ref-guard with an actionable error
+- [ ] `git push origin main` and `git checkout main` are blocked by ref-guard with an actionable error when `ctx.hasUI === false`
+- [ ] The same protected-ref blocks apply to a raw headless Pi session without `pi-harness run`
+- [ ] `refGuard.enabled: false` disables the fence in a trusted project; untrusted projects cannot disable it
 - [ ] `git push origin agent/<runId>` is not treated as a protected-ref push
-- [ ] `--push-branch` pushes only `agent/<runId>`
-- [ ] Interactive sessions (`PI_HARNESS_CONTAINED` unset) are unaffected by ref-guard
+- [ ] Default run does not push; `--push-branch` pushes only `agent/<runId>`
+- [ ] Interactive TUI/RPC sessions (`hasUI === true`) are unaffected by ref-guard
 - [ ] `bin/pi-harness.mjs` dispatches `run`
 
 ### Non-goals
@@ -119,6 +141,7 @@ A Pi extension loads *after* Pi has already started in its `cwd`, so worktree cr
 - Blocking all network; only ref protection.
 - Orchestrator / multi-worker coordination.
 - Changing eval worktrees; they stay detached and disposable.
+- Auto-committing leftover files onto `agent/<runId>`.
 
 ---
 
@@ -143,6 +166,8 @@ A Pi extension loads *after* Pi has already started in its `cwd`, so worktree cr
 - Cost totals: export a snapshot from usage-meter or recompute from the same `usageFromMessage` path. Do not scrape usage JSONL as the live source of truth.
 - Structured exit report: extend run-log beyond `"start" | "end"` (for example `event: "budget-exceeded"`) with which budget hit and final totals.
 - CLI pass-through on `pi-harness run`: `--max-cost`, `--max-turns`, `--max-wall-clock`.
+- **Precedence:** CLI flags override `harness.json`. There is no `--strict-config` flag.
+- At run start, log the resolved effective budget (config values after CLI overrides) to the run report / run-log for auditability.
 
 ### Reuses
 
@@ -158,12 +183,15 @@ A Pi extension loads *after* Pi has already started in its `cwd`, so worktree cr
 - [ ] Run-log records which budget hit and final totals
 - [ ] Budgets default to unlimited when omitted
 - [ ] CLI flags override harness.json budget values
+- [ ] No `--strict-config` flag is added
+- [ ] Run start logs the resolved effective budget
 - [ ] Tests cover each budget type independently
 
 ### Non-goals
 
 - Dynamic budget adjustment mid-run.
 - Quota management across multiple runs.
+- A config-lock flag that ignores CLI budget overrides.
 
 ---
 
@@ -181,12 +209,14 @@ Pre-v1, do not add `approval.headlessBehavior`. `approval.mode` becomes `"requir
 | `"contained"` | Autonomous writes allowed **only when** the containment marker is set, at least one hard budget is active, and `ctx.hasUI === false`. Otherwise fails closed. |
 | `"off"` | Explicit opt-out. Unchanged. Still ignored in untrusted projects by `restrictUntrustedConfig`. |
 
+Ref-guard (Slice 1) is independent of this enum: it activates on `ctx.hasUI === false` even when approval is `"off"` or the session was not started by `pi-harness run`. Contained writes still require the launcher marker.
+
 ### `"contained"` mode details
 
 **Activation requirements** (all must be true, else fails closed):
 
 - `PI_HARNESS_CONTAINED=1`
-- At least one of `budget.maxCostUsd`, `budget.maxTurns`, `budget.maxWallClockMs` is set
+- At least one of `budget.maxCostUsd`, `budget.maxTurns`, `budget.maxWallClockMs` is set (after CLI overrides)
 - `ctx.hasUI === false`
 
 **When active:**
@@ -201,7 +231,7 @@ Pre-v1, do not add `approval.headlessBehavior`. `approval.mode` becomes `"requir
   - Configured check commands pass (`isConfiguredCheckCommand`)
   - `containment.allowedCommands` patterns pass
   - Git add/commit on the contained worktree pass (secret-scan still applies)
-  - Push of `PI_HARNESS_BRANCH` is deferred to the Slice 4 handoff gate; pushes to protected refs stay blocked
+  - Push of `PI_HARNESS_BRANCH` remains opt-in (`--push-branch` / `handoff.pushBranch`); Slice 4 additionally requires a successful handoff before that push. Pushes to protected refs stay blocked
   - Destructive / external commands stay blocked (`rm -rf`, hook bypass, merge, publish, unrecognized mutators) unless explicitly allowlisted
 - New approval decision value such as `"contained"` (today: `approved | rejected | aborted | blocked-headless`). Optional event `pi-harness:approval-contained`.
 
@@ -209,7 +239,7 @@ Pre-v1, do not add `approval.headlessBehavior`. `approval.mode` becomes `"requir
 
 `"contained"` is a weakening of the default approval gate. In untrusted projects, `restrictUntrustedConfig` must reset it to `"required"`, same as `"off"`.
 
-Eval fixtures that currently set `approval.mode: "off"` keep working. `"contained"` is not a substitute for evals unless the eval runner also stamps the containment env and budgets.
+Eval fixtures that currently set `approval.mode: "off"` keep working. `"contained"` is not a substitute for evals unless the eval runner also stamps the containment env and budgets. Eval fixtures with `"off"` still hit ref-guard when `hasUI` is false, unless the fixture's trusted test config sets `refGuard.enabled: false`.
 
 ### Scope
 
@@ -233,8 +263,8 @@ Eval fixtures that currently set `approval.mode: "off"` keep working. `"containe
 
 - Existing `ctx.hasUI` check
 - `isPathExempt`, `isConfiguredCheckCommand`
-- Slice 1 containment env
-- Slice 2 budget-active check
+- Slice 1 containment env (for contained writes only)
+- Slice 2 budget-active check, using the resolved effective budget
 
 ### Acceptance criteria
 
@@ -249,12 +279,14 @@ Eval fixtures that currently set `approval.mode: "off"` keep working. `"containe
 - [ ] Schema rejects unknown `approval.mode` values
 - [ ] Exit report lists missing containment requirements when failing closed
 - [ ] `"off"` behavior unchanged
+- [ ] Raw headless `"off"` sessions still cannot push or check out protected refs while ref-guard is enabled
 
 ### Non-goals
 
 - Async approval queues or webhooks.
 - Approval persistence across runs.
 - Replacing evals' `approval.mode: "off"` fixtures in this slice.
+- Treating `"contained"` as active in a raw headless session that lacks the launcher marker.
 
 ---
 
@@ -270,18 +302,28 @@ Eval fixtures that currently set `approval.mode: "off"` keep working. `"containe
   handoff?: {
     requireChecks?: boolean;   // default true
     requireEval?: boolean;     // default false (opt-in)
-    evalCaseIds?: string[];    // specific eval cases to run
+    evalCaseIds?: string[];    // explicit case ids to include
+    evalTags?: string[];       // cases whose tags intersect this list
+    pushBranch?: boolean;      // default false; local-only unless CLI --push-branch
   }
   ```
 - **Primary trigger: `agent_before_settle`**, after checks-gate. Today checks-gate returns without `continue` once `retries >= maxRetries`, and the task still settles. Handoff-gate must treat remaining check failures as a failed handoff and write a structured report. Gating only on `git push` is insufficient: the agent can settle without pushing.
-- **Secondary trigger: `git push` of `agent/<runId>`**. Re-run or reuse the last handoff result; block the push if checks/evals failed.
+- **Secondary trigger: `git push` of `agent/<runId>`**. Re-run or reuse the last handoff result; block the push if checks/evals failed. Push remains opt-in (`--push-branch` or `handoff.pushBranch: true`) even after a successful handoff.
 - If the budget is already exceeded, skip further check retries and emit the budget report (`status: "budget-exceeded"`), not a checks retry.
-- Optional evals: call `runEvalCase` / `runEvalSuite` from `src/eval/runner.ts`. Those helpers create **their own** detached eval worktrees; they do not reuse the agent worktree. That is intended.
+- Optional evals (`requireEval: true`): call `runEvalCase` / `runEvalSuite` from `src/eval/runner.ts`. Those helpers create **their own** detached eval worktrees; they do not reuse the agent worktree. That is intended.
+- **Eval selection (union):**
+  - If `evalTags` is set, include cases whose `tags` intersect that list.
+  - If `evalCaseIds` is set, include those ids as well.
+  - If neither is set, run the full default suite.
+  - Unknown `evalCaseIds` are a setup error, matching `selectCases` today.
+  - `selectCases` currently filters by id only; tag matching is new handoff logic. Case files already support `tags`.
 - Structured exit report:
   ```ts
   {
-    status: "blocked-at-handoff" | "budget-exceeded" | "ready",
+    status: "blocked-at-handoff" | "budget-exceeded" | "ready" | "dirty-worktree",
     branch: "agent/<runId>",
+    worktreePath?: string,          // present when a dirty worktree is left on disk
+    gitStatusSummary?: string,
     checksRan: [...],
     checksFailed: [...],
     evalsRan: [...],
@@ -297,15 +339,21 @@ Eval fixtures that currently set `approval.mode: "off"` keep working. `"containe
 
 - `src/extensions/checks-gate.ts` (extract a callable check runner; keep `agent_before_settle` retry behavior)
 - `src/eval/runner.ts` `runEvalCase` / `runEvalSuite`
+- `src/eval/types.ts` `EvalCase.tags`
+- `src/eval/loader.ts` `selectCases` for id lookup / unknown-id errors
 - Slice 2 budget snapshot
-- Slice 1 branch env (`PI_HARNESS_BRANCH`)
+- Slice 1 branch env (`PI_HARNESS_BRANCH`) and dirty-worktree report fields
 
 ### Acceptance criteria
 
 - [ ] Settle with failing checks after `maxRetries` produces `blocked-at-handoff`, not a silent success
 - [ ] Push of `agent/<runId>` is blocked when handoff failed
-- [ ] `requireEval: true` runs the configured case ids in eval worktrees and blocks on failure
+- [ ] Successful handoff does not push unless `--push-branch` or `handoff.pushBranch: true`
+- [ ] `requireEval: true` with neither `evalTags` nor `evalCaseIds` runs the full default suite
+- [ ] `evalTags` and `evalCaseIds` together select the union of matching cases
+- [ ] Unknown `evalCaseIds` fail setup
 - [ ] Budget-exceeded runs emit the budget report and do not start another checks retry
+- [ ] Dirty worktree path and `git status` summary appear in the run report
 - [ ] Structured exit report written on block
 - [ ] Clean pass-through when required gates pass
 - [ ] Budget remaining included in the exit report
@@ -315,21 +363,23 @@ Eval fixtures that currently set `approval.mode: "off"` keep working. `"containe
 - Full CI integration (local pre-handoff validation only).
 - Automatic PR creation, merge, or publish.
 - Reusing the agent worktree as the eval worktree.
+- Changing `pi-harness eval --case` selection; tag union is for handoff only unless a later slice extends the eval CLI.
 
 ---
 
 ## Slice 5: Human Ship Decision Enforcement
 
-**Goal:** Contained autonomous runs stop at a verified local branch; humans own merge and publish.
+**Goal:** Headless autonomous runs stop at a verified local branch; humans own merge and publish.
 
 ### Scope
 
 - Extend `src/extensions/ref-guard.ts`:
   - Block merge: `git merge`, `gh pr merge`, and equivalent forge merge commands
   - Block publish: `npm publish`, `docker push`, and configured extras
+- Same activation as Slice 1: `ctx.hasUI === false`, unless `refGuard.enabled` is false. `PI_HARNESS_CONTAINED` is not required.
 - `analyzeBashCommand` does not special-case `gh`; unrecognized commands are treated as mutating, which is not the same as a dedicated merge/publish fence. Match these commands explicitly (same parser family as git-ops).
-- Keep protected-ref push blocks from Slice 1 even when `approval.mode` is `"off"`, as long as `PI_HARNESS_CONTAINED=1`.
-- Allow push of `agent/<runId>` only after Slice 4 handoff succeeds (or when handoff is not required). Do not treat feature-branch push as merge/publish.
+- Keep protected-ref push blocks from Slice 1 even when `approval.mode` is `"off"`.
+- Allow push of `agent/<runId>` only after Slice 4 handoff succeeds (or when handoff is not required) **and** push is opted in. Do not treat feature-branch push as merge/publish. Successful handoff alone does not push.
 - Config:
   ```ts
   containment?: {
@@ -341,27 +391,30 @@ Eval fixtures that currently set `approval.mode: "off"` keep working. `"containe
   ```
 - On `agent_settled`, record whether a merge/publish was attempted and blocked.
 - Schema + loader + types.
+- Untrusted projects cannot disable merge/publish blocks by turning ref-guard off.
 
 ### Reuses
 
-- Slice 1 ref-guard and containment env
+- Slice 1 ref-guard and `ctx.hasUI` activation
 - `src/secret-scan/git-ops.ts` parser style for command matching
 - `HARNESS_EVENTS.block`
 
 ### Acceptance criteria
 
-- [ ] `git merge` blocked when contained and `blockMerge: true`
-- [ ] `gh pr merge` blocked when contained and `blockMerge: true`
-- [ ] `npm publish` / `docker push` blocked when contained and `blockPublish: true`
+- [ ] `git merge` blocked when `hasUI === false`, ref-guard enabled, and `blockMerge: true`
+- [ ] `gh pr merge` blocked under the same conditions
+- [ ] `npm publish` / `docker push` blocked when `hasUI === false`, ref-guard enabled, and `blockPublish: true`
 - [ ] Run-log records attempted merge/publish with block reason
-- [ ] Blocks active only when `PI_HARNESS_CONTAINED=1`
-- [ ] Successful handoff may leave or optionally push `agent/<runId>`; it still cannot merge or publish
+- [ ] Blocks apply to raw headless sessions, not only `pi-harness run`
+- [ ] Interactive TUI/RPC sessions are unaffected
+- [ ] Successful handoff leaves `agent/<runId>` local unless push is opted in; it still cannot merge or publish
 
 ### Non-goals
 
 - Blocking all external side-effects (email, chat, etc.).
 - Post-merge rollback.
 - Performing the human merge or publish.
+- Pushing the feature branch by default after handoff.
 
 ---
 
@@ -379,13 +432,13 @@ Slice 4 (handoff gate)              ← requires Slice 1 (branch identity)
     │                                  and Slice 2 (budget-exceeded short-circuit)
     ↓
 Slice 5 (human ship)                ← requires Slice 1 (ref-guard)
-                                       and Slice 4 (feature-branch push only after handoff)
+                                       and Slice 4 (feature-branch push only after handoff, and only when opted in)
 ```
 
 **Dependency summary:**
 
 - Slice 1 and Slice 2 can be developed in parallel. Slice 2 is useful in interactive sessions too; contained approval requires both.
-- Slice 3 depends on Slice 1 (containment env) and Slice 2 (budget-active check).
+- Slice 3 depends on Slice 1 (containment env) and Slice 2 (budget-active check). Ref-guard itself does not wait on Slice 3.
 - Slice 4 depends on Slice 1 (branch identity) and Slice 2 (budget reporting / no retry after trip).
 - Slice 5 depends on Slice 1 (extends ref-guard) and Slice 4 (do not push a failed handoff).
 
@@ -395,7 +448,7 @@ Slice 5 (human ship)                ← requires Slice 1 (ref-guard)
 
 ## Consolidated Config Shape
 
-After all slices, `harness.json` gains these fields. Each slice that adds a field must update `src/config/types.ts`, `src/config/loader.ts`, `schemas/harness.schema.json`, and (for `approval.mode`) `schemas/evals.schema.json`. Untrusted-project policy in `src/config/trust.ts` must treat `"contained"` as a weakening setting.
+After all slices, `harness.json` gains these fields. Each slice that adds a field must update `src/config/types.ts`, `src/config/loader.ts`, `schemas/harness.schema.json`, and (for `approval.mode`) `schemas/evals.schema.json`. Untrusted-project policy in `src/config/trust.ts` must treat `"contained"` as a weakening setting, and must ignore `refGuard.enabled: false`.
 
 ```ts
 {
@@ -410,6 +463,9 @@ After all slices, `harness.json` gains these fields. Each slice that adds a fiel
     maxWallClockMs?: number;
     maxToolRetries?: number;
   },
+  refGuard?: {
+    enabled?: boolean;            // default true; headless sessions only
+  },
   containment?: {
     protectedRefs?: string[];     // default ["main", "master", "release/*"]
     allowedCommands?: string[];   // extra bash allowlist in contained mode
@@ -420,16 +476,8 @@ After all slices, `harness.json` gains these fields. Each slice that adds a fiel
     requireChecks?: boolean;      // default true
     requireEval?: boolean;        // default false
     evalCaseIds?: string[];
+    evalTags?: string[];
+    pushBranch?: boolean;         // default false
   }
 }
 ```
-
----
-
-## Open Questions
-
-1. **Dirty worktree policy:** If the agent leaves uncommitted files, should the launcher keep the worktree on disk for inspection, or auto-commit onto `agent/<runId>` before removal?
-2. **Budget CLI vs config precedence:** CLI flags override harness.json. Is a `--strict-config` flag needed?
-3. **Eval subset selection:** How should `handoff.evalCaseIds` interact with eval tags?
-4. **Branch push default:** Slice 1 keeps `--push-branch` opt-in so a contained run does not write to the remote unless asked. Should a successful handoff flip that default?
-5. **Headless without the launcher:** `approval.mode: "off"` plus a raw headless Pi session still skips the worktree fence. Is that acceptable as the explicit opt-out, or should ref-guard also activate whenever `ctx.hasUI === false`?
