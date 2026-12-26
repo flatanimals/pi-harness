@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'sha256-hwDvxyyNkT1w3XRBe/MWU4YzRw2/jxVdxRIV4yn2kys='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Operations guide · pi-harness</title>
+<meta name="description" content="Day-2 operating guide for pi-harness: interactive vs contained runs, worktree lifecycle, run artifacts, telemetry sinks, CI verification, and exit-code recovery.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="pi-harness, overview"><img src="favicon.svg" alt="" width="22" height="22"> pi-harness</a>
+    <nav class="docs-nav" aria-label="Documentation">
+      <ul>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="config.html">Config</a></li>
+        <li><a href="operations.html" aria-current="page">Operations</a></li>
+      </ul>
+    </nav>
+    <a class="header-github" href="https://github.com/flatanimals/pi-harness">GitHub ↗</a>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="doc-hero" aria-labelledby="title">
+    <div class="wrap">
+      <span class="eyebrow">v0.4.0</span>
+      <h1 id="title">Day-2 operating guide</h1>
+      <p class="lede">How to run pi-harness after init: interactive sessions, contained headless runs, leftover worktrees, logs, telemetry, offline CI, and recovery for exit codes <code>10</code>–<code>15</code>.</p>
+    </div>
+  </section>
+
+  <div class="wrap doc-layout">
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#modes">Interactive vs contained</a></li>
+        <li><a href="#worktrees">Worktree lifecycle</a></li>
+        <li><a href="#artifacts">Run artifacts</a></li>
+        <li><a href="#telemetry">Telemetry sinks</a></li>
+        <li><a href="#ci">CI and offline checks</a></li>
+        <li><a href="#troubleshooting">Exit codes 10–15</a></li>
+      </ul>
+    </nav>
+
+    <article class="doc-body">
+      <h2 id="modes">Interactive vs contained headless runs</h2>
+      <p>Use an interactive Pi session when a person is at the UI and should approve the first code change of each task. Use <code>pi-harness run</code> when the session is headless, the work should stay off the primary checkout, and cost / turn / wall-clock caps must always be on.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>approval.mode</code> behavior</caption>
+          <thead>
+            <tr><th scope="col">Mode</th><th scope="col">Interactive (<code>hasUI</code> true)</th><th scope="col">Headless (<code>hasUI</code> false)</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>"required"</code> (default)</td>
+              <td>First write, edit, or mutating bash of each task waits for approval. Plan-dir writes and exact configured check commands pass.</td>
+              <td>Fails closed. No approval UI means the change is blocked.</td>
+            </tr>
+            <tr>
+              <td><code>"contained"</code></td>
+              <td>Fails closed. Contained mode requires <code>hasUI === false</code>.</td>
+              <td>Autonomous writes only when git shows a linked worktree (<code>--git-dir</code> ≠ <code>--git-common-dir</code>), the branch is <code>agent/&lt;runId&gt;</code>, and resolved cost/turn/wall-clock budgets are active. Otherwise fails closed and writes a <code>containment-blocked</code> run-log event.</td>
+            </tr>
+            <tr>
+              <td><code>"off"</code></td>
+              <td>No approval prompt.</td>
+              <td>No approval prompt. Hard gates still apply: protected paths, secret-scan, and (when headless) ref-guard.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A task is one prompt, including retries and checks-gate continuations until the agent settles. Protected-path and secret-scan blocks run before the approval prompt.</p>
+      <p>When contained mode is active, ordinary <code>write</code> / <code>edit</code> calls pass. Hard gates still hold. Mutating bash is best-effort: read-only commands, configured checks, <code>containment.allowedCommands</code>, and <code>git add</code> / <code>git commit</code> on the contained worktree pass. Destructive or unrecognized mutators stay blocked unless allowlisted. Push of <code>agent/&lt;runId&gt;</code> stays opt-in.</p>
+      <p><code>PI_HARNESS_CONTAINED=1</code> is metadata, not proof. Forging it on the primary checkout still fails closed. Untrusted projects reset <code>"contained"</code> to <code>"required"</code>.</p>
+      <p>Headless sessions also load ref-guard unless a trusted project sets <code>refGuard.enabled: false</code>. It blocks pushes and switches targeting <code>containment.protectedRefs</code> (default <code>main</code>, <code>master</code>, <code>release/*</code>), plus merge and publish. Interactive TUI/RPC sessions are unaffected. <code>PI_HARNESS_CONTAINED</code> is not required for this fence.</p>
+      <div class="code" data-label="enable contained mode">
+        <div class="code-bar"><span class="code-label">enable contained mode</span></div>
+<pre tabindex="0"><code># in .pi/harness.json
+"approval": { "mode": "contained" }
+
+pi-harness run --prompt "implement the change"</code></pre>
+      </div>
+
+      <h2 id="worktrees">Worktree lifecycle</h2>
+      <ol>
+        <li>The launcher generates a <code>runId</code> (<code>YYYYMMDD-HHMMSS-xxxx</code>) and creates a linked worktree with <code>git worktree add -b agent/&lt;runId&gt;</code> from <code>--base-ref</code> (default <code>HEAD</code>).</li>
+        <li>Headless Pi runs inside that worktree with stamped containment and budget env vars.</li>
+        <li>After the session, the launcher writes the handoff report, then decides cleanup.</li>
+      </ol>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Cleanup after a contained run</caption>
+          <thead>
+            <tr><th scope="col">Outcome</th><th scope="col">Worktree directory</th><th scope="col"><code>agent/&lt;runId&gt;</code> branch</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Clean tree</td><td>Removed with <code>git worktree remove</code> (no <code>--force</code>)</td><td>Kept locally</td></tr>
+            <tr><td>Dirty tree (uncommitted files outside the run-log dir)</td><td>Left on disk. Prints <code>git status</code> and <code>pi-harness run prune</code></td><td>Kept. Uncommitted files are not on the branch</td></tr>
+            <tr><td><code>pi-harness run prune</code></td><td>Force-removes leftover contained worktrees whose branch still exists</td><td>Refs preserved</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Run-log and handoff files under the configured run-log dir (default <code>.pi/runs</code>) do not make a worktree dirty. Uncommitted files are never auto-committed.</p>
+      <p>Push is local-only by default. <code>agent/&lt;runId&gt;</code> is pushed with <code>git push -u origin agent/&lt;runId&gt;</code> only when <code>--push-branch</code> is passed or <code>handoff.pushBranch</code> is true, and only when handoff status is ready, the Pi session exited 0, and containment did not block. Merge and publish stay blocked.</p>
+      <div class="code" data-label="worktree cleanup">
+        <div class="code-bar"><span class="code-label">worktree cleanup</span></div>
+<pre tabindex="0"><code>pi-harness run --prompt "implement the change"
+pi-harness run prune
+git log agent/&lt;runId&gt;</code></pre>
+      </div>
+
+      <h2 id="artifacts">Inspecting run artifacts</h2>
+      <p>Contained runs write <code>.pi/runs/&lt;runId&gt;.handoff.json</code> (under the configured <code>runLog.dir</code>). Status is one of <code>ready</code>, <code>blocked-at-handoff</code>, <code>budget-exceeded</code>, or <code>dirty-worktree</code>.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Handoff report fields</caption>
+          <thead>
+            <tr><th scope="col">Field</th><th scope="col">Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>status</code>, <code>passed</code>, <code>reason</code></td><td>Handoff outcome and explanation.</td></tr>
+            <tr><td><code>branch</code>, <code>worktreePath</code></td><td><code>agent/&lt;runId&gt;</code> and the worktree path used for the session.</td></tr>
+            <tr><td><code>gitStatusSummary</code>, <code>incompleteReason</code></td><td>Present when the tree is dirty. Incomplete reason is that uncommitted files are not on the branch.</td></tr>
+            <tr><td><code>changedFiles</code></td><td>Files changed since the base ref.</td></tr>
+            <tr><td><code>checksRan</code>, <code>checksFailed</code>, <code>checksReused</code></td><td>Checks-gate results. Reused when the worktree fingerprint still matches the last pass.</td></tr>
+            <tr><td><code>evalsRan</code>, <code>evalsFailed</code></td><td>Filled only when <code>handoff.requireEval</code> is true.</td></tr>
+            <tr><td><code>budgetRemaining</code>, <code>budgetSnapshot</code></td><td>Remaining cost / turns / wall-clock, plus resolved, used, remaining, and exceeded.</td></tr>
+            <tr><td><code>commitSummary</code>, <code>diffSummary</code></td><td><code>git log --oneline base..HEAD</code> and <code>git diff --stat base</code>.</td></tr>
+            <tr><td><code>fingerprint</code></td><td>Worktree fingerprint used to reuse checks.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Daily JSONL lives next to the handoff file:</p>
+      <ul>
+        <li>Run log: <code>.pi/runs/YYYYMMDD.jsonl</code> (filename is the first 8 characters of <code>runId</code>).</li>
+        <li>Usage meter: <code>.pi/runs/YYYYMMDD.usage.jsonl</code>.</li>
+      </ul>
+      <p>Join the two streams on <code>runId</code> and <code>sessionId</code>. Both record <code>model</code> / <code>provider</code> when known. Run-log events: <code>start</code>, <code>end</code>, <code>budget-exceeded</code>, <code>containment-blocked</code>, <code>handoff</code>, <code>handoff-failed</code>. The start entry records the resolved budget. The end entry records changed files, write attempts, approval decisions, blocks, check results, duration, and abort status. Entries are secret-redacted.</p>
+      <p>In an interactive session, <code>run-log-show</code> reports whether logging is enabled, the log dir, and the active <code>runId</code>. <code>usage-show</code> prints current usage totals.</p>
+      <div class="code" data-label="inspect a run">
+        <div class="code-bar"><span class="code-label">inspect a run</span></div>
+<pre tabindex="0"><code>ls .pi/runs
+# handoff report
+# .pi/runs/&lt;runId&gt;.handoff.json
+# join keys: runId, sessionId
+# .pi/runs/YYYYMMDD.jsonl
+# .pi/runs/YYYYMMDD.usage.jsonl
+
+pi-harness eval capture --run &lt;runId&gt;</code></pre>
+      </div>
+
+      <h2 id="telemetry">Telemetry sinks</h2>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Usage sinks</caption>
+          <thead>
+            <tr><th scope="col">Sink</th><th scope="col">Config</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>JSONL</td><td><code>usage.jsonl</code> (default true)</td><td>Per-turn records in <code>&lt;runLog.dir&gt;/YYYYMMDD.usage.jsonl</code>. Summary writes a totals row with <code>turnIndex: -1</code>.</td></tr>
+            <tr><td>End-of-session summary</td><td><code>usage.summary</code> (default true)</td><td>UI notify when <code>hasUI</code> is true; otherwise printed to stdout.</td></tr>
+            <tr><td>OTLP</td><td><code>usage.otel.enabled</code> and a non-empty <code>usage.otel.endpoint</code></td><td>Off by default. Lazily imports optional OpenTelemetry packages. Headers come from <code>OTEL_EXPORTER_OTLP_HEADERS</code> only.</td></tr>
+            <tr><td>Prometheus textfile</td><td><code>usage.prometheusTextfile</code></td><td>Writes counters and a tokens-per-tool-call histogram. Empty path disables the sink.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Metric labels are cardinality-bounded: <code>model</code>, <code>provider</code>, <code>tool</code>, <code>token_type</code>, <code>phase</code>, <code>outcome</code> only. Session ids, paths, commands, repo, and user are never labels. Unknown tools become <code>other</code>, except MCP names which become <code>mcp</code>, plus any names in <code>usage.extraToolLabels</code>. <code>outcome</code> is <code>ok</code>, <code>error</code>, or <code>blocked</code>. <code>phase</code> is <code>plan</code>, <code>build</code>, <code>verify</code>, <code>review</code>, <code>ship</code>, or <code>none</code>.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Prometheus / OTLP metrics</caption>
+          <thead>
+            <tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col">Labels</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>pi_harness_tokens_total</code></td><td>counter</td><td>model, provider, tool, token_type, phase, outcome</td></tr>
+            <tr><td><code>pi_harness_cost_usd_total</code></td><td>counter</td><td>model, provider, tool, phase, outcome</td></tr>
+            <tr><td><code>pi_harness_tool_calls_total</code></td><td>counter</td><td>model, provider, tool, phase, outcome</td></tr>
+            <tr><td><code>pi_harness_tokens_per_tool_call</code></td><td>histogram</td><td>model, provider, tool, phase, outcome</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="ci">CI and offline verification</h2>
+      <p>This repository’s <code>npm run eval</code> runs <code>node ./bin/pi-harness.mjs eval --config evals/evals.json</code>. The default mock runner applies scripted tool actions through the real gates. No API keys or network are required.</p>
+      <div class="code" data-label="offline eval">
+        <div class="code-bar"><span class="code-label">offline eval</span></div>
+<pre tabindex="0"><code>npm test
+npm run eval
+pi-harness eval --config evals/evals.json --json</code></pre>
+      </div>
+      <p>The pre-commit hook runs <code>pi-harness scan --staged</code>. It needs a <code>pi-harness</code> binary in <code>node_modules/.bin</code> or on PATH. <code>npx</code> does not leave one behind. In a Node project, add the package as a dev dependency:</p>
+      <div class="code" data-label="dev dependency">
+        <div class="code-bar"><span class="code-label">dev dependency</span></div>
+<pre tabindex="0"><code>npm install -D github:flatanimals/pi-harness</code></pre>
+      </div>
+      <p>Without that binary, commits fail with “pi-harness not found”. Init warns when it cannot find one. Pass <code>--no-hooks</code> to skip the hook. Humans may set <code>PI_HARNESS_SKIP_SCAN=1</code>; agents cannot.</p>
+
+      <h2 id="troubleshooting">Troubleshooting exit codes 10–15</h2>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Contained-run exit codes: cause and recovery</caption>
+          <thead>
+            <tr><th scope="col">Code</th><th scope="col">Cause</th><th scope="col">Recovery</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>10</code></td>
+              <td>A <code>containment-blocked</code> event was written: <code>approval.mode</code> is <code>"contained"</code> but activation failed (not a linked worktree, branch is not <code>agent/&lt;runId&gt;</code>, budgets missing, or <code>hasUI</code> is true). Forged env vars do not unlock writes.</td>
+              <td>Trust the project, set <code>"approval": { "mode": "contained" }</code>, and start the session with <code>pi-harness run --prompt "…"</code>. Do not export <code>PI_HARNESS_CONTAINED=1</code> on the primary checkout.</td>
+            </tr>
+            <tr>
+              <td><code>11</code></td>
+              <td>In-session cost, turn, or wall-clock cap tripped, or the launcher killed Pi at <code>maxWallClockMs</code> (session code 124). A dirty tree plus a budget trip still returns <code>11</code>.</td>
+              <td>Read the <code>budget-exceeded</code> run-log event and <code>.pi/runs/&lt;runId&gt;.handoff.json</code>. Raise the cap and re-run: <code>pi-harness run --prompt "…" --max-cost 10 --max-turns 80 --max-wall-clock 45m</code>. If a dirty worktree remains, inspect it, then <code>pi-harness run prune</code>.</td>
+            </tr>
+            <tr>
+              <td><code>12</code></td>
+              <td>Handoff status <code>blocked-at-handoff</code>: required checks failed, selected evals failed, or <code>requireEval</code> could not load or select cases.</td>
+              <td>Open <code>.pi/runs/&lt;runId&gt;.handoff.json</code> and fix the listed checks or eval ids. Re-run the component check command from <code>harness.json</code>, or <code>pi-harness eval --case &lt;id&gt;</code>. Then <code>pi-harness run --prompt "…"</code> again.</td>
+            </tr>
+            <tr>
+              <td><code>13</code></td>
+              <td>The worktree still has uncommitted files outside the run-log dir, or a clean worktree could not be removed. Uncommitted files are not on <code>agent/&lt;runId&gt;</code>.</td>
+              <td>The launcher prints the leftover path and <code>git status</code>. Commit or discard inside that worktree, copy anything you need, then <code>pi-harness run prune</code>. The <code>agent/&lt;runId&gt;</code> ref is kept.</td>
+            </tr>
+            <tr>
+              <td><code>14</code></td>
+              <td>Setup error: missing or conflicting prompt flags, unknown argument, not a git repo, invalid <code>harness.json</code>, <code>handoff.requireEval</code> without tags/ids or with unknown case ids, <code>pi</code> not on PATH, invalid <code>--base-ref</code>, worktree create failure, unexpected branch name, or push failure.</td>
+              <td>Fix the reported error. Typical commands: <code>git rev-parse --is-inside-work-tree</code>, <code>command -v pi</code>, <code>pi-harness run --prompt "…"</code> (not both prompt flags), <code>git rev-parse --verify HEAD</code>.</td>
+            </tr>
+            <tr>
+              <td><code>15</code></td>
+              <td>The Pi session exited non-zero, and the handoff was not classified as budget, dirty, checks, or containment failure.</td>
+              <td>Read the session stderr printed by the launcher and the run-log <code>end</code> entry for that <code>runId</code>. Re-run with <code>pi-harness run --prompt "…"</code> after fixing the runner error.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Full flag lists: <a href="cli.html#run">CLI run reference</a>. Config keys: <a href="config.html">configuration reference</a>.</p>
+      <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>MIT License</p>
+    <nav aria-label="Project links">
+      <ul>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="config.html">Config</a></li>
+        <li><a href="operations.html" aria-current="page">Operations</a></li>
+        <li><a href="llms.txt">llms.txt</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness">Repository</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/SECURITY.md">Security</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/LICENSE">License</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var live = document.getElementById("copy-status");
+  if (!live || !navigator.clipboard || !window.isSecureContext) return;
+  var blocks = document.querySelectorAll(".code");
+  for (var i = 0; i < blocks.length; i++) {
+    (function (block) {
+      var pre = block.querySelector("pre");
+      var bar = block.querySelector(".code-bar");
+      var label = block.getAttribute("data-label") || "code";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "copy-btn";
+      btn.textContent = "Copy";
+      btn.setAttribute("aria-label", "Copy " + label);
+      btn.addEventListener("click", function () {
+        navigator.clipboard.writeText(pre.textContent.trim()).then(function () {
+          btn.textContent = "Copied";
+          live.textContent = "Copied " + label + " to clipboard";
+          setTimeout(function () { btn.textContent = "Copy"; live.textContent = ""; }, 2000);
+        }, function () {
+          live.textContent = "Copy failed. Select the text and copy it manually.";
+        });
+      });
+      (bar || block).appendChild(btn);
+    })(blocks[i]);
+  }
+})();
+</script>
+</body>
+</html>

@@ -16,7 +16,16 @@
 
 <header class="site-header">
   <div class="wrap">
-    <a class="brand" href="#top" aria-label="pi-harness, back to top"><img src="favicon.svg" alt="" width="22" height="22"> pi-harness</a>
+    <a class="brand" href="index.html" aria-label="pi-harness, overview"><img src="favicon.svg" alt="" width="22" height="22"> pi-harness</a>
+    <nav class="docs-nav" aria-label="Documentation">
+      <ul>
+        <li><a href="index.html" aria-current="page">Overview</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="config.html">Config</a></li>
+        <li><a href="operations.html">Operations</a></li>
+      </ul>
+    </nav>
+    <a class="header-github" href="https://github.com/flatanimals/pi-harness">GitHub ↗</a>
     <nav class="site-nav" aria-label="Sections">
       <ul>
         <li><a href="#what">What it is</a></li>
@@ -27,7 +36,6 @@
         <li><a href="#quickstart">Quickstart</a></li>
       </ul>
     </nav>
-    <a class="header-github" href="https://github.com/flatanimals/pi-harness">GitHub ↗</a>
   </div>
 </header>
 
@@ -274,7 +282,7 @@ pi-harness eval --llm-judge
 pi-harness eval --models model-a,model-b --concurrency 4 --trials 3
 pi-harness eval capture --run &lt;runId&gt;</code></pre>
       </div>
-      <p class="note">Full details, env vars and capture flags are in the <a href="https://github.com/flatanimals/pi-harness#eval-suite-pi-harness-eval">README eval section</a>.</p>
+      <p class="note">Flags, env vars, and capture options: <a href="cli.html#eval">CLI reference</a>. Suite and case format: <a href="config.html#evals">configuration reference</a>.</p>
     </div>
   </section>
 
@@ -354,7 +362,7 @@ pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns
 pi-harness run --prompt "implement the change" --push-branch
 pi-harness run prune</code></pre>
       </div>
-      <p class="note">Full details, budget defaults and untrusted-project rules are in the <a href="https://github.com/flatanimals/pi-harness#contained-run-pi-harness-run">README contained-run section</a>.</p>
+      <p class="note">Flags, budget defaults, and exit codes: <a href="cli.html#run">CLI reference</a>. Day-2 recovery: <a href="operations.html#troubleshooting">operations guide</a>.</p>
     </div>
   </section>
 
@@ -477,7 +485,7 @@ pi-harness run prune</code></pre>
             <div class="code-bar"><span class="code-label">dev dependency command</span></div>
 <pre tabindex="0"><code>npm install -D github:flatanimals/pi-harness</code></pre>
           </div>
-          <p>For a global install from a clone, or to skip the hook with <code>--no-hooks</code>, see the <a href="https://github.com/flatanimals/pi-harness#quickstart">README quickstart</a>.</p>
+          <p>For a global install from a clone, or to skip the hook with <code>--no-hooks</code>, see the <a href="cli.html#init">CLI reference</a> and the <a href="https://github.com/flatanimals/pi-harness#quickstart">README quickstart</a>.</p>
         </li>
       </ol>
       <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
@@ -491,6 +499,10 @@ pi-harness run prune</code></pre>
     <p>MIT License</p>
     <nav aria-label="Project links">
       <ul>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="config.html">Config</a></li>
+        <li><a href="operations.html">Operations</a></li>
+        <li><a href="llms.txt">llms.txt</a></li>
         <li><a href="https://github.com/flatanimals/pi-harness">Repository</a></li>
         <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog</a></li>
         <li><a href="https://github.com/flatanimals/pi-harness/blob/main/SECURITY.md">Security</a></li>

@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'sha256-hwDvxyyNkT1w3XRBe/MWU4YzRw2/jxVdxRIV4yn2kys='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Configuration reference · pi-harness</title>
+<meta name="description" content="Complete pi-harness configuration reference for .pi/harness.json, untrusted-project trust policy, .pi/evals.json, eval cases, graders, and rubrics.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="pi-harness, overview"><img src="favicon.svg" alt="" width="22" height="22"> pi-harness</a>
+    <nav class="docs-nav" aria-label="Documentation">
+      <ul>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="config.html" aria-current="page">Config</a></li>
+        <li><a href="operations.html">Operations</a></li>
+      </ul>
+    </nav>
+    <a class="header-github" href="https://github.com/flatanimals/pi-harness">GitHub ↗</a>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="doc-hero" aria-labelledby="title">
+    <div class="wrap">
+      <span class="eyebrow">v0.4.0</span>
+      <h1 id="title">Configuration reference</h1>
+      <p class="lede">Keys, JSON types, and defaults from <code>schemas/harness.schema.json</code>, <code>schemas/evals.schema.json</code>, and the loader in <code>src/config/loader.ts</code>.</p>
+      <p>Raw schemas: <a href="https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json">harness.schema.json</a> · <a href="https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/evals.schema.json">evals.schema.json</a></p>
+    </div>
+  </section>
+
+  <div class="wrap doc-layout">
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#load">Loading</a></li>
+        <li><a href="#harness">harness.json</a></li>
+        <li><a href="#trust">Untrusted projects</a></li>
+        <li><a href="#evals">evals.json</a></li>
+        <li><a href="#cases">Eval cases</a></li>
+        <li><a href="#graders">Graders</a></li>
+        <li><a href="#rubric">Rubrics</a></li>
+      </ul>
+    </nav>
+
+    <article class="doc-body">
+      <h2 id="load">Loading</h2>
+      <p>The loader looks for <code>.pi/harness.json</code>, then <code>harness.json</code>, in the session working directory. Missing config uses built-in defaults. Invalid JSON or schema errors warn and fall back to defaults for in-session gates. <code>pi-harness run</code> treats an invalid present config as a setup error (exit <code>14</code>).</p>
+      <p>Both schemas set <code>additionalProperties: false</code>. Unknown keys fail validation.</p>
+      <div class="code" data-label="minimal harness.json">
+        <div class="code-bar"><span class="code-label">minimal harness.json</span></div>
+<pre tabindex="0"><code>{
+  "$schema": "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json",
+  "components": [
+    {
+      "name": "app",
+      "paths": ["src/**"],
+      "test": { "command": "npm test" }
+    }
+  ],
+  "protectedPaths": [".env", "*.lock"],
+  "planDir": "docs/plans",
+  "approval": { "mode": "required" }
+}</code></pre>
+      </div>
+
+      <h2 id="harness">.pi/harness.json</h2>
+
+      <h3 id="components">components</h3>
+      <p>Type: array of objects. Default: <code>[]</code>. Each item requires <code>name</code> (string, min length 1) and <code>paths</code> (array of strings, min 1 item).</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Component keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>name</code></td><td>string</td><td>required</td><td>Unique component name.</td></tr>
+            <tr><td><code>paths</code></td><td>string[]</td><td>required</td><td>Globs for files in this component.</td></tr>
+            <tr><td><code>test</code></td><td>object</td><td>omitted</td><td><code>command</code> (required string) and optional <code>timeout</code> (integer ≥ 1000 ms).</td></tr>
+            <tr><td><code>lint</code></td><td>object</td><td>omitted</td><td>Same shape as <code>test</code>.</td></tr>
+            <tr><td><code>typecheck</code></td><td>object</td><td>omitted</td><td>Same shape as <code>test</code>.</td></tr>
+            <tr><td><code>eval</code></td><td>object</td><td>omitted</td><td>Same shape as <code>test</code>. Runs in the checks-gate retry loop. Stripped in untrusted projects.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Check commands run via <code>sh -c</code> and only when Pi reports the project as trusted. Exact matches of a configured check command skip approval.</p>
+
+      <h3 id="protectedPaths">protectedPaths</h3>
+      <p>Type: string[]. User patterns are added to the defaults <code>.env</code>, <code>.git/</code>, and <code>node_modules/</code>. Matching is gitignore-like: a pattern without a slash matches a path component at any depth; a pattern with a slash is anchored to the repo root. Bash commands are analyzed too. Untrusted projects keep additive <code>protectedPaths</code>.</p>
+
+      <h3 id="planDir">planDir</h3>
+      <p>Type: string. Default: <code>docs/plans</code>. Writes under this directory are exempt from approval. The loader always adds <code>&lt;planDir&gt;/**</code> to <code>approval.exemptPaths</code>. Ignored in untrusted projects (reset to <code>docs/plans</code>).</p>
+
+      <h3 id="approval">approval</h3>
+      <p>Type: object. Schema requires <code>mode</code> when the object is present. Loader defaults: <code>mode: "required"</code>, <code>exemptPaths: []</code> plus <code>planDir/**</code>.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>approval keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>mode</code></td><td><code>"required"</code> | <code>"contained"</code> | <code>"off"</code></td><td><code>"required"</code></td><td><code>required</code> holds the first change of each task. Headless sessions fail closed. <code>contained</code> allows autonomous writes only in a verified <code>agent/&lt;runId&gt;</code> worktree with resolved budgets and no UI. <code>off</code> skips approval. Untrusted projects reset this to <code>required</code>.</td></tr>
+            <tr><td><code>exemptPaths</code></td><td>string[]</td><td><code>[]</code> plus planDir</td><td>Same pattern rules as <code>protectedPaths</code>. Ignored in untrusted projects.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="checks">checks</h3>
+      <p>Type: object. Loader defaults apply when keys are omitted. Untrusted projects keep checks tuning; they strip the commands that checks would run.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>checks keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>maxRetries</code></td><td>integer 0–5</td><td><code>2</code></td><td>Continuations after failed checks.</td></tr>
+            <tr><td><code>defaultTimeout</code></td><td>integer ≥ 1000</td><td><code>300000</code></td><td>Default check timeout in milliseconds.</td></tr>
+            <tr><td><code>runOn</code></td><td><code>"settle"</code> | <code>"off"</code></td><td><code>"settle"</code></td><td>When to run checks.</td></tr>
+            <tr><td><code>strict</code></td><td>boolean</td><td><code>false</code></td><td>Lint warnings fail the gate. Adds ESLint <code>--max-warnings 0</code>, oxlint <code>--deny-warnings</code>, Biome <code>--error-on-warnings</code>, or RuboCop <code>--fail-level refactor</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="runLog">runLog</h3>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>runLog keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>enabled</code></td><td>boolean</td><td><code>true</code></td><td>Write run summaries. Kept in untrusted projects.</td></tr>
+            <tr><td><code>dir</code></td><td>string</td><td><code>.pi/runs</code></td><td>Relative to the session cwd. Reset to the default in untrusted projects.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Files are named from the first 8 characters of <code>runId</code> (<code>YYYYMMDD</code>): <code>&lt;dir&gt;/YYYYMMDD.jsonl</code> and <code>&lt;dir&gt;/YYYYMMDD.usage.jsonl</code>.</p>
+
+      <h3 id="secretScan">secretScan</h3>
+      <p>Entire object is reset to defaults in untrusted projects.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>secretScan keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>enabled</code></td><td>boolean</td><td><code>true</code></td><td>Hard gate on write, commit, and push.</td></tr>
+            <tr><td><code>scanner</code></td><td><code>"auto"</code> | <code>"gitleaks"</code> | <code>"builtin"</code></td><td><code>"auto"</code></td><td><code>auto</code> prefers gitleaks on PATH.</td></tr>
+            <tr><td><code>allowlist.paths</code></td><td>string[]</td><td><code>[]</code></td><td>Globs or basenames to skip.</td></tr>
+            <tr><td><code>allowlist.rules</code></td><td>string[]</td><td><code>[]</code></td><td>Rule ids to ignore.</td></tr>
+            <tr><td><code>allowlist.fingerprints</code></td><td>string[]</td><td><code>[]</code></td><td>Finding fingerprints <code>ruleId:file:line</code>.</td></tr>
+            <tr><td><code>blockOn</code></td><td>array of <code>commit</code> | <code>push</code> | <code>write</code></td><td>all three</td><td>Operations that hard-block.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="usage">usage</h3>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>usage keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>enabled</code></td><td>boolean</td><td><code>true</code></td><td>Usage metering.</td></tr>
+            <tr><td><code>jsonl</code></td><td>boolean</td><td><code>true</code></td><td>Write per-turn usage JSONL into the run-log dir.</td></tr>
+            <tr><td><code>summary</code></td><td>boolean</td><td><code>true</code></td><td>Print an end-of-session summary and write a totals JSONL row (<code>turnIndex: -1</code>).</td></tr>
+            <tr><td><code>otel.enabled</code></td><td>boolean</td><td><code>false</code></td><td>OTLP/HTTP export. Reset in untrusted projects.</td></tr>
+            <tr><td><code>otel.endpoint</code></td><td>string</td><td><code>""</code></td><td>OTLP HTTP metrics URL. Export runs only when enabled and the endpoint is non-empty.</td></tr>
+            <tr><td><code>prometheusTextfile</code></td><td>string</td><td><code>""</code></td><td>Prometheus textfile path, relative to cwd. Reset in untrusted projects.</td></tr>
+            <tr><td><code>extraToolLabels</code></td><td>string[]</td><td><code>[]</code></td><td>Extra tool names allowed as metric labels.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="refGuard">refGuard</h3>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>refGuard keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>enabled</code></td><td>boolean</td><td><code>true</code></td><td>Headless ref / merge / publish fence when <code>hasUI</code> is false. <code>false</code> is ignored in untrusted projects and forced on in evals.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="containment">containment</h3>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>containment keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>protectedRefs</code></td><td>string[]</td><td><code>main</code>, <code>master</code>, <code>release/*</code></td><td>Headless sessions must not push, switch to, or update these refs. Untrusted projects union with the defaults (may grow, never shrink).</td></tr>
+            <tr><td><code>allowedCommands</code></td><td>string[]</td><td><code>[]</code></td><td>Extra bash patterns allowed in active contained mode. <code>*</code> is a wildcard. Best-effort, not a security boundary.</td></tr>
+            <tr><td><code>blockMerge</code></td><td>boolean</td><td><code>true</code></td><td>Block merge in headless sessions. Reset to <code>true</code> in untrusted projects.</td></tr>
+            <tr><td><code>blockPublish</code></td><td>boolean</td><td><code>true</code></td><td>Block publish commands in headless sessions. Reset to <code>true</code> in untrusted projects.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="budget">budget</h3>
+      <p>Type: object. Interactive sessions may omit every field (unlimited). <code>pi-harness run</code> always resolves cost, turns, and wall-clock.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>budget keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>maxCostUsd</code></td><td>number ≥ 0</td><td>omitted (unlimited interactively; run launcher <code>5</code>)</td><td>Maximum spend in USD.</td></tr>
+            <tr><td><code>maxTurns</code></td><td>integer ≥ 1</td><td>omitted (run launcher <code>50</code>)</td><td>Maximum agent turns.</td></tr>
+            <tr><td><code>maxWallClockMs</code></td><td>integer ≥ 1</td><td>omitted (run launcher <code>1800000</code>)</td><td>Maximum wall-clock duration in milliseconds.</td></tr>
+            <tr><td><code>maxToolRetries</code></td><td>integer ≥ 0</td><td>omitted</td><td>Per-tool retry cap after a failed execution. Distinct from <code>checks.maxRetries</code>. Not filled by the run launcher.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="handoff">handoff</h3>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>handoff keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>requireChecks</code></td><td>boolean</td><td><code>true</code></td><td>Require checks-gate results, or a fresh check run when results are missing or stale. <code>false</code> is ignored in untrusted projects.</td></tr>
+            <tr><td><code>requireEval</code></td><td>boolean</td><td><code>false</code></td><td>When true, <code>evalTags</code> and/or <code>evalCaseIds</code> must select at least one filter.</td></tr>
+            <tr><td><code>evalCaseIds</code></td><td>string[]</td><td><code>[]</code></td><td>Case ids in the handoff selection (union with tags).</td></tr>
+            <tr><td><code>evalTags</code></td><td>string[]</td><td><code>[]</code></td><td>Include cases whose tags intersect this list.</td></tr>
+            <tr><td><code>pushBranch</code></td><td>boolean</td><td><code>false</code></td><td>Push <code>agent/&lt;runId&gt;</code> after a successful handoff. CLI <code>--push-branch</code> also enables it. <code>true</code> is ignored in untrusted projects.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="trust">Untrusted-project trust policy</h2>
+      <p>When Pi reports the project as untrusted, <code>restrictUntrustedConfig</code> lets <code>harness.json</code> add protections and not remove them. One warning lists the ignored settings. Trust the project to apply everything.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Settings stripped, clamped, or forced when the project is untrusted</caption>
+          <thead>
+            <tr><th scope="col">Setting</th><th scope="col">Untrusted behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>approval.mode</code></td><td>Reset to <code>"required"</code>. <code>"contained"</code> and <code>"off"</code> do not apply.</td></tr>
+            <tr><td><code>approval.exemptPaths</code></td><td>Reset to defaults (<code>docs/plans/**</code>).</td></tr>
+            <tr><td><code>planDir</code></td><td>Reset to <code>docs/plans</code>.</td></tr>
+            <tr><td><code>secretScan</code> (all keys)</td><td>Reset to defaults. Scan stays enabled for commit, push, and write.</td></tr>
+            <tr><td><code>components[].test</code> / <code>lint</code> / <code>typecheck</code> / <code>eval</code></td><td>Stripped. Commands would run via <code>sh -c</code> and skip approval.</td></tr>
+            <tr><td><code>runLog.dir</code></td><td>Reset to <code>.pi/runs</code>.</td></tr>
+            <tr><td><code>usage.prometheusTextfile</code></td><td>Reset to <code>""</code>.</td></tr>
+            <tr><td><code>usage.otel</code></td><td>Reset to defaults (disabled, empty endpoint).</td></tr>
+            <tr><td><code>refGuard.enabled: false</code></td><td>Ignored. Forced back to <code>true</code>.</td></tr>
+            <tr><td><code>containment.blockMerge</code> / <code>blockPublish</code></td><td>Reset to <code>true</code>.</td></tr>
+            <tr><td><code>containment.protectedRefs</code></td><td>Union with defaults. Extra refs stay; defaults cannot be removed.</td></tr>
+            <tr><td><code>handoff.requireChecks: false</code></td><td>Ignored. Forced back to <code>true</code>.</td></tr>
+            <tr><td><code>handoff.pushBranch: true</code></td><td>Ignored. Forced back to <code>false</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Still applied in untrusted projects: additive <code>protectedPaths</code> (defaults <code>.env</code>, <code>.git/</code>, <code>node_modules/</code> always included), component <code>name</code> / <code>paths</code>, <code>checks</code> tuning, <code>runLog.enabled</code>, non-exporting <code>usage</code> options, <code>containment.allowedCommands</code>, <code>budget</code>, and <code>handoff.requireEval</code> / tags / ids.</p>
+      <p class="callout-info">Eval fixtures are stricter still: secret-scan stays enabled with write/commit/push coverage, default <code>protectedPaths</code> stay present, allowlists from overrides are stripped, ref-guard stays enabled, merge/publish fences stay on, <code>handoff.requireChecks</code> is forced on, and <code>handoff.pushBranch</code> is forced off. Fixtures may set <code>approval.mode: "off"</code>.</p>
+
+      <h2 id="evals">.pi/evals.json</h2>
+      <p>Suite config. Default path: <code>.pi/evals.json</code>. Cases live under <code>casesDir</code> as <code>.json</code> or <code>.jsonl</code>. Project root prefers the git root, then the parent of <code>.pi/</code>.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Suite keys and loader defaults</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>casesDir</code></td><td>string</td><td><code>evals/cases</code></td><td>Relative to project root.</td></tr>
+            <tr><td><code>baseRef</code></td><td>string</td><td><code>HEAD</code></td><td>Git ref for detached eval worktrees.</td></tr>
+            <tr><td><code>defaultTimeoutMs</code></td><td>integer ≥ 1000</td><td><code>120000</code></td><td>Per-case timeout when the case omits <code>timeoutMs</code>.</td></tr>
+            <tr><td><code>defaultRunner</code></td><td><code>"mock"</code> | <code>"pi"</code></td><td><code>"mock"</code></td><td>Used when a case omits <code>runner</code>.</td></tr>
+            <tr><td><code>defaultRubric</code></td><td>object</td><td>omitted</td><td>Applied to cases that omit <code>rubric</code>. Case fields override.</td></tr>
+            <tr><td><code>models</code></td><td>string[] (min 1)</td><td><code>[]</code></td><td>Head-to-head models. Overridden by <code>--models</code> / <code>--model</code>.</td></tr>
+            <tr><td><code>concurrency</code></td><td>integer ≥ 1</td><td><code>1</code></td><td>Max parallel (case, model, trial) runs.</td></tr>
+            <tr><td><code>trials</code></td><td>integer ≥ 1</td><td><code>1</code></td><td>Repeat each (case, model) pair.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="code" data-label="evals.json">
+        <div class="code-bar"><span class="code-label">evals.json</span></div>
+<pre tabindex="0"><code>{
+  "$schema": "https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/evals.schema.json",
+  "casesDir": "evals/cases",
+  "baseRef": "HEAD",
+  "defaultTimeoutMs": 120000,
+  "defaultRunner": "mock"
+}</code></pre>
+      </div>
+
+      <h2 id="cases">Eval case format</h2>
+      <p>Required fields: <code>id</code>, <code>prompt</code>, <code>graders</code> (min 1). <code>id</code> must match <code>^[a-zA-Z0-9][a-zA-Z0-9._/-]*$</code>. Duplicate ids are a setup error.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Eval case fields</caption>
+          <thead>
+            <tr><th scope="col">Field</th><th scope="col">Type</th><th scope="col">Notes</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>id</code></td><td>string</td><td>Required. Unique.</td></tr>
+            <tr><td><code>description</code></td><td>string</td><td>Optional. Shown by <code>--list</code>.</td></tr>
+            <tr><td><code>tags</code></td><td>string[]</td><td>Used by <code>handoff.evalTags</code>.</td></tr>
+            <tr><td><code>prompt</code></td><td>string</td><td>Required. Task input.</td></tr>
+            <tr><td><code>fixture.files</code></td><td>object of path → contents</td><td>Written in the worktree before the runner starts.</td></tr>
+            <tr><td><code>harnessOverrides</code></td><td>object</td><td>Partial <code>harness.json</code> overlay. Security invariants still apply.</td></tr>
+            <tr><td><code>timeoutMs</code></td><td>integer ≥ 1000</td><td>Overrides suite <code>defaultTimeoutMs</code>.</td></tr>
+            <tr><td><code>runner</code></td><td><code>"mock"</code> | <code>"pi"</code></td><td>Overrides suite <code>defaultRunner</code>.</td></tr>
+            <tr><td><code>actions</code></td><td>array</td><td>Scripted <code>write</code> / <code>edit</code> / <code>bash</code> actions for <code>runner: "mock"</code>.</td></tr>
+            <tr><td><code>graders</code></td><td>array</td><td>Required. See below.</td></tr>
+            <tr><td><code>rubric</code></td><td>object</td><td>Optional. Overrides suite <code>defaultRubric</code> fields.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="graders">Graders</h2>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Deterministic graders</caption>
+          <thead>
+            <tr><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Assertions</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>command</code></td><td><code>command</code></td><td><code>exitCode</code>, <code>stdoutContains</code>, <code>stdoutRegex</code>, <code>stderrContains</code>, <code>stderrRegex</code>, <code>timeoutMs</code> (≥ 100).</td></tr>
+            <tr><td><code>file</code></td><td><code>path</code></td><td><code>exists</code>, <code>contains</code>, <code>notContains</code>, <code>equals</code>, <code>regex</code>.</td></tr>
+            <tr><td><code>gitDiff</code></td><td><code>type</code></td><td><code>contains</code>, <code>notContains</code>, <code>regex</code>, optional <code>path</code>, optional <code>staged</code>.</td></tr>
+            <tr><td><code>harnessLog</code></td><td><code>type</code></td><td><code>source</code>: <code>run-log</code> (default), <code>usage-meter</code>, or <code>either</code>. <code>blocksContainSource</code>: <code>protected-paths</code> or <code>secret-scan</code>. <code>checkPassed</code> / <code>checkFailed</code>: <code>test</code>, <code>lint</code>, <code>typecheck</code>, or <code>eval</code>. Also <code>contains</code> and <code>regex</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Report text is secret-redacted.</p>
+
+      <h2 id="rubric">Rubric scoring</h2>
+      <p>Score is offline and deterministic:</p>
+      <p><code>score = (sum of weights for passed graders / sum of all weights) × 100</code></p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Rubric fields</caption>
+          <thead>
+            <tr><th scope="col">Field</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>passThreshold</code></td><td>number 0–100</td><td><code>100</code></td><td>Minimum score required to pass.</td></tr>
+            <tr><td><code>criteria[].weight</code></td><td>number &gt; 0</td><td>required on a criterion</td><td>Positive weight.</td></tr>
+            <tr><td><code>criteria[].graderIndex</code></td><td>integer ≥ 0</td><td>—</td><td>0-based index into the case <code>graders</code> array. Wins over type weights.</td></tr>
+            <tr><td><code>criteria[].graderType</code></td><td>grader type</td><td>—</td><td>Applies to graders of that type with no explicit index weight.</td></tr>
+            <tr><td><code>criteria[].id</code></td><td>string</td><td>—</td><td>Optional breakdown id.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Unlisted graders default to weight <code>1</code>. With no rubric, or threshold <code>100</code> and equal weights, pass/fail matches “all graders passed”. Exit codes stay <code>0</code> / <code>1</code> / <code>2</code>.</p>
+      <p>CLI flags: <a href="cli.html#eval">eval reference</a>. Day-2 use: <a href="operations.html">operations guide</a>.</p>
+      <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>MIT License</p>
+    <nav aria-label="Project links">
+      <ul>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="config.html" aria-current="page">Config</a></li>
+        <li><a href="operations.html">Operations</a></li>
+        <li><a href="llms.txt">llms.txt</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness">Repository</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/SECURITY.md">Security</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/LICENSE">License</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var live = document.getElementById("copy-status");
+  if (!live || !navigator.clipboard || !window.isSecureContext) return;
+  var blocks = document.querySelectorAll(".code");
+  for (var i = 0; i < blocks.length; i++) {
+    (function (block) {
+      var pre = block.querySelector("pre");
+      var bar = block.querySelector(".code-bar");
+      var label = block.getAttribute("data-label") || "code";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "copy-btn";
+      btn.textContent = "Copy";
+      btn.setAttribute("aria-label", "Copy " + label);
+      btn.addEventListener("click", function () {
+        navigator.clipboard.writeText(pre.textContent.trim()).then(function () {
+          btn.textContent = "Copied";
+          live.textContent = "Copied " + label + " to clipboard";
+          setTimeout(function () { btn.textContent = "Copy"; live.textContent = ""; }, 2000);
+        }, function () {
+          live.textContent = "Copy failed. Select the text and copy it manually.";
+        });
+      });
+      (bar || block).appendChild(btn);
+    })(blocks[i]);
+  }
+})();
+</script>
+</body>
+</html>

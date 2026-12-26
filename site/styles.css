@@ -217,6 +217,7 @@ pre {
 }
 
 .site-nav a,
+.docs-nav a,
 .header-github,
 .site-footer a {
   display: inline-flex;
@@ -229,16 +230,38 @@ pre {
 }
 
 .site-nav a:hover,
+.docs-nav a:hover,
 .header-github:hover,
 .site-footer a:hover {
   color: var(--text);
   text-decoration: underline;
 }
 
+.docs-nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.85rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-nav a[aria-current="page"],
+.site-nav a[aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
 .header-github {
   color: var(--accent);
   font-weight: 600;
   white-space: nowrap;
+}
+
+.site-header .site-nav {
+  flex-basis: 100%;
 }
 
 /* Sections */
@@ -966,21 +989,175 @@ h3 {
   list-style: none;
 }
 
+/* Docs pages */
+.doc-hero {
+  padding: 2.75rem 0 1.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.doc-hero h1 {
+  font-family: var(--font-mono);
+  font-size: clamp(1.7rem, 1.3rem + 1.6vw, 2.4rem);
+  letter-spacing: -0.03em;
+  margin: 0 0 0.75rem;
+}
+
+.doc-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  padding: 1.75rem 0 3.5rem;
+}
+
+@media (min-width: 64rem) {
+  .doc-layout {
+    grid-template-columns: 14.5rem minmax(0, 1fr);
+    gap: 2.25rem;
+    align-items: start;
+  }
+}
+
+.doc-toc {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+@media (min-width: 64rem) {
+  .doc-toc {
+    position: sticky;
+    top: calc(var(--header-offset) + 0.75rem);
+  }
+}
+
+.doc-toc p {
+  margin: 0 0 0.4rem;
+  color: var(--muted);
+  font: 600 0.75rem var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.doc-toc ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.doc-toc a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.92rem;
+}
+
+.doc-toc a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.doc-body h2 {
+  margin-top: 2.25rem;
+  scroll-margin-top: var(--header-offset);
+}
+
+.doc-body h3 {
+  margin-top: 1.5rem;
+  scroll-margin-top: var(--header-offset);
+}
+
+.doc-body p,
+.doc-body ul,
+.doc-body ol {
+  max-width: 52rem;
+}
+
+.doc-body > :first-child {
+  margin-top: 0;
+}
+
+.table-wrap {
+  margin: 1rem 0 1.5rem;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.ref-table {
+  width: 100%;
+  min-width: 36rem;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.ref-table caption {
+  padding: 0.75rem 1rem 0.35rem;
+  text-align: left;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.ref-table th,
+.ref-table td {
+  padding: 0.55rem 0.9rem;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ref-table th {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ref-table td:first-child,
+.ref-table .mono {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+}
+
+.ref-table code {
+  white-space: nowrap;
+}
+
+.callout-info {
+  margin: 0.75rem 0 1.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent-strong);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
 @media (max-width: 48rem) {
   .site-header .wrap {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "brand github"
+      "docs docs"
       "nav nav";
     align-items: center;
   }
 
   .brand { grid-area: brand; }
   .header-github { grid-area: github; }
+  .docs-nav { grid-area: docs; }
   .site-nav { grid-area: nav; }
 
   main > section[id] {
+    scroll-margin-top: 9.5rem;
+  }
+
+  .doc-body h2,
+  .doc-body h3 {
     scroll-margin-top: 9.5rem;
   }
 }
