@@ -5,9 +5,11 @@
 
 export const HARNESS_EVENTS = {
   approval: "pi-harness:approval",
+  approvalContained: "pi-harness:approval-contained",
   check: "pi-harness:check",
   block: "pi-harness:block",
   budget: "pi-harness:budget-exceeded",
+  containment: "pi-harness:containment-blocked",
 } as const;
 
 export interface ApprovalEvent {
@@ -16,7 +18,21 @@ export interface ApprovalEvent {
   tool: string;
   /** File path for write/edit, command for bash. */
   target: string;
-  decision: "approved" | "rejected" | "aborted" | "blocked-headless";
+  decision: "approved" | "rejected" | "aborted" | "blocked-headless" | "contained";
+}
+
+export interface ContainmentBlockedEvent {
+  missing: string[];
+  tool: string;
+  target: string;
+  reason: string;
+  branch?: string | null;
+  linkedWorktree?: boolean;
+  env?: {
+    contained?: string;
+    branch?: string;
+    runId?: string;
+  };
 }
 
 export interface CheckEvent {

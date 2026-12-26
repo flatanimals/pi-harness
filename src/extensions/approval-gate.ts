@@ -2,7 +2,7 @@
  * approval-gate.ts: human-in-the-loop gate for Pi.
  *
  * Config-driven version that reads from harness.json:
- * - approval.mode: "required" | "off"
+ * - approval.mode: "required" | "contained" | "off"
  * - approval.exemptPaths: glob patterns for paths that don't need approval
  * - planDir: automatically exempt (plan-first workflow)
  *
@@ -11,7 +11,9 @@
  *   including any retries and continuations until the agent settles)
  * - Shows the plan and proposed change, blocks until user approves
  * - After approval, the rest of that run goes through
- * - Headless mode (no UI) fails closed
+ * - Headless mode (no UI) fails closed when approval is required
+ * - "contained" allows autonomous writes only in a verified linked worktree
+ *   on agent/<runId> with resolved budgets and no UI; otherwise fails closed
  * - Read-only bash commands (ls, cat, grep, git status/diff/log, etc.) pass
  * - Unrecognized commands are treated as mutating and need approval
  * - Commands exactly matching a configured component check (test/lint/typecheck/eval) pass
@@ -24,8 +26,14 @@ import { isPathExempt } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
 import { parseRedirects, splitCommands } from "../utils/shell.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
-import { HARNESS_EVENTS, type ApprovalEvent } from "./events.js";
+import { HARNESS_EVENTS, type ApprovalEvent, type ContainmentBlockedEvent } from "./events.js";
 import { onTaskStart } from "./lifecycle.js";
+import {
+  evaluateContainmentActivation,
+  evaluateContainedBash,
+  formatMissingRequirements,
+  isPushEnabled,
+} from "../run/containment.js";
 
 const normalizeCommand = (c: string) => c.trim().replace(/\s+/g, " ");
 
@@ -65,6 +73,39 @@ export default function approvalGate(pi: ExtensionAPI): void {
   const report = (toolCallId: string, tool: string, target: string, decision: ApprovalEvent["decision"]) => {
     const payload: ApprovalEvent = { toolCallId, tool, target, decision };
     pi.events.emit(HARNESS_EVENTS.approval, payload);
+    if (decision === "contained") {
+      pi.events.emit(HARNESS_EVENTS.approvalContained, payload);
+    }
+  };
+
+  const failClosedContained = (
+    toolCallId: string,
+    tool: string,
+    target: string,
+    ctx: { cwd: string; hasUI: boolean },
+    extraReason?: string
+  ) => {
+    const activation = evaluateContainmentActivation({ cwd: ctx.cwd, hasUI: ctx.hasUI });
+    const missing = activation.missing;
+    const missingText = missing.length > 0 ? formatMissingRequirements(missing) : "contained-policy";
+    const reason =
+      extraReason ??
+      `Approval gate: contained mode is not active (missing: ${missingText}). Blocked ${tool} ${target}. Forged PI_HARNESS_CONTAINED or PI_HARNESS_BRANCH does not unlock writes.`;
+    report(toolCallId, tool, target, "blocked-headless");
+    const payload: ContainmentBlockedEvent = {
+      missing,
+      tool,
+      target,
+      reason,
+      branch: activation.branch,
+      linkedWorktree: activation.linkedWorktree,
+      env: activation.env,
+    };
+    pi.events.emit(HARNESS_EVENTS.containment, payload);
+    if (!ctx.hasUI) {
+      console.error(`[pi-harness] containment blocked: missing ${missingText}; action ${tool} ${target}`);
+    }
+    return { block: true as const, reason };
   };
 
   // Approval lasts for the whole task, including continuations and retries
@@ -89,6 +130,11 @@ export default function approvalGate(pi: ExtensionAPI): void {
     if (config.approval.mode === "off") return undefined;
     if (approved) return undefined;
 
+    const containedMode = config.approval.mode === "contained";
+    const activation = containedMode
+      ? evaluateContainmentActivation({ cwd: ctx.cwd, hasUI: ctx.hasUI })
+      : null;
+
     if (event.toolName === "bash") {
       const command = String((event.input as { command?: unknown }).command ?? "");
 
@@ -111,6 +157,28 @@ export default function approvalGate(pi: ExtensionAPI): void {
         analysis.referencedPaths.every((p) => isPathExempt(p, config.approval.exemptPaths, ctx.cwd));
       if (allExempt) {
         return undefined;
+      }
+
+      if (containedMode) {
+        if (!activation?.active) {
+          return failClosedContained(event.toolCallId, "bash", command, ctx);
+        }
+        const decision = evaluateContainedBash(command, {
+          allowedCommands: config.containment.allowedCommands,
+          isCheckCommand: (candidate) => isConfiguredCheckCommand(candidate, config),
+          allowBranchPush: isPushEnabled(config.handoff.pushBranch),
+        });
+        if (decision.allow) {
+          report(event.toolCallId, "bash", command, "contained");
+          return undefined;
+        }
+        return failClosedContained(
+          event.toolCallId,
+          "bash",
+          command,
+          ctx,
+          `Approval gate: ${decision.reason ?? "contained mode blocked mutating bash"}.`
+        );
       }
 
       if (!ctx.hasUI) {
@@ -150,6 +218,14 @@ export default function approvalGate(pi: ExtensionAPI): void {
     const path = String((event.input as { path?: unknown }).path ?? "");
 
     if (isPathExempt(path, config.approval.exemptPaths, ctx.cwd)) {
+      return undefined;
+    }
+
+    if (containedMode) {
+      if (!activation?.active) {
+        return failClosedContained(event.toolCallId, event.toolName, path, ctx);
+      }
+      report(event.toolCallId, event.toolName, path, "contained");
       return undefined;
     }
 

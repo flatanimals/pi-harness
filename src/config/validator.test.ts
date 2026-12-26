@@ -55,6 +55,7 @@ describe("validateConfig", () => {
       refGuard: { enabled: true },
       containment: {
         protectedRefs: ["main", "master", "release/*"],
+        allowedCommands: ["npm run build"],
         blockMerge: true,
         blockPublish: true,
       },
@@ -168,7 +169,8 @@ describe("validateConfig", () => {
       expect(result.errors.some((e) => e.message.includes("mode"))).toBe(true);
     });
 
-    it("only accepts 'required' or 'off' for mode", () => {
+    it("only accepts 'required', 'contained', or 'off' for mode", () => {
+      expect(validateConfig({ approval: { mode: "contained" } }).valid).toBe(true);
       const result = validateConfig({ approval: { mode: "invalid" } });
       expect(result.valid).toBe(false);
       expect(result.errors[0]?.path).toMatch(/approval.*mode/);

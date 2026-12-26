@@ -110,7 +110,7 @@
         "approval": {
           "type": "object",
           "properties": {
-            "mode": { "type": "string", "enum": ["required", "off"] },
+            "mode": { "type": "string", "enum": ["required", "contained", "off"] },
             "exemptPaths": {
               "type": "array",
               "items": { "type": "string" }

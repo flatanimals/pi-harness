@@ -32,6 +32,7 @@ const makeConfig = (components: Component[]): HarnessConfigWithDefaults => ({
   refGuard: { enabled: true },
   containment: {
     protectedRefs: ["main", "master", "release/*"],
+    allowedCommands: [],
     blockMerge: true,
     blockPublish: true,
   },

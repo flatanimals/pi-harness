@@ -57,6 +57,7 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
   },
   containment: {
     protectedRefs: ["main", "master", "release/*"],
+    allowedCommands: [],
     blockMerge: true,
     blockPublish: true,
   },
@@ -230,6 +231,7 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     },
     containment: {
       protectedRefs: userConfig.containment?.protectedRefs ?? [...DEFAULT_CONFIG.containment.protectedRefs],
+      allowedCommands: userConfig.containment?.allowedCommands ?? [...DEFAULT_CONFIG.containment.allowedCommands],
       blockMerge: userConfig.containment?.blockMerge ?? DEFAULT_CONFIG.containment.blockMerge,
       blockPublish: userConfig.containment?.blockPublish ?? DEFAULT_CONFIG.containment.blockPublish,
     },
