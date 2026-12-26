@@ -4,11 +4,11 @@
 
 **Website:** https://flatanimals.github.io/pi-harness/
 
-A config-driven harness for the [Pi coding agent](https://github.com/earendil-works/pi): approval and secret-scan gates, usage metering, and stack packs for Node, Next.js, React (Vite), and Rails, with Tailwind CSS support.
+A config-driven harness for the [Pi coding agent](https://github.com/earendil-works/pi): approval and secret-scan gates, usage metering, eval suites, contained headless runs, and stack packs for Node, Next.js, React (Vite), and Rails, with Tailwind CSS support.
 
 pi-harness sits between Pi and your repository. You describe the project once in `harness.json`, and the harness enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage. I built it for my own work and am opening it up so others can use it and tell me what's missing.
 
-**Status:** early (v0.3.0). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js, Vite React and Rails apps. The React pack, Tailwind overlay, and eval suite are newer and have not had as much regular use yet. Expect rough edges and breaking changes before 1.0.
+**Status:** early (v0.4.0). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js, Vite React and Rails apps. The React pack, Tailwind overlay, eval suite, and contained-run loop are newer and have not had as much regular use yet. Expect rough edges and breaking changes before 1.0.
 
 ## What is this?
 
