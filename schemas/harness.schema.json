@@ -70,7 +70,7 @@
     "protectedPaths": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Path patterns that the agent must never write to, added to the defaults (.env, .git/, node_modules/). Gitignore-like: a pattern without a slash matches a path component at any depth ('.env', '*.lock'); a pattern with a slash is anchored to the repo root ('config/secrets/**')."
+      "description": "Path patterns that the agent must never write to, added to the defaults (.env, .git/, node_modules/, .pi/harness.json, harness.json). Defaults cannot be removed. Gitignore-like: a pattern without a slash matches a path component at any depth ('.env', '*.lock'); a pattern with a slash is anchored to the repo root ('config/secrets/**')."
     },
     "planDir": {
       "type": "string",

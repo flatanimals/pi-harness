@@ -29,7 +29,9 @@ describe("applySecureHarnessOverrides", () => {
 
   it("keeps default protected paths even when override clears the list", () => {
     const out = applySecureHarnessOverrides({}, { protectedPaths: [] });
-    expect(out.protectedPaths).toEqual(expect.arrayContaining([".env", ".git/", "node_modules/"]));
+    expect(out.protectedPaths).toEqual(
+      expect.arrayContaining([".env", ".git/", "node_modules/", ".pi/harness.json", "harness.json"])
+    );
   });
 
   it("merges extra protected paths on top of defaults", () => {

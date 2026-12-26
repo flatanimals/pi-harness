@@ -13,9 +13,18 @@ import type {
 } from "./types.js";
 import { validateConfig, type ValidationError } from "./validator.js";
 
+/** Built-in paths that stay protected even when a project lists its own. */
+export const DEFAULT_PROTECTED_PATHS = [
+  ".env",
+  ".git/",
+  "node_modules/",
+  ".pi/harness.json",
+  "harness.json",
+] as const;
+
 const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
   components: [],
-  protectedPaths: [".env", ".git/", "node_modules/"],
+  protectedPaths: [...DEFAULT_PROTECTED_PATHS],
   planDir: "docs/plans",
   approval: {
     mode: "required",
@@ -74,6 +83,11 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
 /** A fresh copy of the built-in defaults (used when no config is present). */
 export function getDefaultConfig(): HarnessConfigWithDefaults {
   return structuredClone(DEFAULT_CONFIG);
+}
+
+/** Union of the built-in protected paths and any project-supplied patterns. */
+export function mergeProtectedPaths(userPaths: string[] | undefined): string[] {
+  return [...new Set([...DEFAULT_PROTECTED_PATHS, ...(userPaths ?? [])])];
 }
 
 export interface LoadResult {
@@ -206,10 +220,8 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     extraToolLabels: userConfig.usage?.extraToolLabels ?? [],
   };
 
-  const protectedPaths = [
-    ...DEFAULT_CONFIG.protectedPaths,
-    ...(userConfig.protectedPaths ?? []),
-  ];
+  // Defaults are always present; a project may add paths but cannot remove them.
+  const protectedPaths = mergeProtectedPaths(userConfig.protectedPaths);
 
   const budget: HarnessConfigWithDefaults["budget"] = {};
   if (userConfig.budget?.maxCostUsd !== undefined) budget.maxCostUsd = userConfig.budget.maxCostUsd;
@@ -261,6 +273,14 @@ interface CacheEntry {
 /** Cached configs keyed by the directory they were loaded for. */
 const cache = new Map<string, CacheEntry>();
 
+/** Extra reset hooks (effective-config snapshots) run whenever the cache is cleared. */
+const cacheClearHooks = new Set<() => void>();
+
+/** Register a callback invoked by `clearConfigCache` (used by session snapshots). */
+export function onConfigCacheCleared(hook: () => void): void {
+  cacheClearHooks.add(hook);
+}
+
 function configStamp(startDir: string): { configPath: string | null; mtimeMs: number } {
   const configPath = findConfigPath(startDir);
   if (!configPath) return { configPath: null, mtimeMs: 0 };
@@ -310,7 +330,8 @@ export function getConfigPath(startDir: string): string | null {
   return configStamp(resolve(startDir)).configPath;
 }
 
-/** Drop all cached configs (tests only; the cache self-invalidates on change). */
+/** Drop all cached configs and session snapshots (tests; also used between eval cases). */
 export function clearConfigCache(): void {
   cache.clear();
+  for (const hook of cacheClearHooks) hook();
 }

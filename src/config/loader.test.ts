@@ -171,6 +171,8 @@ describe("config loader", () => {
         expect(result.config.protectedPaths).toContain(".env");
         expect(result.config.protectedPaths).toContain(".git/");
         expect(result.config.protectedPaths).toContain("node_modules/");
+        expect(result.config.protectedPaths).toContain(".pi/harness.json");
+        expect(result.config.protectedPaths).toContain("harness.json");
       }
     });
 
@@ -184,7 +186,36 @@ describe("config loader", () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.config.protectedPaths).toContain(".env");
+        expect(result.config.protectedPaths).toContain(".pi/harness.json");
+        expect(result.config.protectedPaths).toContain("harness.json");
         expect(result.config.protectedPaths).toContain("secrets.txt");
+      }
+    });
+
+    it("keeps default protectedPaths even when the project lists its own or an empty list", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(
+        join(testDir, ".pi", "harness.json"),
+        JSON.stringify({ protectedPaths: [] })
+      );
+      const emptied = loadConfig(testDir);
+      expect(emptied.success).toBe(true);
+      if (emptied.success) {
+        expect(emptied.config.protectedPaths).toEqual(
+          expect.arrayContaining([".env", ".git/", "node_modules/", ".pi/harness.json", "harness.json"])
+        );
+      }
+
+      writeFileSync(
+        join(testDir, ".pi", "harness.json"),
+        JSON.stringify({ protectedPaths: ["secrets.txt"] })
+      );
+      const custom = loadConfig(testDir);
+      expect(custom.success).toBe(true);
+      if (custom.success) {
+        expect(custom.config.protectedPaths).toEqual(
+          expect.arrayContaining([".env", ".git/", "node_modules/", ".pi/harness.json", "harness.json", "secrets.txt"])
+        );
       }
     });
 

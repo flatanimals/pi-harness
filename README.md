@@ -8,7 +8,7 @@ A config-driven harness for the [Pi coding agent](https://github.com/earendil-wo
 
 pi-harness sits between Pi and your repository. You describe the project once in `harness.json`, and the harness enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage. I built it for my own work and am opening it up so others can use it and tell me what's missing.
 
-**Status:** early (v0.4.1). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js, Vite React and Rails apps. The React pack, Tailwind overlay, eval suite, and contained-run loop are newer and have not had as much regular use yet. Expect rough edges and breaking changes before 1.0.
+**Status:** early (v0.4.2). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js, Vite React and Rails apps. The React pack, Tailwind overlay, eval suite, and contained-run loop are newer and have not had as much regular use yet. Expect rough edges and breaking changes before 1.0.
 
 ## Documentation
 
@@ -134,9 +134,11 @@ Or create `.pi/harness.json` by hand (or copy from `templates/harness.json`):
 
 Keys, types, and defaults: [configuration reference](https://flatanimals.github.io/pi-harness/config.html#harness). Schema: [`schemas/harness.schema.json`](schemas/harness.schema.json).
 
-Loader defaults of note: `planDir` `docs/plans` (exempt from approval and from checks); `approval.mode` `required`; `checks.maxRetries` `2`; `checks.defaultTimeout` `300000`; `checks.runOn` `settle`; `checks.strict` `false`; `runLog.dir` `.pi/runs`; `secretScan.scanner` `auto`; default `protectedPaths` `.env`, `.git/`, `node_modules/`; `containment.protectedRefs` `main`, `master`, `release/*`; `handoff.requireChecks` `true`; `handoff.requireEval` `false`; `handoff.pushBranch` `false`. Interactive budgets omitted = unlimited. `pi-harness run` always resolves cost, turns, and wall-clock (launcher defaults `5` / `50` / `1800000`). CLI flags override `harness.json`. There is no `--strict-config` flag.
+Loader defaults of note: `planDir` `docs/plans` (exempt from approval and from checks); `approval.mode` `required`; `checks.maxRetries` `2`; `checks.defaultTimeout` `300000`; `checks.runOn` `settle`; `checks.strict` `false`; `runLog.dir` `.pi/runs`; `secretScan.scanner` `auto`; default `protectedPaths` `.env`, `.git/`, `node_modules/`, `.pi/harness.json`, `harness.json`; `containment.protectedRefs` `main`, `master`, `release/*`; `handoff.requireChecks` `true`; `handoff.requireEval` `false`; `handoff.pushBranch` `false`. Interactive budgets omitted = unlimited. `pi-harness run` always resolves cost, turns, and wall-clock (launcher defaults `5` / `50` / `1800000`). CLI flags override `harness.json`. There is no `--strict-config` flag.
 
 `approval.mode: "contained"` allows autonomous writes only in a verified linked `agent/<runId>` worktree with resolved budgets and `hasUI === false`. `PI_HARNESS_CONTAINED` is metadata, not proof. Headless sessions load ref-guard unless a trusted project sets `refGuard.enabled: false`.
+
+Default protected paths cannot be removed by a project's `harness.json`. Session gates snapshot the loaded config at `session_start` (or on the first read) and keep that snapshot for the rest of the run, so a later on-disk edit does not weaken the active session.
 
 ## Untrusted projects
 
