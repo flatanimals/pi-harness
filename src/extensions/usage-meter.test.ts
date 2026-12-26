@@ -148,6 +148,61 @@ describe("usage-meter extension", () => {
     });
   });
 
+  it("attributes tools from the real Pi turn sequence", async () => {
+    const { emit, ctx } = setup(repo);
+    await emit("agent_start");
+    await emit("turn_start", { turnIndex: 0 });
+    await emit("message_end", assistant(40, 20, 0.04));
+    await emit("tool_execution_start", {
+      toolCallId: "read-1",
+      toolName: "read",
+      args: { path: "src/a.ts" },
+    });
+    await emit("tool_execution_end", {
+      toolCallId: "read-1",
+      toolName: "read",
+      result: "export const a = 1;\n",
+      isError: false,
+    });
+    await emit("tool_result", {
+      toolCallId: "read-1",
+      toolName: "read",
+      content: [{ type: "text", text: "export const a = 1;\n" }],
+      isError: false,
+    });
+    await emit("tool_execution_start", {
+      toolCallId: "bash-1",
+      toolName: "bash",
+      args: { command: "npm test" },
+    });
+    await emit("tool_execution_end", {
+      toolCallId: "bash-1",
+      toolName: "bash",
+      result: "ok\n",
+      isError: false,
+    });
+    await emit("turn_end", {
+      turnIndex: 0,
+      message: assistant(40, 20, 0.04).message,
+      toolResults: [],
+    });
+    await emit("turn_start", { turnIndex: 1 });
+    await emit("message_end", assistant(50, 10, 0.02));
+    await emit("turn_end", {
+      turnIndex: 1,
+      message: assistant(50, 10, 0.02).message,
+      toolResults: [],
+    });
+    await emit("agent_settled", { aborted: false });
+
+    const summary = String(ctx.ui.notify.mock.calls.at(-1)![0]);
+    expect(summary).not.toContain("(no tool calls)");
+    expect(summary).toContain("read");
+    expect(summary).toContain("bash");
+    expect(summary).toContain("calls=1");
+    expect(summary).not.toContain("Top 5 costly calls:\n  (none)");
+  });
+
   it("records nothing when usage is disabled", async () => {
     mkdirSync(join(repo, ".pi"), { recursive: true });
     writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ usage: { enabled: false } }));

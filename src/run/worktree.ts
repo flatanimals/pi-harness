@@ -6,7 +6,19 @@
  * `--force`. Dirty exits leave the tree on disk.
  */
 
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -71,10 +83,82 @@ export function createContainedWorktree(
     };
   }
 
+  let canonical = path;
+  try {
+    canonical = realpathSync(path);
+  } catch {
+    // keep the created path if the directory cannot be resolved
+  }
+
   return {
     ok: true,
-    worktree: { path, baseRef, branch, runId },
+    worktree: { path: canonical, baseRef, branch, runId },
   };
+}
+
+/**
+ * Linked worktrees check out tracked files only. When the primary checkout has
+ * an installed `node_modules` tree and git ignores that path, point the
+ * worktree at the primary tree so contained verification commands can run
+ * without `npm ci` (mutating installs stay blocked in contained mode).
+ *
+ * The symlink is skipped unless `git check-ignore` confirms `node_modules` is
+ * ignored, so a repository that tracks `node_modules` is never dirtied.
+ */
+export function bootstrapWorktreeNodeModules(repoRoot: string, worktreePath: string): boolean {
+  const primary = join(repoRoot, "node_modules");
+  const linked = join(worktreePath, "node_modules");
+  if (!existsSync(primary)) return false;
+  try {
+    if (!statSync(primary).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  if (existsSync(linked)) return false;
+
+  const ignored = git(repoRoot, ["check-ignore", "-q", "node_modules"]);
+  if (ignored.status !== 0) return false;
+
+  let target = primary;
+  try {
+    target = realpathSync(primary);
+  } catch {
+    // keep the unresolved primary path
+  }
+  const type = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(target, linked, type);
+  // `node_modules/` ignores a real directory, but git treats the worktree
+  // symlink as a file. The common exclude file keeps `git status` clean
+  // without changing the project's tracked ignore rules.
+  excludeNodeModulesSymlink(worktreePath);
+  return true;
+}
+
+function excludeNodeModulesSymlink(worktreePath: string): void {
+  const common = git(worktreePath, ["rev-parse", "--git-common-dir"]);
+  if (common.status !== 0 || !common.stdout.trim()) return;
+  const resolved = common.stdout.trim();
+  const dir = resolved.startsWith("/") ? resolved : join(worktreePath, resolved);
+  const infoDir = join(dir, "info");
+  const excludePath = join(infoDir, "exclude");
+  mkdirSync(infoDir, { recursive: true });
+  const existing = existsSync(excludePath) ? readFileSync(excludePath, "utf-8") : "";
+  if (existing.split(/\r?\n/).some((line) => line.trim() === "node_modules")) return;
+  const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
+  appendFileSync(excludePath, `${prefix}node_modules\n`);
+}
+
+/**
+ * Drop a worktree `node_modules` symlink without following it. Recursive
+ * removal must never walk into the primary checkout's real install tree.
+ */
+export function unlinkWorktreeNodeModulesSymlink(worktreePath: string): void {
+  const linked = join(worktreePath, "node_modules");
+  try {
+    if (lstatSync(linked).isSymbolicLink()) unlinkSync(linked);
+  } catch {
+    // missing or already gone
+  }
 }
 
 function ignoredPath(file: string, ignorePrefixes: string[]): boolean {
@@ -124,6 +208,7 @@ export function removeCleanContainedWorktree(
   repoRoot: string,
   worktreePath: string
 ): { ok: true } | { ok: false; error: string } {
+  unlinkWorktreeNodeModulesSymlink(worktreePath);
   const remove = git(repoRoot, ["worktree", "remove", worktreePath]);
   if (remove.status !== 0) {
     return {
@@ -187,8 +272,10 @@ export function pruneContainedWorktrees(repoRoot: string): {
     if (primary && entry.path === primary) continue;
     if (!branchExists(repoRoot, entry.branch)) continue;
 
+    unlinkWorktreeNodeModulesSymlink(entry.path);
     const remove = git(repoRoot, ["worktree", "remove", "--force", entry.path]);
     if (remove.status !== 0 && existsSync(entry.path)) {
+      unlinkWorktreeNodeModulesSymlink(entry.path);
       try {
         rmSync(entry.path, { recursive: true, force: true });
       } catch {

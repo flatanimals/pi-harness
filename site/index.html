@@ -47,7 +47,7 @@
         <h1 id="title">pi-harness</h1>
         <p class="tagline">Guardrails and checks for the <a href="https://github.com/earendil-works/pi">Pi coding agent</a>. Configure your repo once in <code>harness.json</code> to gate edits, scan secrets, verify tests, and contain headless runs.</p>
         <p class="release-strip">
-          <span class="status-version">v0.4.0</span>
+          <span class="status-version">v0.4.1</span>
           <span class="release-highlight">Contained run-loop</span>
           <a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog →</a>
         </p>
@@ -312,7 +312,7 @@ pi-harness eval capture --run &lt;runId&gt;</code></pre>
           </thead>
           <tbody>
             <tr><td><code>0</code></td><td>clean handoff</td></tr>
-            <tr><td><code>10</code></td><td>containment blocked</td></tr>
+            <tr><td><code>10</code></td><td>containment or headless approval blocked</td></tr>
             <tr><td><code>11</code></td><td>budget exceeded</td></tr>
             <tr><td><code>12</code></td><td>handoff failed</td></tr>
             <tr><td><code>13</code></td><td>dirty worktree</td></tr>

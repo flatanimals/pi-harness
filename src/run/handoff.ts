@@ -25,7 +25,12 @@ import { getBudgetSnapshot } from "../extensions/budget-gate.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
 import { worktreeIsDirty, worktreeStatusSummary } from "./worktree.js";
 
-export type HandoffStatus = "blocked-at-handoff" | "budget-exceeded" | "ready" | "dirty-worktree";
+export type HandoffStatus =
+  | "blocked-at-handoff"
+  | "budget-exceeded"
+  | "ready"
+  | "dirty-worktree"
+  | "approval-blocked";
 
 export interface HandoffCheckRecord {
   component: string;
@@ -208,6 +213,8 @@ export interface EvaluateHandoffOptions {
   budgetSnapshot?: BudgetSnapshot;
   previous?: HandoffReport | null;
   runEvals?: boolean;
+  approvalBlocked?: boolean;
+  approvalReason?: string;
 }
 
 function reusableChecks(
@@ -299,6 +306,17 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
     report.status = "budget-exceeded";
     report.passed = false;
     report.reason = options.budgetReason ?? snapshot.reason ?? "budget exceeded";
+    if (dirty) {
+      report.gitStatusSummary = gitStatusSummary;
+      report.incompleteReason = `uncommitted files are not on ${options.branch}`;
+    }
+    return report;
+  }
+
+  if (options.approvalBlocked) {
+    report.status = "approval-blocked";
+    report.passed = false;
+    report.reason = options.approvalReason ?? "headless approval blocked writes";
     if (dirty) {
       report.gitStatusSummary = gitStatusSummary;
       report.incompleteReason = `uncommitted files are not on ${options.branch}`;

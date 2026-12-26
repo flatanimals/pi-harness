@@ -201,6 +201,21 @@ describe("evaluateHandoff", () => {
     expect(git(root, "log", "-1", "--pretty=%s").trim()).toBe("harness");
   });
 
+  it("does not report ready when headless approval blocked the session", async () => {
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "approval",
+      branch: "agent/approval",
+      baseRef: "HEAD",
+      config: getDefaultConfig(),
+      approvalBlocked: true,
+    });
+    expect(report.status).toBe("approval-blocked");
+    expect(report.passed).toBe(false);
+    expect(report.reason).toMatch(/approval blocked/);
+  });
+
   it("emits budget-exceeded without running checks", async () => {
     const config = getDefaultConfig();
     config.components = [{ name: "app", paths: ["**"], test: { command: "exit 1" } }];

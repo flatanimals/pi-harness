@@ -1,6 +1,6 @@
 # pi-harness
 
-> Config-driven harness for the Pi coding agent (v0.4.0): approval and secret-scan gates, usage metering, eval suites, contained headless runs, and stack packs.
+> Config-driven harness for the Pi coding agent (v0.4.1): approval and secret-scan gates, usage metering, eval suites, contained headless runs, and stack packs.
 > Requires Pi (`@earendil-works/pi-coding-agent`) 1.1.0 or newer. Pre-1.0.
 
 ## Docs
@@ -32,8 +32,8 @@ Do not run bare `npx pi-harness` (unrelated npm package). Use GitHub source: `np
   - Missing run or existing file without `--force` exits `2`.
 - `run --prompt text | --prompt-file path [--base-ref ref] [--push-branch] [--max-cost usd] [--max-turns n] [--max-wall-clock dur]`
   - Defaults: `--base-ref HEAD`; launcher budget `5` USD / `50` turns / `1800000` ms. CLI overrides `harness.json`. Wall-clock accepts ms or `30s`/`5m`/`1h`.
-  - Creates linked worktree on `agent/<runId>`. Clean exit removes worktree, keeps branch. Dirty exit leaves worktree. Push is opt-in and only after ready handoff.
-  - Exit: `0` clean handoff, `10` containment blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error. A dirty tree returns `13`, or `11` if a budget also tripped; `10`/`12`/`15` apply only on a clean tree.
+  - Creates linked worktree on `agent/<runId>`. Canonicalizes the worktree path. Symlinks a gitignored primary `node_modules` into the worktree when present. Clean exit removes worktree, keeps branch. Dirty exit leaves worktree. Push is opt-in and only after ready handoff.
+  - Exit: `0` clean handoff, `10` containment or headless approval blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error. A dirty tree returns `13`, or `11` if a budget also tripped; `10`/`12`/`15` apply only on a clean tree.
   - Launcher writes `<runLog.dir>/<runId>.handoff.json` in the invoke directory (default `.pi/runs`). Session JSONL is written in the worktree; a clean exit removes that worktree.
 - `run prune` — remove leftover contained worktrees; keep `agent/<runId>` refs. Exit `0`. Unknown args exit `14`.
 

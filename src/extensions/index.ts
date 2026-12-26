@@ -20,7 +20,18 @@ import handoffGate from "./handoff-gate.js";
  * the user is never asked to approve a change that would be blocked anyway, and
  * the run's one-time approval is not spent on it.
  */
+const REGISTERED_KEY = Symbol.for("pi-harness.extension.registered");
+
+/** Test-only: allow the same process to register the harness more than once. */
+export function resetPiHarnessRegistrationForTests(): void {
+  delete (globalThis as Record<symbol, unknown>)[REGISTERED_KEY];
+}
+
 export default function piHarness(pi: ExtensionAPI): void {
+  const globalState = globalThis as Record<symbol, unknown>;
+  if (globalState[REGISTERED_KEY]) return;
+  globalState[REGISTERED_KEY] = true;
+
   protectedPaths(pi);
   secretScan(pi);
   refGuard(pi);

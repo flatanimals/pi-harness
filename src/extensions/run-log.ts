@@ -54,7 +54,14 @@ interface RunLogEntry {
   timestamp: string;
   runId: string;
   sessionId: string;
-  event: "start" | "end" | "budget-exceeded" | "containment-blocked" | "handoff" | "handoff-failed";
+  event:
+    | "start"
+    | "end"
+    | "budget-exceeded"
+    | "containment-blocked"
+    | "approval-blocked"
+    | "handoff"
+    | "handoff-failed";
   data: Record<string, unknown>;
 }
 
@@ -72,6 +79,7 @@ interface RunState {
   checkResults: Array<Timestamped<CheckEvent>>;
   budgetExceeded?: Timestamped<BudgetExceededEvent>;
   containmentBlocked?: Timestamped<ContainmentBlockedEvent>;
+  approvalBlocked?: Timestamped<ApprovalEvent>;
   handoff?: Timestamped<HandoffEvent>;
 }
 
@@ -87,7 +95,25 @@ export default function runLog(pi: ExtensionAPI): void {
       (run[key] as Array<unknown>).push({ ...(data as object), timestamp: new Date().toISOString() });
     };
 
-  pi.events.on(HARNESS_EVENTS.approval, record("approvalDecisions"));
+  pi.events.on(HARNESS_EVENTS.approval, (data) => {
+    record("approvalDecisions")(data);
+    const payload = data as ApprovalEvent;
+    if (payload.decision !== "blocked-headless" || !run) return;
+    run.approvalBlocked = { ...payload, timestamp: new Date().toISOString() };
+    if (!lastLogEnabled) return;
+    writeLogEntry(lastCwd, lastLogDir, {
+      timestamp: run.approvalBlocked.timestamp,
+      runId: run.runId,
+      sessionId: run.sessionId,
+      event: "approval-blocked",
+      data: {
+        toolCallId: payload.toolCallId,
+        tool: payload.tool,
+        target: payload.target,
+        decision: payload.decision,
+      },
+    });
+  });
   pi.events.on(HARNESS_EVENTS.block, record("blocks"));
   pi.events.on(HARNESS_EVENTS.check, record("checkResults"));
   pi.events.on(HARNESS_EVENTS.containment, (data) => {
@@ -241,6 +267,9 @@ export default function runLog(pi: ExtensionAPI): void {
     }
     if (finished.containmentBlocked !== undefined) {
       endData["containmentBlocked"] = finished.containmentBlocked;
+    }
+    if (finished.approvalBlocked !== undefined) {
+      endData["approvalBlocked"] = finished.approvalBlocked;
     }
     if (finished.handoff !== undefined) {
       endData["handoff"] = finished.handoff;

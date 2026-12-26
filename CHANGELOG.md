@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-26
+
+### Fixed
+
+- `pi-harness run` symlinks a gitignored primary `node_modules` into the linked
+  worktree so contained verification commands can run without `npm ci`. A
+  local exclude keeps `git status` clean when ignore rules match only a real
+  directory. Removal and prune unlink the symlink without touching the primary
+  install.
+- Created contained worktree paths are canonicalized so they match
+  `git worktree list --porcelain` when the temp directory is a symlink.
+- Headless `pi-harness run` starts Pi with `--no-extensions` plus `-e` for this
+  package, and the extension registers once per process, so a globally installed
+  older copy cannot double-log or reject `approval.mode: "contained"`.
+- The launcher handoff artifact and stdout keep the session's real budget
+  `used` / `remaining` numbers and always fill `resolved` from the launcher caps.
+- Usage summary `Per-tool` and `Top 5 costly calls` follow Pi's turn sequence
+  (`message_end` before tools, `turn_end` after) instead of attributing too early.
+- Headless approval blocks no longer report `handoff ready` / exit `0`. They
+  write `approval-blocked`, set handoff status `approval-blocked`, and exit `10`.
+  The block hint names `approval.mode: "contained"` for contained worktree runs.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added
@@ -166,7 +188,8 @@ install from GitHub source. The CLI command is `pi-harness`.
 - The untrusted-project secret-scan test used a low-entropy fake key that gitleaks ignores, so it
   failed on any machine with gitleaks installed.
 
-[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/flatanimals/pi-harness/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/flatanimals/pi-harness/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/flatanimals/pi-harness/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/flatanimals/pi-harness/compare/v0.1.0...v0.2.0

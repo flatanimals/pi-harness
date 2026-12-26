@@ -55,7 +55,7 @@ export interface BudgetExceededEvent {
 }
 
 export interface HandoffEvent {
-  status: "blocked-at-handoff" | "budget-exceeded" | "ready" | "dirty-worktree";
+  status: "blocked-at-handoff" | "budget-exceeded" | "ready" | "dirty-worktree" | "approval-blocked";
   passed: boolean;
   branch: string;
   reason?: string;

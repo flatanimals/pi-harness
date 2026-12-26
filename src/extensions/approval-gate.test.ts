@@ -134,6 +134,10 @@ describe("approval-gate extension", () => {
       block: true,
       reason: expect.stringContaining("no UI"),
     }));
+    expect(result).toEqual(expect.objectContaining({
+      reason: expect.stringContaining("contained"),
+    }));
+    expect(String((result as { reason?: string }).reason)).not.toContain("'off'");
   });
 
   it("allows writes to exempt paths without approval", async () => {

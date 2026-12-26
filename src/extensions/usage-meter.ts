@@ -56,6 +56,47 @@ export default function usageMeter(pi: ExtensionAPI): void {
   let currentTurn = 0;
   /** Tool calls blocked by a gate (protected paths, secret scan, approval). */
   let blockedIds = new Set<string>();
+  /**
+   * Assistant usage captured on `message_end` before that turn's tools run.
+   * Pi's real order is: turn_start → assistant message_end → tools → turn_end.
+   * Attributing on the issuing `message_end` sees an empty pending list.
+   */
+  let openTurn: {
+    usage: UsageSnapshot;
+    model: string;
+    provider: string;
+    turnIndex: number;
+  } | null = null;
+
+  const finalizeOpenTurn = (cwd: string, jsonl: boolean, logDir: string, extraToolLabels: string[]) => {
+    if (!openTurn) return;
+    const tools = attributeTools({
+      usage: openTurn.usage,
+      pending,
+      results: markBlocked(pending, results, blockedIds),
+      extraToolLabels,
+      turnCostUsd: openTurn.usage.cost,
+    });
+    const record: TurnUsageRecord = {
+      runId,
+      sessionId,
+      turnIndex: openTurn.turnIndex,
+      model: openTurn.model,
+      provider: openTurn.provider,
+      usage: openTurn.usage,
+      tools,
+      phase,
+      timestamp: new Date().toISOString(),
+    };
+    records.push(record);
+    registry.recordTurn(record);
+    if (jsonl) {
+      writeJsonl(cwd, logDir, runId, record);
+    }
+    openTurn = null;
+    pending = [];
+    results = [];
+  };
 
   const recordBlocked = (data: unknown) => {
     const id = (data as { toolCallId?: unknown }).toolCallId;
@@ -84,6 +125,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
     registry = new MetricsRegistry(config.usage.extraToolLabels);
     currentTurn = 0;
     blockedIds = new Set();
+    openTurn = null;
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
@@ -97,6 +139,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   pi.on("turn_start", async (event, ctx) => {
     const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
+    finalizeOpenTurn(ctx.cwd, config.usage.jsonl, config.runLog.dir, config.usage.extraToolLabels);
     currentTurn = event.turnIndex;
     pending = [];
     results = [];
@@ -177,44 +220,43 @@ export default function usageMeter(pi: ExtensionAPI): void {
     const usage = usageFromMessage(event.message);
     if (!usage) return;
 
+    // A later assistant message in the same task means the previous turn's
+    // tools have finished (tests emit tools between two message_end events).
+    finalizeOpenTurn(ctx.cwd, config.usage.jsonl, config.runLog.dir, config.usage.extraToolLabels);
+
     const { model, provider } = modelProviderFromMessage(event.message);
-    const tools = attributeTools({
-      usage,
-      pending,
-      results: markBlocked(pending, results, blockedIds),
-      extraToolLabels: config.usage.extraToolLabels,
-      turnCostUsd: usage.cost,
-    });
-
-    const record: TurnUsageRecord = {
-      runId,
-      sessionId,
-      turnIndex: currentTurn,
-      model,
-      provider,
-      usage,
-      tools,
-      phase,
-      timestamp: new Date().toISOString(),
-    };
-
-    records.push(record);
     totals = addUsage(totals, usage);
     liveTotals = totals;
-    registry.recordTurn(record);
-
-    if (config.usage.jsonl) {
-      writeJsonl(ctx.cwd, config.runLog.dir, runId, record);
-    }
-
-    // Clear pending for next assistant message in the same turn batch
-    pending = [];
-    results = [];
+    openTurn = { usage, model, provider, turnIndex: currentTurn };
   });
 
   pi.on("turn_end", async (event, ctx) => {
     const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
+
+    if (openTurn) {
+      if (pending.length === 0 && Array.isArray(event.toolResults) && event.toolResults.length > 0) {
+        for (const tr of event.toolResults) {
+          const text =
+            tr.content
+              ?.filter((c): c is { type: "text"; text: string } => c.type === "text")
+              .map((c) => c.text)
+              .join("\n") ?? "";
+          const toolCallId = (tr as { toolCallId?: string }).toolCallId ?? "";
+          pending.push({ toolCallId, toolName: tr.toolName, args: {}, phase });
+          const info: ToolResultInfo = {
+            toolCallId,
+            toolName: tr.toolName,
+            resultText: text,
+            isError: tr.isError,
+          };
+          if (tr.usage?.input !== undefined) info.exactInputTokens = tr.usage.input;
+          results.push(info);
+        }
+      }
+      finalizeOpenTurn(ctx.cwd, config.usage.jsonl, config.runLog.dir, config.usage.extraToolLabels);
+      return;
+    }
 
     // Fallback: if message_end didn't fire with usage, try turn_end message
     const usage = usageFromMessage(event.message);
@@ -275,6 +317,8 @@ export default function usageMeter(pi: ExtensionAPI): void {
   pi.on("agent_settled", async (_event, ctx) => {
     const config = getEffectiveConfig(ctx);
     if (!config.usage.enabled) return;
+
+    finalizeOpenTurn(ctx.cwd, config.usage.jsonl, config.runLog.dir, config.usage.extraToolLabels);
 
     if (config.usage.summary) {
       const summary = formatSummary(totals, records);

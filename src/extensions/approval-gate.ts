@@ -185,7 +185,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
         report(event.toolCallId, "bash", command, "blocked-headless");
         return {
           block: true,
-          reason: `Approval gate: mutating bash command blocked in headless mode (${analysis.reason}). Re-run interactively or set approval.mode to 'off'.`,
+          reason: `Approval gate: mutating bash command blocked in headless mode (${analysis.reason}). Re-run interactively or with --mode rpc, or use pi-harness run with approval.mode "contained" in a verified agent/<runId> worktree.`,
         };
       }
 
@@ -234,7 +234,7 @@ export default function approvalGate(pi: ExtensionAPI): void {
       return {
         block: true,
         reason:
-          "Approval gate: no UI to approve writes. Re-run interactively or with --mode rpc, or set approval.mode to 'off' in harness.json.",
+          "Approval gate: no UI to approve writes. Re-run interactively or with --mode rpc, or use pi-harness run with approval.mode \"contained\" in a verified agent/<runId> worktree.",
       };
     }
 

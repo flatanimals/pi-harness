@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { clearConfigCache } from "../config/loader.js";
-import piHarness from "./index.js";
+import piHarness, { resetPiHarnessRegistrationForTests } from "./index.js";
 import { resetBudgetState } from "./budget-gate.js";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
@@ -63,6 +63,7 @@ describe("extension ordering", () => {
     process.chdir(repo);
     clearConfigCache();
     resetBudgetState();
+    resetPiHarnessRegistrationForTests();
   });
 
   afterEach(() => {
@@ -159,6 +160,26 @@ describe("extension ordering", () => {
 
     expect(result).toBeUndefined();
     expect(ctx.ui.select).toHaveBeenCalledTimes(1);
+  });
+
+  it("registers harness handlers only once per process", async () => {
+    const first = createHarness(repo);
+    await first.emit("agent_start", {});
+    const firstResult = await first.emit("tool_call", {
+      toolName: "write",
+      input: { path: ".env", content: "A=1" },
+    });
+    expect(firstResult).toEqual(expect.objectContaining({ block: true }));
+
+    const handlers: Array<{ name: string; handler: Handler }> = [];
+    const api = {
+      on: (name: string, handler: Handler) => handlers.push({ name, handler }),
+      registerCommand: vi.fn(),
+      exec: vi.fn().mockResolvedValue({ code: 1, stdout: "", stderr: "" }),
+      events: { on: vi.fn(), emit: vi.fn() },
+    };
+    piHarness(api as unknown as Parameters<typeof piHarness>[0]);
+    expect(handlers).toEqual([]);
   });
 
   it("still blocks protected paths after the run was approved", async () => {
