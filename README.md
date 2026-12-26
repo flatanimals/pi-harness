@@ -205,7 +205,7 @@ Controls the approval gate for code changes.
 ```json
 {
   "approval": {
-    "mode": "required",  // "required" | "off"
+    "mode": "required",  // "required" | "contained" | "off"
     "exemptPaths": ["docs/**", "*.md"]
   }
 }
@@ -213,6 +213,10 @@ Controls the approval gate for code changes.
 
 - `mode: "required"`: The first change of each task is held until the user approves (default).
   A task is one prompt, including any retries and checks-gate continuations until the agent settles.
+- `mode: "contained"`: Autonomous writes are allowed only when the session is a
+  verified linked worktree on `agent/<runId>`, resolved cost/turn/wall-clock
+  budgets are active, and `hasUI` is false. Otherwise the gate fails closed.
+  `PI_HARNESS_CONTAINED` is metadata, not proof.
 - `mode: "off"`: No approval required
 - `exemptPaths`: Patterns (same rules as `protectedPaths`) that don't require approval.
   `planDir` (default `docs/plans`) is always added.
@@ -230,7 +234,15 @@ What needs approval:
 Protected-path and secret-scan blocks run before the approval prompt, so you are
 never asked to approve a change that would be blocked anyway.
 
-Headless mode (no UI) fails closed when approval is required.
+Headless mode (no UI) fails closed when approval is required. `"contained"`
+uses the same headless signal, plus git worktree and branch checks.
+
+When contained mode is active, ordinary `write` / `edit` calls pass. Hard gates
+still hold: protected paths, secret-scan, ref-guard, and budgets. Mutating bash
+is best-effort, not a security boundary: read-only commands, configured checks,
+`containment.allowedCommands` patterns, and `git add` / `git commit` on the
+contained worktree pass. Destructive or unrecognized mutators stay blocked
+unless allowlisted. Push of `agent/<runId>` stays opt-in.
 
 ### checks
 
@@ -325,6 +337,8 @@ records the resolved effective budget, and the end entry records changed files,
 write attempts, approval decisions, protected-path/secret-scan/ref-guard/budget
 blocks, check results (including optional `eval`), duration and whether the run
 was aborted. A `budget-exceeded` entry is written when a hard budget trips.
+A `containment-blocked` entry lists missing containment requirements and the
+blocked action when `"contained"` mode fails closed.
 Entries are passed through secret redaction.
 
 `runId` and `sessionId` are shared with usage-meter JSONL for the same task, and
@@ -431,6 +445,12 @@ Headless sessions (`hasUI === false`) also load `ref-guard`, which blocks pushes
 and switches targeting `containment.protectedRefs` (default `main`, `master`,
 `release/*`), plus merge and publish commands. Interactive TUI/RPC sessions are
 unaffected. `refGuard.enabled: false` is ignored in untrusted projects and evals.
+
+Set `"approval": { "mode": "contained" }` for autonomous writes inside a
+`pi-harness run` worktree. Activation is verified from git (`--git-dir` vs
+`--git-common-dir`, current branch `agent/<runId>`) and from the resolved
+budget snapshot. Forging `PI_HARNESS_CONTAINED=1` on the primary checkout
+still fails closed. Untrusted projects reset `"contained"` to `"required"`.
 
 ## Eval suite (`pi-harness eval`)
 

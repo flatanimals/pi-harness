@@ -82,8 +82,8 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["required", "off"],
-          "description": "Whether the first change of each task (prompt, including retries and continuations) needs approval. Unrecognized bash commands count as changes. 'off' is ignored in untrusted projects."
+          "enum": ["required", "contained", "off"],
+          "description": "Approval policy for the first change of each task (prompt, including retries and continuations). 'required' (default) asks interactively and fails closed with no UI. 'contained' allows autonomous writes only in a verified pi-harness run worktree with resolved budgets and no UI. 'off' skips approval. 'contained' and 'off' are ignored in untrusted projects."
         },
         "exemptPaths": {
           "type": "array",
@@ -241,6 +241,11 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Branch names or globs that headless sessions must not push, switch to, or update (default: main, master, release/*)"
+        },
+        "allowedCommands": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Extra bash command patterns allowed while approval.mode is contained and activation requirements are met. '*' is a wildcard. Best-effort, not a security boundary."
         },
         "blockMerge": {
           "type": "boolean",

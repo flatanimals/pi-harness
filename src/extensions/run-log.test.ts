@@ -183,6 +183,33 @@ describe("run-log extension", () => {
     expect(entries[2]!.data["budgetExceeded"]).toEqual(expect.objectContaining({ budget: "maxTurns" }));
   });
 
+  it("records a containment-blocked event with missing requirements", async () => {
+    const { emit, events } = setup(repo);
+    await emit("agent_start");
+    events.emit(HARNESS_EVENTS.containment, {
+      missing: ["linked-worktree"],
+      tool: "write",
+      target: "src/a.ts",
+      reason: "contained mode is not active",
+      branch: "main",
+      linkedWorktree: false,
+    });
+    await emit("agent_settled", { aborted: false });
+
+    const entries = readEntries(repo);
+    expect(entries.map((e) => e.event)).toEqual(["start", "containment-blocked", "end"]);
+    expect(entries[1]!.data).toEqual(
+      expect.objectContaining({
+        missing: ["linked-worktree"],
+        tool: "write",
+        target: "src/a.ts",
+      })
+    );
+    expect(entries[2]!.data["containmentBlocked"]).toEqual(
+      expect.objectContaining({ missing: ["linked-worktree"] })
+    );
+  });
+
   it("writes nothing when runLog is disabled", async () => {
     mkdirSync(join(repo, ".pi"), { recursive: true });
     writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ runLog: { enabled: false } }));

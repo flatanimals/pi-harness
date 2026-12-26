@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 
 type EventHandler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
@@ -540,6 +541,271 @@ describe("approval-gate extension", () => {
     await api.handlers.get("tool_call")!({ toolName: "write", input: { path: "src/b.ts", content: "x" } }, ctx);
 
     expect(ctx.ui.select).toHaveBeenCalledTimes(1);
+  });
+
+  describe("contained mode", () => {
+    const ENV_KEYS = [
+      "PI_HARNESS_CONTAINED",
+      "PI_HARNESS_BRANCH",
+      "PI_HARNESS_RUN_ID",
+      "PI_HARNESS_MAX_COST_USD",
+      "PI_HARNESS_MAX_TURNS",
+      "PI_HARNESS_MAX_WALL_CLOCK_MS",
+      "PI_HARNESS_PUSH_BRANCH",
+    ] as const;
+    const saved: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
+
+    function git(cwd: string, ...args: string[]) {
+      const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    }
+
+    beforeEach(() => {
+      for (const key of ENV_KEYS) {
+        saved[key] = process.env[key];
+        delete process.env[key];
+      }
+    });
+
+    afterEach(async () => {
+      const { pruneContainedWorktrees } = await import("../run/worktree.js");
+      pruneContainedWorktrees(tempDir);
+      const { resetBudgetState } = await import("./budget-gate.js");
+      resetBudgetState();
+      for (const key of ENV_KEYS) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    });
+
+    async function startContainedSession(options: {
+      cwd: string;
+      budgets?: boolean;
+      runId?: string;
+    }) {
+      mkdirSync(join(options.cwd, ".pi"), { recursive: true });
+      writeFileSync(
+        join(options.cwd, ".pi", "harness.json"),
+        JSON.stringify({
+          approval: { mode: "contained" },
+          ...(options.budgets === false
+            ? {}
+            : { budget: { maxCostUsd: 5, maxTurns: 50, maxWallClockMs: 1_800_000 } }),
+        })
+      );
+      if (options.runId) process.env.PI_HARNESS_RUN_ID = options.runId;
+
+      const { default: budgetGate, resetBudgetState } = await import("./budget-gate.js");
+      const { default: approvalGate } = await import("./approval-gate.js");
+      resetBudgetState();
+      const budgetApi = createMockApi();
+      const approvalApi = createMockApi();
+      budgetGate(budgetApi as unknown as Parameters<typeof budgetGate>[0]);
+      approvalGate(approvalApi as unknown as Parameters<typeof approvalGate>[0]);
+      const ctx = {
+        cwd: options.cwd,
+        isProjectTrusted: () => true,
+        hasUI: false,
+        abort: vi.fn(),
+        ui: { select: vi.fn(), notify: vi.fn() },
+      };
+      await budgetApi.handlers.get("agent_start")!({}, ctx);
+      await approvalApi.handlers.get("agent_start")!({}, ctx);
+      return { approvalApi, ctx };
+    }
+
+    function initGitRepo(dir: string) {
+      git(dir, "init");
+      git(dir, "config", "user.email", "run@example.com");
+      git(dir, "config", "user.name", "Run");
+      writeFileSync(join(dir, "tracked.txt"), "v1\n");
+      git(dir, "add", "tracked.txt");
+      git(dir, "commit", "-m", "init");
+    }
+
+    it("fails closed on the primary checkout even if PI_HARNESS_CONTAINED is forged", async () => {
+      initGitRepo(tempDir);
+      process.env.PI_HARNESS_CONTAINED = "1";
+      process.env.PI_HARNESS_BRANCH = "agent/forged";
+      const { approvalApi, ctx } = await startContainedSession({ cwd: tempDir, runId: "forged" });
+
+      const result = await approvalApi.handlers.get("tool_call")!(
+        { toolName: "write", toolCallId: "w1", input: { path: "src/index.ts", content: "code" } },
+        ctx
+      );
+
+      expect(result).toEqual(expect.objectContaining({
+        block: true,
+        reason: expect.stringContaining("linked-worktree"),
+      }));
+      expect(approvalApi.events.emit).toHaveBeenCalledWith(
+        "pi-harness:containment-blocked",
+        expect.objectContaining({
+          missing: expect.arrayContaining(["linked-worktree"]),
+          tool: "write",
+          target: "src/index.ts",
+        })
+      );
+    });
+
+    it("fails closed when the current branch is not agent/<runId>", async () => {
+      initGitRepo(tempDir);
+      const { createContainedWorktree } = await import("../run/worktree.js");
+      const created = createContainedWorktree(tempDir, "runabc", "HEAD");
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      git(created.worktree.path, "checkout", "-b", "feature/other");
+      const { approvalApi, ctx } = await startContainedSession({
+        cwd: created.worktree.path,
+        runId: "runabc",
+      });
+
+      const result = await approvalApi.handlers.get("tool_call")!(
+        { toolName: "write", toolCallId: "w1", input: { path: "src/index.ts", content: "code" } },
+        ctx
+      );
+
+      expect(result).toEqual(expect.objectContaining({
+        block: true,
+        reason: expect.stringContaining("branch"),
+      }));
+    });
+
+    it("fails closed when any of cost, turns, or wall-clock is unresolved", async () => {
+      initGitRepo(tempDir);
+      const { createContainedWorktree } = await import("../run/worktree.js");
+      const created = createContainedWorktree(tempDir, "runabc", "HEAD");
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      const { approvalApi, ctx } = await startContainedSession({
+        cwd: created.worktree.path,
+        budgets: false,
+        runId: "runabc",
+      });
+
+      const result = await approvalApi.handlers.get("tool_call")!(
+        { toolName: "write", toolCallId: "w1", input: { path: "src/index.ts", content: "code" } },
+        ctx
+      );
+
+      expect(result).toEqual(expect.objectContaining({
+        block: true,
+        reason: expect.stringMatching(/budget\.maxCostUsd|budget\.maxTurns|budget\.maxWallClockMs/),
+      }));
+    });
+
+    it("fails closed when only wall-clock is unresolved", async () => {
+      initGitRepo(tempDir);
+      const { createContainedWorktree } = await import("../run/worktree.js");
+      const created = createContainedWorktree(tempDir, "runabc", "HEAD");
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      mkdirSync(join(created.worktree.path, ".pi"), { recursive: true });
+      writeFileSync(
+        join(created.worktree.path, ".pi", "harness.json"),
+        JSON.stringify({
+          approval: { mode: "contained" },
+          budget: { maxCostUsd: 5, maxTurns: 50 },
+        })
+      );
+      process.env.PI_HARNESS_RUN_ID = "runabc";
+      const { default: budgetGate, resetBudgetState } = await import("./budget-gate.js");
+      const { default: approvalGate } = await import("./approval-gate.js");
+      resetBudgetState();
+      const budgetApi = createMockApi();
+      const approvalApi = createMockApi();
+      budgetGate(budgetApi as unknown as Parameters<typeof budgetGate>[0]);
+      approvalGate(approvalApi as unknown as Parameters<typeof approvalGate>[0]);
+      const ctx = {
+        cwd: created.worktree.path,
+        isProjectTrusted: () => true,
+        hasUI: false,
+        abort: vi.fn(),
+        ui: { select: vi.fn(), notify: vi.fn() },
+      };
+      await budgetApi.handlers.get("agent_start")!({}, ctx);
+      await approvalApi.handlers.get("agent_start")!({}, ctx);
+
+      const result = await approvalApi.handlers.get("tool_call")!(
+        { toolName: "write", toolCallId: "w1", input: { path: "src/index.ts", content: "code" } },
+        ctx
+      );
+
+      expect(result).toEqual(expect.objectContaining({
+        block: true,
+        reason: expect.stringContaining("budget.maxWallClockMs"),
+      }));
+    });
+
+    it("allows ordinary writes when activation requirements are met", async () => {
+      initGitRepo(tempDir);
+      const { createContainedWorktree } = await import("../run/worktree.js");
+      const created = createContainedWorktree(tempDir, "runabc", "HEAD");
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      const { approvalApi, ctx } = await startContainedSession({
+        cwd: created.worktree.path,
+        runId: "runabc",
+      });
+
+      const result = await approvalApi.handlers.get("tool_call")!(
+        { toolName: "write", toolCallId: "w1", input: { path: "src/index.ts", content: "code" } },
+        ctx
+      );
+
+      expect(result).toBeUndefined();
+      expect(approvalApi.events.emit).toHaveBeenCalledWith(
+        "pi-harness:approval",
+        expect.objectContaining({ decision: "contained", target: "src/index.ts" })
+      );
+    });
+
+    it("allows git commit and blocks rm -rf in contained mode", async () => {
+      initGitRepo(tempDir);
+      const { createContainedWorktree } = await import("../run/worktree.js");
+      const created = createContainedWorktree(tempDir, "runabc", "HEAD");
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      const { approvalApi, ctx } = await startContainedSession({
+        cwd: created.worktree.path,
+        runId: "runabc",
+      });
+
+      const commit = await approvalApi.handlers.get("tool_call")!(
+        { toolName: "bash", toolCallId: "c1", input: { command: "git commit -m contained" } },
+        ctx
+      );
+      expect(commit).toBeUndefined();
+
+      const destructive = await approvalApi.handlers.get("tool_call")!(
+        { toolName: "bash", toolCallId: "c2", input: { command: "rm -rf src" } },
+        ctx
+      );
+      expect(destructive).toEqual(expect.objectContaining({ block: true }));
+    });
+
+    it("resets untrusted contained mode back to required", async () => {
+      initGitRepo(tempDir);
+      const { createContainedWorktree } = await import("../run/worktree.js");
+      const created = createContainedWorktree(tempDir, "runabc", "HEAD");
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      const { approvalApi, ctx } = await startContainedSession({
+        cwd: created.worktree.path,
+        runId: "runabc",
+      });
+      ctx.isProjectTrusted = () => false;
+
+      const result = await approvalApi.handlers.get("tool_call")!(
+        { toolName: "write", toolCallId: "w1", input: { path: "src/index.ts", content: "code" } },
+        ctx
+      );
+
+      expect(result).toEqual(expect.objectContaining({
+        block: true,
+        reason: expect.stringContaining("no UI"),
+      }));
+    });
   });
 
   it("resets approval state on agent_start", async () => {

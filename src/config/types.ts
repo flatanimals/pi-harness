@@ -18,8 +18,10 @@ export interface Component {
   eval?: CheckCommand;
 }
 
+export type ApprovalMode = "required" | "contained" | "off";
+
 export interface ApprovalConfig {
-  mode: "required" | "off";
+  mode: ApprovalMode;
   exemptPaths?: string[];
 }
 
@@ -67,6 +69,8 @@ export interface RefGuardConfig {
 export interface ContainmentConfig {
   /** Default ["main", "master", "release/*"]. */
   protectedRefs?: string[];
+  /** Extra bash allowlist patterns used only while contained mode is active. */
+  allowedCommands?: string[];
   /** Default true. */
   blockMerge?: boolean;
   /** Default true. */
@@ -136,6 +140,7 @@ export interface HarnessConfigWithDefaults {
   };
   containment: {
     protectedRefs: string[];
+    allowedCommands: string[];
     blockMerge: boolean;
     blockPublish: boolean;
   };

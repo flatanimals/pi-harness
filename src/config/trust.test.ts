@@ -99,6 +99,14 @@ describe("restrictUntrustedConfig", () => {
     expect(restrictUntrustedConfig(getDefaultConfig(), getDefaultConfig()).ignored).toEqual([]);
   });
 
+  it("resets contained approval mode back to required", () => {
+    const c = getDefaultConfig();
+    c.approval.mode = "contained";
+    const { config, ignored } = restrictUntrustedConfig(c, getDefaultConfig());
+    expect(config.approval.mode).toBe("required");
+    expect(ignored).toContain("approval.mode");
+  });
+
   it("does not mutate its input", () => {
     const input = weakened();
     const before = JSON.stringify(input);

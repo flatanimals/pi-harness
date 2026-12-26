@@ -34,7 +34,7 @@ export function restrictUntrustedConfig(
     return structuredClone(fallback);
   };
 
-  // Approval: cannot be turned off or widened
+  // Approval: cannot be turned off, widened, or switched to contained autonomy
   out.approval.mode = reset("approval.mode", config.approval.mode, defaults.approval.mode);
   out.planDir = reset("planDir", config.planDir, defaults.planDir);
   out.approval.exemptPaths = reset("approval.exemptPaths", config.approval.exemptPaths, defaults.approval.exemptPaths);

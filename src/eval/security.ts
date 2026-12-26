@@ -128,6 +128,7 @@ export function applySecureHarnessOverrides(
         ...(merged.containment?.protectedRefs ?? []),
       ]),
     ],
+    allowedCommands: merged.containment?.allowedCommands ?? [],
     blockMerge: true,
     blockPublish: true,
   };

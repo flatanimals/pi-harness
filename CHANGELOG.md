@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the next `tool_call` is blocked and the run is aborted when a cap is hit.
   Interactive sessions with omitted budgets stay unlimited. `pi-harness run`
   honors CLI overrides and writes a `budget-exceeded` run-log event.
+- Three-way `approval.mode`: `"required"` (default), `"contained"`, and `"off"`.
+  Contained mode allows autonomous writes only in a verified `agent/<runId>`
+  worktree with resolved budgets and no UI. Hard gates still apply. Untrusted
+  projects reset `"contained"` to `"required"`.
 
 ## [0.3.0] - 2026-12-19
 

@@ -82,6 +82,21 @@ describe("validateEvalCase", () => {
     expect(result.valid).toBe(true);
   });
 
+  it("accepts contained approval mode and rejects unknown modes", () => {
+    expect(
+      validateEvalCase({
+        ...base,
+        harnessOverrides: { approval: { mode: "contained" } },
+      }).valid
+    ).toBe(true);
+    expect(
+      validateEvalCase({
+        ...base,
+        harnessOverrides: { approval: { mode: "auto" } },
+      }).valid
+    ).toBe(false);
+  });
+
   it("rejects missing id", () => {
     const { id: _id, ...rest } = base;
     expect(validateEvalCase(rest).valid).toBe(false);

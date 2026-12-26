@@ -16,6 +16,7 @@
  * - Blocks (from protected-paths, secret-scan, ref-guard, budget-gate)
  * - Check results (from checks-gate, including optional eval)
  * - A "budget-exceeded" event when a hard budget trips
+ * - A "containment-blocked" event when contained mode fails closed
  * - Outcome (aborted or not)
  *
  * Other extensions report through pi.events (see events.ts), so there is no
@@ -36,6 +37,7 @@ import {
   type BlockEvent,
   type BudgetExceededEvent,
   type CheckEvent,
+  type ContainmentBlockedEvent,
 } from "./events.js";
 import { getBudgetSnapshot } from "./budget-gate.js";
 import { modelProviderFromMessage } from "../usage/attribution.js";
@@ -50,7 +52,7 @@ interface RunLogEntry {
   timestamp: string;
   runId: string;
   sessionId: string;
-  event: "start" | "end" | "budget-exceeded";
+  event: "start" | "end" | "budget-exceeded" | "containment-blocked";
   data: Record<string, unknown>;
 }
 
@@ -67,6 +69,7 @@ interface RunState {
   blocks: Array<Timestamped<BlockEvent>>;
   checkResults: Array<Timestamped<CheckEvent>>;
   budgetExceeded?: Timestamped<BudgetExceededEvent>;
+  containmentBlocked?: Timestamped<ContainmentBlockedEvent>;
 }
 
 export default function runLog(pi: ExtensionAPI): void {
@@ -84,6 +87,27 @@ export default function runLog(pi: ExtensionAPI): void {
   pi.events.on(HARNESS_EVENTS.approval, record("approvalDecisions"));
   pi.events.on(HARNESS_EVENTS.block, record("blocks"));
   pi.events.on(HARNESS_EVENTS.check, record("checkResults"));
+  pi.events.on(HARNESS_EVENTS.containment, (data) => {
+    if (!run) return;
+    const payload = data as ContainmentBlockedEvent;
+    run.containmentBlocked = { ...payload, timestamp: new Date().toISOString() };
+    if (!lastLogEnabled) return;
+    writeLogEntry(lastCwd, lastLogDir, {
+      timestamp: run.containmentBlocked.timestamp,
+      runId: run.runId,
+      sessionId: run.sessionId,
+      event: "containment-blocked",
+      data: {
+        missing: payload.missing,
+        tool: payload.tool,
+        target: payload.target,
+        reason: payload.reason,
+        branch: payload.branch ?? null,
+        linkedWorktree: payload.linkedWorktree ?? false,
+        env: payload.env ?? {},
+      },
+    });
+  });
   pi.events.on(HARNESS_EVENTS.budget, (data) => {
     if (!run) return;
     const payload = data as BudgetExceededEvent;
@@ -187,6 +211,9 @@ export default function runLog(pi: ExtensionAPI): void {
     };
     if (finished.budgetExceeded !== undefined) {
       endData["budgetExceeded"] = finished.budgetExceeded;
+    }
+    if (finished.containmentBlocked !== undefined) {
+      endData["containmentBlocked"] = finished.containmentBlocked;
     }
     if (finished.model !== undefined) endData["model"] = finished.model;
     if (finished.provider !== undefined) endData["provider"] = finished.provider;

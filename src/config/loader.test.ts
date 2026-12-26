@@ -100,8 +100,26 @@ describe("config loader", () => {
         expect(result.config.runLog.enabled).toBe(true);
         expect(result.config.refGuard.enabled).toBe(true);
         expect(result.config.containment.protectedRefs).toEqual(["main", "master", "release/*"]);
+        expect(result.config.containment.allowedCommands).toEqual([]);
         expect(result.config.handoff.pushBranch).toBe(false);
         expect(result.config.budget).toEqual({});
+      }
+    });
+
+    it("loads contained approval mode and allowedCommands", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(
+        join(testDir, ".pi", "harness.json"),
+        JSON.stringify({
+          approval: { mode: "contained" },
+          containment: { allowedCommands: ["npm run build"] },
+        })
+      );
+      const result = loadConfig(testDir);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.config.approval.mode).toBe("contained");
+        expect(result.config.containment.allowedCommands).toEqual(["npm run build"]);
       }
     });
 
