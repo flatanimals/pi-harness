@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-26
+
 ### Fixed
 
+- GNU env clustered short flags (-iS, -iC, -0S), GNU patch --strip / --strip=N, and || inside configured check pipe chains are handled consistently with their standalone equivalents.
 - Package runners and `env -S` no longer drop inline `--call` / `-c` /
   `--split-string` scripts, and empty unwraps are not treated as read-only.
   `npm exec`, `pnpm dlx`, and `yarn dlx` unwrap like `npx`.
@@ -27,8 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `runLog.dir` is added to effective protected paths. Untrusted config
   resets `containment.allowedCommands`. Headless ref-guard blocks
   `git commit` whenever the resolved HEAD is a protected ref.
-
-
 - Secret-scan resolves the repository targeted by `git commit` / `git push`
   (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`) and fails
   closed when that target cannot be verified, instead of scanning only the
@@ -263,7 +264,8 @@ install from GitHub source. The CLI command is `pi-harness`.
 - The untrusted-project secret-scan test used a low-entropy fake key that gitleaks ignores, so it
   failed on any machine with gitleaks installed.
 
-[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/flatanimals/pi-harness/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/flatanimals/pi-harness/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/flatanimals/pi-harness/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/flatanimals/pi-harness/compare/v0.3.0...v0.4.0
