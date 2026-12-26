@@ -3,7 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -22,8 +22,15 @@ function git(cwd: string, ...args: string[]) {
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
 }
 
-function listEvalWorktrees(): string[] {
-  return readdirSync(tmpdir()).filter((n) => n.startsWith("pi-harness-eval-"));
+/** Linked worktrees registered on this fixture repo (excludes the primary checkout). */
+function listEvalWorktrees(repo: string): string[] {
+  const r = spawnSync("git", ["worktree", "list", "--porcelain"], { cwd: repo, encoding: "utf-8" });
+  const primary = realpathSync(repo);
+  return (r.stdout ?? "")
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => line.slice("worktree ".length))
+    .filter((path) => path !== repo && path !== primary);
 }
 
 describe("multi-model / parallel benchmark integration", () => {
@@ -97,7 +104,6 @@ describe("multi-model / parallel benchmark integration", () => {
   };
 
   it("runs models in parallel isolated worktrees and cleans all up", async () => {
-    const before = new Set(listEvalWorktrees());
     const summary = await runEvalSuite([passCase, failCase], suite, {
       models: ["model-a", "model-b"],
       concurrency: 3,
@@ -116,8 +122,7 @@ describe("multi-model / parallel benchmark integration", () => {
       expect(c.artifacts.usage).toBeDefined();
     }
 
-    const leftover = listEvalWorktrees().filter((n) => !before.has(n));
-    expect(leftover).toEqual([]);
+    expect(listEvalWorktrees(root)).toEqual([]);
     expect(existsSync(join(root, "src", "hello.ts"))).toBe(false);
   });
 
@@ -153,15 +158,13 @@ describe("multi-model / parallel benchmark integration", () => {
   });
 
   it("cleans worktrees when a concurrent run fails grading", async () => {
-    const before = new Set(listEvalWorktrees());
     const summary = await runEvalSuite([failCase], suite, {
       models: ["m1", "m2", "m3"],
       concurrency: 3,
       trials: 2,
     });
     expect(summary.failed).toBe(6);
-    const leftover = listEvalWorktrees().filter((n) => !before.has(n));
-    expect(leftover).toEqual([]);
+    expect(listEvalWorktrees(root)).toEqual([]);
   });
 
   it("loads suite models/concurrency/trials defaults from evals.json", () => {
