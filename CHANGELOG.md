@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
 
 - `pi-harness run`: contained headless Pi session in a named `agent/<runId>`
@@ -164,7 +166,8 @@ install from GitHub source. The CLI command is `pi-harness`.
 - The untrusted-project secret-scan test used a low-entropy fake key that gitleaks ignores, so it
   failed on any machine with gitleaks installed.
 
-[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/flatanimals/pi-harness/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/flatanimals/pi-harness/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/flatanimals/pi-harness/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/flatanimals/pi-harness/releases/tag/v0.1.0

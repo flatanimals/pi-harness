@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'sha256-omEuIarh0Oum2i2UU8db+07i898gMDKEapq/MB103BE='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>pi-harness: guardrails and stack packs for the Pi coding agent</title>
-<meta name="description" content="A config-driven harness for the Pi coding agent: approval and secret-scan gates, usage metering, eval suites, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.">
+<meta name="description" content="A config-driven harness for the Pi coding agent: approval and secret-scan gates, usage metering, eval suites, contained headless runs, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
@@ -22,6 +22,7 @@
         <li><a href="#what">What it is</a></li>
         <li><a href="#features">Features</a></li>
         <li><a href="#eval">Eval</a></li>
+        <li><a href="#run">Contained run</a></li>
         <li><a href="#packs">Stack packs</a></li>
         <li><a href="#quickstart">Quickstart</a></li>
       </ul>
@@ -34,10 +35,10 @@
   <section class="hero" id="top" aria-labelledby="title">
     <div class="wrap">
       <h1 id="title">pi-harness</h1>
-      <p class="tagline">A config-driven harness for the <a href="https://github.com/earendil-works/pi">Pi coding agent</a>: approval and secret-scan gates, usage metering, eval suites, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.</p>
+      <p class="tagline">A config-driven harness for the <a href="https://github.com/earendil-works/pi">Pi coding agent</a>: approval and secret-scan gates, usage metering, eval suites, contained headless runs, and stack packs for Node, Next.js, React (Vite) and Rails, with Tailwind CSS support.</p>
       <p class="status">
-        <span class="status-version">v0.3.0</span>
-        <span>New: eval-driven workflows — <code>pi-harness eval</code>, correlated run logs, weighted rubrics, and multi-model benchmarking. <a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog →</a></span>
+        <span class="status-version">v0.4.0</span>
+        <span>New: contained run-loop — <code>pi-harness run</code>, <code>ref-guard</code>, <code>budget-gate</code>, <code>approval.mode: "contained"</code>, and <code>handoff-gate</code>. <a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog →</a></span>
         <span class="status-note">Pre-1.0: APIs may change.</span>
       </p>
       <div class="actions">
@@ -59,45 +60,54 @@
             <li><b>pi-harness</b>: sits between Pi and your repository and enforces the gates.</li>
             <li><b>Your repo</b>: described once in <code>harness.json</code>.</li>
           </ol>
-          <p>Instead of hardcoding paths, commands and rules for each repo, you define them once in <code>harness.json</code>. The harness then enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage.</p>
+          <p>Instead of hardcoding paths, commands and rules for each repo, you define them once in <code>harness.json</code>. The harness then enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, records token usage, and can fence a headless run inside a named worktree with budgets and a structured handoff.</p>
           <p>Requires Pi (<code>@earendil-works/pi-coding-agent</code>) 1.1.0 or newer.</p>
         </div>
         <figure class="diagram">
-          <svg viewBox="0 0 560 330" role="img" aria-labelledby="dg-title dg-desc" xmlns="http://www.w3.org/2000/svg">
+          <svg viewBox="0 0 560 462" role="img" aria-labelledby="dg-title dg-desc" xmlns="http://www.w3.org/2000/svg">
             <title id="dg-title">harness.json drives the gates</title>
-            <desc id="dg-desc">One harness.json file configures six gates: approval, protected paths, secret scan, checks, run log and usage meter.</desc>
+            <desc id="dg-desc">One harness.json file configures nine gates: approval, protected paths, secret scan, checks, run log, usage meter, ref-guard, budget gate and handoff gate.</desc>
             <defs>
               <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path class="d-arrow" d="M0 0L10 5L0 10z"/>
               </marker>
             </defs>
-            <rect class="d-config" x="10" y="132" width="170" height="66" rx="8"/>
-            <text class="d-strong" x="95" y="162" text-anchor="middle">harness.json</text>
-            <text class="d-sub" x="95" y="183" text-anchor="middle">components, paths, rules</text>
+            <rect class="d-config" x="10" y="198" width="170" height="66" rx="8"/>
+            <text class="d-strong" x="95" y="228" text-anchor="middle">harness.json</text>
+            <text class="d-sub" x="95" y="249" text-anchor="middle">components, paths, rules</text>
             <g>
-              <path class="d-line" d="M180 165 C240 165 240 33 296 33" marker-end="url(#arrow)"/>
-              <path class="d-line" d="M180 165 C240 165 240 86 296 86" marker-end="url(#arrow)"/>
-              <path class="d-line" d="M180 165 C240 165 240 139 296 139" marker-end="url(#arrow)"/>
-              <path class="d-line" d="M180 165 C240 165 240 192 296 192" marker-end="url(#arrow)"/>
-              <path class="d-line" d="M180 165 C240 165 240 245 296 245" marker-end="url(#arrow)"/>
-              <path class="d-line" d="M180 165 C240 165 240 298 296 298" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 231 C240 231 240 29 296 29" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 231 C240 231 240 79 296 79" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 231 C240 231 240 129 296 129" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 231 C240 231 240 179 296 179" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 231 C240 231 240 229 296 229" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 231 C240 231 240 279 296 279" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 231 C240 231 240 329 296 329" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 231 C240 231 240 379 296 379" marker-end="url(#arrow)"/>
+              <path class="d-line" d="M180 231 C240 231 240 429 296 429" marker-end="url(#arrow)"/>
             </g>
             <g>
-              <rect class="d-box" x="300" y="12" width="250" height="42" rx="6"/>
-              <text class="d-text" x="316" y="38">approval gate</text>
-              <rect class="d-box" x="300" y="65" width="250" height="42" rx="6"/>
-              <text class="d-text" x="316" y="91">protected paths</text>
-              <rect class="d-box" x="300" y="118" width="250" height="42" rx="6"/>
-              <text class="d-text" x="316" y="144">secret scan</text>
-              <rect class="d-box" x="300" y="171" width="250" height="42" rx="6"/>
-              <text class="d-text" x="316" y="197">checks gate</text>
-              <rect class="d-box" x="300" y="224" width="250" height="42" rx="6"/>
-              <text class="d-text" x="316" y="250">run log</text>
-              <rect class="d-box" x="300" y="277" width="250" height="42" rx="6"/>
-              <text class="d-text" x="316" y="303">usage meter</text>
+              <rect class="d-box" x="300" y="8" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="34">approval gate</text>
+              <rect class="d-box" x="300" y="58" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="84">protected paths</text>
+              <rect class="d-box" x="300" y="108" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="134">secret scan</text>
+              <rect class="d-box" x="300" y="158" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="184">checks gate</text>
+              <rect class="d-box" x="300" y="208" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="234">run log</text>
+              <rect class="d-box" x="300" y="258" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="284">usage meter</text>
+              <rect class="d-box" x="300" y="308" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="334">ref-guard</text>
+              <rect class="d-box" x="300" y="358" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="384">budget gate</text>
+              <rect class="d-box" x="300" y="408" width="250" height="42" rx="6"/>
+              <text class="d-text" x="316" y="434">handoff gate</text>
             </g>
           </svg>
-          <figcaption>You describe the project once. Each gate reads its settings from the same file.</figcaption>
+          <figcaption>You describe the project once. Each gate reads its settings from the same file. Headless sessions load ref-guard; contained runs also enforce budgets and a handoff.</figcaption>
         </figure>
       </div>
     </div>
@@ -111,7 +121,7 @@
       <ul class="grid">
         <li class="card">
           <h3>Approval gate</h3>
-          <p>Human in the loop for code changes. The first change of each task is held until you approve it. Plan writes are always allowed, and headless mode fails closed.</p>
+          <p>Human in the loop for code changes. The first change of each task is held until you approve it. Plan writes are always allowed. <code>approval.mode</code> is <code>"required"</code> (default), <code>"contained"</code>, or <code>"off"</code>. Headless mode fails closed when approval is required.</p>
         </li>
         <li class="card">
           <h3>Protected paths</h3>
@@ -132,6 +142,18 @@
         <li class="card">
           <h3>Usage meter</h3>
           <p>Token and cost accounting with JSONL, an end-of-session summary, OTLP and Prometheus sinks. Metric labels are cardinality-bounded. Correlated <code>runId</code> / <code>sessionId</code> fields match the run log for joinable task cost.</p>
+        </li>
+        <li class="card">
+          <h3>Ref-guard</h3>
+          <p>Headless fence when <code>hasUI</code> is false. Blocks pushes and branch switches that target protected refs (default <code>main</code>, <code>master</code>, <code>release/*</code>), plus merge and publish. Applies to <code>pi-harness run</code> and raw headless Pi sessions. Interactive TUI/RPC sessions are unaffected. Untrusted projects and evals ignore <code>refGuard.enabled: false</code>.</p>
+        </li>
+        <li class="card">
+          <h3>Budget gate</h3>
+          <p>Enforces <code>budget.maxCostUsd</code>, <code>maxTurns</code>, <code>maxWallClockMs</code> and <code>maxToolRetries</code>. Observation hooks record usage; the next <code>tool_call</code> is blocked and the run is aborted when a cap is hit. Interactive sessions with omitted budgets stay unlimited. <code>pi-harness run</code> always resolves cost, turns and wall-clock (defaults <code>5</code> / <code>50</code> / <code>1800000</code>).</p>
+        </li>
+        <li class="card">
+          <h3>Handoff gate</h3>
+          <p>After checks-gate, a contained run writes <code>.pi/runs/&lt;runId&gt;.handoff.json</code> and <code>handoff</code> / <code>handoff-failed</code> run-log events. Reuses checks-gate results when the tree is unchanged. Optional evals run only when <code>handoff.requireEval</code> is true. Dirty worktrees stay on disk without auto-commit.</p>
         </li>
         <li class="card">
           <h3>Generic prompts</h3>
@@ -175,7 +197,7 @@
         </li>
         <li class="card">
           <h3>Security invariants</h3>
-          <p>Fixtures may set <code>approval.mode: "off"</code> for headless runs. They cannot disable <code>secret-scan</code> or strip default <code>protectedPaths</code>; trust policy is unchanged.</p>
+          <p>Fixtures may set <code>approval.mode: "off"</code> for headless runs. They cannot disable <code>secret-scan</code>, strip default <code>protectedPaths</code>, or turn off <code>ref-guard</code>; trust policy is unchanged.</p>
         </li>
         <li class="card">
           <h3>Weighted rubrics</h3>
@@ -209,6 +231,61 @@ pi-harness eval --models model-a,model-b --concurrency 4 --trials 3
 pi-harness eval capture --run &lt;runId&gt;</code></pre>
       </div>
       <p class="note">Full details, env vars and capture flags are in the <a href="https://github.com/flatanimals/pi-harness#eval-suite-pi-harness-eval">README eval section</a>.</p>
+    </div>
+  </section>
+
+  <section id="run" aria-labelledby="run-title">
+    <div class="wrap">
+      <span class="eyebrow">Containment</span>
+      <h2 id="run-title">Contained run-loop</h2>
+      <p class="lede"><code>pi-harness run</code> starts a headless Pi session in a named <code>agent/&lt;runId&gt;</code> worktree, applies default cost/turn/wall-clock caps, fences protected refs, and writes a structured handoff before the branch is treated as ready.</p>
+
+      <ul class="grid">
+        <li class="card">
+          <h3><code>pi-harness run</code></h3>
+          <p>Creates a linked worktree on <code>agent/&lt;runId&gt;</code>, stamps containment metadata, and spawns headless Pi inside that worktree. A clean exit removes the worktree directory and keeps the local branch. Flags: <code>--prompt</code> / <code>--prompt-file</code>, <code>--base-ref</code>, <code>--push-branch</code>, <code>--max-cost</code>, <code>--max-turns</code>, <code>--max-wall-clock</code>.</p>
+        </li>
+        <li class="card">
+          <h3><code>pi-harness run prune</code></h3>
+          <p>Removes leftover contained worktrees whose branches still exist in the parent repo. Does not delete <code>agent/&lt;runId&gt;</code> refs.</p>
+        </li>
+        <li class="card">
+          <h3><code>ref-guard</code></h3>
+          <p>Loads whenever <code>hasUI</code> is false, unless a trusted project sets <code>refGuard.enabled: false</code>. Blocks protected-ref pushes and switches, merge, and publish. <code>PI_HARNESS_CONTAINED=1</code> is not required for this fence.</p>
+        </li>
+        <li class="card">
+          <h3><code>budget-gate</code></h3>
+          <p>The launcher stamps the resolved budget into the Pi environment. The in-session gate enforces those values and writes a <code>budget-exceeded</code> run-log event when a cap is hit. CLI flags override <code>harness.json</code>. The launcher wall-clock process kill is the backstop if a tool hangs.</p>
+        </li>
+        <li class="card">
+          <h3><code>approval.mode: "contained"</code></h3>
+          <p>Autonomous writes are allowed only when git shows a linked worktree on <code>agent/&lt;runId&gt;</code> (<code>--git-dir</code> vs <code>--git-common-dir</code>), resolved cost/turn/wall-clock budgets are active, and <code>hasUI</code> is false. Otherwise the gate fails closed. Forging <code>PI_HARNESS_CONTAINED=1</code> on the primary checkout still fails closed. Untrusted projects reset <code>"contained"</code> to <code>"required"</code>. Hard gates still apply.</p>
+        </li>
+        <li class="card">
+          <h3><code>handoff-gate</code></h3>
+          <p>After checks-gate, writes <code>.pi/runs/&lt;runId&gt;.handoff.json</code> with branch, worktree path, changed files, check results, optional eval results, budget snapshot, and commit/diff summary. When <code>requireEval</code> is true, runs the union of <code>handoff.evalTags</code> and <code>handoff.evalCaseIds</code>. Push of <code>agent/&lt;runId&gt;</code> is allowed only when handoff status is <code>ready</code>.</p>
+        </li>
+        <li class="card">
+          <h3>Dirty worktree</h3>
+          <p>Uncommitted files are never auto-committed. A dirty exit leaves the worktree on disk, prints <code>git status</code> and <code>pi-harness run prune</code>, and marks the handoff incomplete: uncommitted files are not on <code>agent/&lt;runId&gt;</code>.</p>
+        </li>
+        <li class="card">
+          <h3>Opt-in <code>--push-branch</code></h3>
+          <p>Push stays local-only by default, including after a successful handoff. <code>agent/&lt;runId&gt;</code> is pushed only when <code>--push-branch</code> is passed or <code>handoff.pushBranch</code> is true, and only when the handoff passed. Merge and publish stay blocked.</p>
+        </li>
+        <li class="card">
+          <h3>Exit codes</h3>
+          <p><code>0</code> clean handoff, <code>10</code> containment blocked, <code>11</code> budget exceeded, <code>12</code> handoff failed, <code>13</code> dirty worktree, <code>14</code> setup error, <code>15</code> runner error. These are distinct from eval exit codes.</p>
+        </li>
+      </ul>
+
+      <div class="code" data-label="contained run commands">
+<pre tabindex="0"><code>pi-harness run --prompt "implement the change"
+pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns 50 --max-wall-clock 30m
+pi-harness run --prompt "implement the change" --push-branch
+pi-harness run prune</code></pre>
+      </div>
+      <p class="note">Full details, budget defaults and untrusted-project rules are in the <a href="https://github.com/flatanimals/pi-harness#contained-run-pi-harness-run">README contained-run section</a>.</p>
     </div>
   </section>
 
