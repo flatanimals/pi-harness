@@ -200,6 +200,33 @@ describe("pi-harness run", () => {
     rmSync(remote, { recursive: true, force: true });
   });
 
+  it("rejects --strict-config as an unknown flag", () => {
+    expect(() => parseRunArgs(["--prompt", "x", "--strict-config"])).toThrow(/Unknown argument/);
+  });
+
+  it("returns budgetExceeded when the in-session budget gate trips", async () => {
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async (session) => {
+        mkdirSync(join(session.cwd, ".pi", "runs"), { recursive: true });
+        writeFileSync(
+          join(session.cwd, ".pi", "runs", "testruni.jsonl"),
+          `${JSON.stringify({
+            event: "budget-exceeded",
+            data: {
+              budget: "maxCostUsd",
+              reason: "cost budget exceeded (maxCostUsd=5, used=6)",
+              totals: { costUsd: 6, turns: 2, wallClockMs: 10, toolRetries: {} },
+            },
+          })}\n`
+        );
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.budgetExceeded);
+    expect(errors.some((l) => l.includes("budget exceeded (maxCostUsd)"))).toBe(true);
+  });
+
   it("returns budgetExceeded when the Pi session times out", async () => {
     const code = await runContained(["--prompt", "hello", "--max-wall-clock", "50"], {
       ...io(),

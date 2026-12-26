@@ -101,6 +101,27 @@ describe("config loader", () => {
         expect(result.config.refGuard.enabled).toBe(true);
         expect(result.config.containment.protectedRefs).toEqual(["main", "master", "release/*"]);
         expect(result.config.handoff.pushBranch).toBe(false);
+        expect(result.config.budget).toEqual({});
+      }
+    });
+
+    it("loads budget caps including maxToolRetries", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(
+        join(testDir, ".pi", "harness.json"),
+        JSON.stringify({
+          budget: { maxCostUsd: 1.5, maxTurns: 4, maxWallClockMs: 2000, maxToolRetries: 1 },
+        })
+      );
+      const result = loadConfig(testDir);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.config.budget).toEqual({
+          maxCostUsd: 1.5,
+          maxTurns: 4,
+          maxWallClockMs: 2000,
+          maxToolRetries: 1,
+        });
       }
     });
   });

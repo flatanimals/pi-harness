@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { clearConfigCache } from "../config/loader.js";
 import piHarness from "./index.js";
+import { resetBudgetState } from "./budget-gate.js";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
@@ -27,6 +28,7 @@ function createHarness(repo: string, selectAnswer = "Approve this run") {
     cwd: repo,
     isProjectTrusted: () => true,
     hasUI: true,
+    abort: vi.fn(),
     ui: { select: vi.fn().mockResolvedValue(selectAnswer), notify: vi.fn(), editor: vi.fn() },
   };
 
@@ -60,11 +62,13 @@ describe("extension ordering", () => {
     originalCwd = process.cwd();
     process.chdir(repo);
     clearConfigCache();
+    resetBudgetState();
   });
 
   afterEach(() => {
     process.chdir(originalCwd);
     clearConfigCache();
+    resetBudgetState();
     rmSync(repo, { recursive: true, force: true });
   });
 
@@ -115,6 +119,35 @@ describe("extension ordering", () => {
     });
 
     expect(result).toEqual(expect.objectContaining({ block: true, reason: expect.stringContaining("ref-guard") }));
+    expect(ctx.ui.select).not.toHaveBeenCalled();
+  });
+
+  it("blocks a tool call after a budget trip without asking for approval", async () => {
+    writeFileSync(
+      join(repo, ".pi", "harness.json"),
+      JSON.stringify({
+        approval: { mode: "required" },
+        secretScan: { scanner: "builtin" },
+        runLog: { enabled: false },
+        usage: { enabled: false },
+        budget: { maxCostUsd: 0.01 },
+      })
+    );
+    clearConfigCache();
+    const { emit, ctx } = createHarness(repo);
+    (ctx as { abort?: () => void }).abort = () => {};
+    await emit("agent_start", {});
+    await emit("message_end", {
+      message: { role: "assistant", usage: { input: 1, output: 1, cost: { total: 1 } } },
+    });
+
+    const result = await emit("tool_call", {
+      toolName: "write",
+      toolCallId: "w1",
+      input: { path: "src/a.ts", content: "x" },
+    });
+
+    expect(result).toEqual(expect.objectContaining({ block: true, reason: expect.stringContaining("Budget gate") }));
     expect(ctx.ui.select).not.toHaveBeenCalled();
   });
 

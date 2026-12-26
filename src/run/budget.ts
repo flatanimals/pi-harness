@@ -21,6 +21,14 @@ export interface BudgetOverrides {
   maxWallClockMs?: number;
 }
 
+/** Session-level caps. Omitted fields are unlimited (interactive default). */
+export interface SessionBudget {
+  maxCostUsd?: number;
+  maxTurns?: number;
+  maxWallClockMs?: number;
+  maxToolRetries?: number;
+}
+
 export function resolveBudget(
   cli: BudgetOverrides,
   config: BudgetOverrides | undefined
@@ -60,4 +68,44 @@ export function budgetEnvOverlay(budget: ResolvedBudget): NodeJS.ProcessEnv {
     PI_HARNESS_MAX_TURNS: String(budget.maxTurns),
     PI_HARNESS_MAX_WALL_CLOCK_MS: String(budget.maxWallClockMs),
   };
+}
+
+function parseEnvNumber(raw: string | undefined, integer: boolean): number | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  if (integer && !Number.isInteger(n)) return undefined;
+  return n;
+}
+
+/**
+ * Resolve the in-session budget.
+ * Launcher env overlay wins (it already applied CLI > harness.json > defaults).
+ * Contained runs never leave cost/turns/wall-clock unlimited.
+ * Interactive sessions with omitted fields stay unlimited.
+ */
+export function resolveSessionBudget(
+  config: SessionBudget | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): SessionBudget {
+  const contained = env.PI_HARNESS_CONTAINED === "1";
+  const envCost = parseEnvNumber(env.PI_HARNESS_MAX_COST_USD, false);
+  const envTurns = parseEnvNumber(env.PI_HARNESS_MAX_TURNS, true);
+  const envWall = parseEnvNumber(env.PI_HARNESS_MAX_WALL_CLOCK_MS, true);
+
+  const resolved: SessionBudget = {};
+  const maxCostUsd =
+    envCost ?? config?.maxCostUsd ?? (contained ? LAUNCHER_BUDGET_DEFAULTS.maxCostUsd : undefined);
+  const maxTurns =
+    envTurns ?? config?.maxTurns ?? (contained ? LAUNCHER_BUDGET_DEFAULTS.maxTurns : undefined);
+  const maxWallClockMs =
+    envWall ??
+    config?.maxWallClockMs ??
+    (contained ? LAUNCHER_BUDGET_DEFAULTS.maxWallClockMs : undefined);
+
+  if (maxCostUsd !== undefined) resolved.maxCostUsd = maxCostUsd;
+  if (maxTurns !== undefined) resolved.maxTurns = maxTurns;
+  if (maxWallClockMs !== undefined) resolved.maxWallClockMs = maxWallClockMs;
+  if (config?.maxToolRetries !== undefined) resolved.maxToolRetries = config.maxToolRetries;
+  return resolved;
 }

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { clearConfigCache } from "../config/loader.js";
 import checksGate from "./checks-gate.js";
+import budgetGate, { resetBudgetState } from "./budget-gate.js";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
@@ -65,10 +66,12 @@ describe("checks-gate extension", () => {
       })
     );
     clearConfigCache();
+    resetBudgetState();
   });
 
   afterEach(() => {
     clearConfigCache();
+    resetBudgetState();
     rmSync(repo, { recursive: true, force: true });
   });
 
@@ -274,6 +277,56 @@ describe("checks-gate extension", () => {
 
     expect(await h.emit("agent_before_settle")).toBeUndefined();
     expect(h.exec).not.toHaveBeenCalledWith("sh", expect.anything(), expect.anything());
+  });
+
+  it("does not request a continuation after a budget trip", async () => {
+    writeFileSync(
+      join(repo, ".pi", "harness.json"),
+      JSON.stringify({
+        budget: { maxTurns: 1 },
+        components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" } }],
+        checks: { maxRetries: 2, runOn: "settle" },
+      })
+    );
+    clearConfigCache();
+
+    const handlers = new Map<string, Handler[]>();
+    let dirty: string[] = [];
+    const exec = vi.fn(async (cmd: string) => {
+      if (cmd === "git") {
+        return { code: 0, stdout: dirty.map((f) => ` M ${f}\0`).join(""), stderr: "" };
+      }
+      return { code: 1, stdout: "FAIL", stderr: "" };
+    });
+    const api = {
+      on: (n: string, h: Handler) => handlers.set(n, [...(handlers.get(n) ?? []), h]),
+      registerCommand: vi.fn(),
+      exec,
+      events: { emit: vi.fn(), on: vi.fn() },
+    };
+    budgetGate(api as unknown as Parameters<typeof budgetGate>[0]);
+    checksGate(api as unknown as Parameters<typeof checksGate>[0]);
+    const ctx = {
+      cwd: repo,
+      hasUI: true,
+      isProjectTrusted: () => true,
+      abort: vi.fn(),
+      ui: { notify: vi.fn() },
+    };
+    const emit = async (name: string, event: unknown = { entries: [] }) => {
+      let last: unknown;
+      for (const h of handlers.get(name) ?? []) last = await h(event, ctx);
+      return last;
+    };
+
+    await emit("agent_start");
+    write("src/a.ts", "x");
+    dirty = ["src/a.ts"];
+    await emit("turn_start", { turnIndex: 0 });
+    await emit("turn_start", { turnIndex: 1 });
+
+    const result = (await emit("agent_before_settle")) as { continue?: boolean } | undefined;
+    expect(result?.continue).not.toBe(true);
   });
 });
 

@@ -35,6 +35,14 @@ import {
   resolveSessionId,
 } from "./lifecycle.js";
 import { HARNESS_EVENTS, type ApprovalEvent } from "./events.js";
+import type { UsageSnapshot } from "../usage/types.js";
+
+/** Live task totals. Budget-gate may read this; it is not scraped from JSONL. */
+let liveTotals: UsageSnapshot = emptyUsage();
+
+export function getUsageMeterSnapshot(): UsageSnapshot {
+  return { ...liveTotals };
+}
 
 export default function usageMeter(pi: ExtensionAPI): void {
   let runId = "";
@@ -61,6 +69,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
   // Totals cover the whole task, including continuations and retries
   onTaskStart(pi, async (_event, ctx) => {
     const config = getEffectiveConfig(ctx);
+    liveTotals = emptyUsage();
     if (!config.usage.enabled) return;
 
     const identity = beginTaskIdentity(resolveSessionId(ctx));
@@ -71,6 +80,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
     results = [];
     records = [];
     totals = emptyUsage();
+    liveTotals = emptyUsage();
     registry = new MetricsRegistry(config.usage.extraToolLabels);
     currentTurn = 0;
     blockedIds = new Set();
@@ -190,6 +200,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
 
     records.push(record);
     totals = addUsage(totals, usage);
+    liveTotals = totals;
     registry.recordTurn(record);
 
     if (config.usage.jsonl) {
@@ -253,6 +264,7 @@ export default function usageMeter(pi: ExtensionAPI): void {
       };
       records.push(record);
       totals = addUsage(totals, usage);
+      liveTotals = totals;
       registry.recordTurn(record);
       if (config.usage.jsonl) {
         writeJsonl(ctx.cwd, config.runLog.dir, runId, record);

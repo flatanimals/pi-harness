@@ -58,7 +58,7 @@ describe("validateConfig", () => {
         blockMerge: true,
         blockPublish: true,
       },
-      budget: { maxCostUsd: 5, maxTurns: 50, maxWallClockMs: 1800000 },
+      budget: { maxCostUsd: 5, maxTurns: 50, maxWallClockMs: 1800000, maxToolRetries: 2 },
       handoff: { pushBranch: false },
     });
     expect(result.valid).toBe(true);
@@ -217,6 +217,16 @@ describe("validateConfig", () => {
       const result = validateConfig({ checks: { runOn: "always" } });
       expect(result.valid).toBe(false);
       expect(result.errors[0]?.path).toMatch(/runOn/);
+    });
+  });
+
+  describe("budget validation", () => {
+    it("accepts maxToolRetries", () => {
+      expect(validateConfig({ budget: { maxToolRetries: 0 } }).valid).toBe(true);
+    });
+
+    it("rejects unknown keys under budget", () => {
+      expect(validateConfig({ budget: { maxRetries: 2 } }).valid).toBe(false);
     });
   });
 
