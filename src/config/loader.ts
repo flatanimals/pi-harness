@@ -227,6 +227,12 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
 
   // Defaults are always present; a project may add paths but cannot remove them.
   const protectedPaths = mergeProtectedPaths(userConfig.protectedPaths);
+  if (runLog.dir !== DEFAULT_CONFIG.runLog.dir) {
+    const dir = runLog.dir.replace(/\/+$/, "");
+    if (dir) {
+      protectedPaths.push(dir, `${dir}/`);
+    }
+  }
 
   const budget: HarnessConfigWithDefaults["budget"] = {};
   if (userConfig.budget?.maxCostUsd !== undefined) budget.maxCostUsd = userConfig.budget.maxCostUsd;

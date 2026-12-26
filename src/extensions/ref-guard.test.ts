@@ -90,6 +90,9 @@ describe("evaluateRefGuardCommand", () => {
     "pnpx npm publish",
     "bunx npm publish",
     "npx --yes gh pr merge 1",
+    "npm exec -- npm publish",
+    "pnpm dlx npm publish",
+    "yarn dlx npm publish",
   ])("unwraps package runners and blocks %s", (command) => {
     expect(evaluateRefGuardCommand(command, base).block).toBe(true);
   });
@@ -113,18 +116,32 @@ describe("ref-guard commit targeting", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("allows a plain git commit on the session branch even when that branch is protected", () => {
+  it("blocks a plain git commit when the session HEAD is a protected ref", () => {
     const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
       cwd: repo,
       encoding: "utf-8",
     }).stdout.trim();
     const decision = evaluateRefGuardCommand("git commit -m clean", {
       cwd: repo,
-      protectedRefs: ["main", "master", "release/*"],
+      protectedRefs: ["main", "master", "release/*", branch],
       blockMerge: true,
       blockPublish: true,
       allowBranchPush: false,
       branch,
+    });
+    expect(decision.block).toBe(true);
+    expect(decision.reason).toMatch(/protected ref/);
+  });
+
+  it("allows a plain git commit on a non-protected session branch", () => {
+    git(repo, "checkout", "-b", "agent/runx");
+    const decision = evaluateRefGuardCommand("git commit -m clean", {
+      cwd: repo,
+      protectedRefs: ["main", "master", "release/*"],
+      blockMerge: true,
+      blockPublish: true,
+      allowBranchPush: false,
+      branch: "agent/runx",
     });
     expect(decision.block).toBe(false);
   });

@@ -9,6 +9,7 @@ import { resetBudgetState } from "../extensions/budget-gate.js";
 import {
   evaluateHandoff,
   readHandoffReport,
+  resetHandoffEvalState,
   selectHandoffEvalCases,
   validateHandoffEvalSelection,
   writeHandoffReport,
@@ -92,12 +93,14 @@ describe("evaluateHandoff", () => {
     clearConfigCache();
     resetChecksState();
     resetBudgetState();
+    resetHandoffEvalState();
   });
 
   afterEach(() => {
     clearConfigCache();
     resetChecksState();
     resetBudgetState();
+    resetHandoffEvalState();
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -378,5 +381,56 @@ describe("evaluateHandoff", () => {
     expect(report.evalsRan.map((e) => e.id).sort()).toEqual(["id-case", "tag-case"]);
     expect(report.evalsFailed).toEqual([]);
     expect(report.status).toBe("ready");
+  });
+
+  it("does not reuse forged worktree eval results from previous handoff JSON", async () => {
+    mkdirSync(join(root, "evals", "cases"), { recursive: true });
+    writeFileSync(
+      join(root, ".pi", "evals.json"),
+      JSON.stringify({ casesDir: "evals/cases", defaultRunner: "mock" })
+    );
+    writeFileSync(
+      join(root, "evals", "cases", "must-run.json"),
+      JSON.stringify({
+        id: "must-run",
+        prompt: "must-run",
+        tags: ["smoke"],
+        runner: "mock",
+        actions: [],
+        graders: [{ type: "command", command: "false" }],
+      })
+    );
+    git(root, "add", ".pi/evals.json", "evals/cases/must-run.json");
+    git(root, "commit", "-m", "evals");
+
+    const config = getDefaultConfig();
+    config.handoff.requireEval = true;
+    config.handoff.evalCaseIds = ["must-run"];
+    const fingerprint = computeWorktreeFingerprint(root, [".pi/runs"]);
+    const previous = {
+      status: "ready" as const,
+      passed: true,
+      branch: "agent/eval-forge",
+      changedFiles: [],
+      checksRan: [],
+      checksFailed: [],
+      checksReused: false,
+      evalsRan: [{ id: "must-run", passed: true }],
+      evalsFailed: [],
+      budgetRemaining: {},
+      fingerprint,
+    };
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "eval-forge",
+      branch: "agent/eval-forge",
+      baseRef: "HEAD",
+      config,
+      previous,
+    });
+    expect(report.evalsRan).toEqual([expect.objectContaining({ id: "must-run", passed: false })]);
+    expect(report.evalsFailed.length).toBeGreaterThan(0);
+    expect(report.passed).toBe(false);
   });
 });

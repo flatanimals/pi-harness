@@ -24,7 +24,7 @@ import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { getEffectiveConfig } from "./effective-config.js";
 import { isPathExempt, isPathInsideRoot } from "../utils/path-matcher.js";
 import { analyzeBashCommand } from "../utils/bash-analyzer.js";
-import { commandName, parseRedirects, splitCommands, tokenize } from "../utils/shell.js";
+import { commandName, extractSubstitutions, parseRedirects, splitCommands, tokenize } from "../utils/shell.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
 import { HARNESS_EVENTS, type ApprovalEvent, type ContainmentBlockedEvent } from "./events.js";
 import { onTaskStart } from "./lifecycle.js";
@@ -45,7 +45,65 @@ function isCheckStdoutFilter(segment: string): boolean {
   if (writes.length > 0) return false;
   const tokens = tokenize(bare);
   if (tokens.length === 0) return false;
-  return CHECK_STDOUT_FILTERS.has(commandName(tokens[0]!));
+  const name = commandName(tokens[0]!);
+  if (!CHECK_STDOUT_FILTERS.has(name)) return false;
+  if (name === "rg" && tokens.some((t) => t === "--pre" || t === "--pre-glob" || t.startsWith("--pre=") || t.startsWith("--pre-glob="))) {
+    return false;
+  }
+  return true;
+}
+
+/** Split on `|` / `|&` only, leaving `&&`, `||`, and `;` intact. */
+function splitPipes(command: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  const src = command.replace(/\\\r?\n/g, " ");
+
+  const push = () => {
+    const trimmed = current.trim();
+    if (trimmed) segments.push(trimmed);
+    current = "";
+  };
+
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
+    const next = src[i + 1];
+    const prev = src[i - 1];
+
+    if (c === "\\" && !inSingle) {
+      current += c + (next ?? "");
+      i++;
+      continue;
+    }
+    if (c === "'" && !inDouble) {
+      inSingle = !inSingle;
+      current += c;
+      continue;
+    }
+    if (c === '"' && !inSingle) {
+      inDouble = !inDouble;
+      current += c;
+      continue;
+    }
+    if (inSingle || inDouble) {
+      current += c;
+      continue;
+    }
+    if (c === "|" && prev !== ">") {
+      if (next === "&") i++;
+      else if (next === "|") {
+        current += c;
+        continue;
+      }
+      push();
+      continue;
+    }
+    current += c;
+  }
+  push();
+  return segments;
 }
 
 /**
@@ -61,15 +119,19 @@ export function isConfiguredCheckCommand(command: string, config: HarnessConfigW
       .flatMap((check) => (check ? [normalizeCommand(check.command)] : []))
   );
   if (configured.size === 0 || !normalizeCommand(command)) return false;
+  if (extractSubstitutions(command).inner.length > 0) return false;
   if (configured.has(normalizeCommand(command))) return true;
 
+  const pipeSegments = splitPipes(command);
+  if (pipeSegments.length !== splitCommands(command).length) return false;
+
   let sawCheck = false;
-  for (const segment of splitCommands(command)) {
+  for (const segment of pipeSegments) {
     const { command: bare, writes } = parseRedirects(segment);
     if (writes.length > 0) return false;
     if (configured.has(normalizeCommand(bare))) {
       sawCheck = true;
-    } else if (!isCheckStdoutFilter(segment)) {
+    } else if (!sawCheck || !isCheckStdoutFilter(segment)) {
       return false;
     }
   }

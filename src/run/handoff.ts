@@ -227,6 +227,34 @@ function reusableChecks(fingerprint: string): { results: HandoffCheckRecord[]; r
   return null;
 }
 
+interface LastEvalsPass {
+  fingerprint: string;
+  ran: HandoffEvalRecord[];
+}
+
+let lastEvalsPass: LastEvalsPass | null = null;
+
+/** Last in-process eval results, if any. Worktree handoff JSON is not authoritative. */
+export function getLastEvalsPass(): LastEvalsPass | null {
+  return lastEvalsPass ? { fingerprint: lastEvalsPass.fingerprint, ran: [...lastEvalsPass.ran] } : null;
+}
+
+/** Reset recorded eval attestation (tests and new tasks). */
+export function resetHandoffEvalState(): void {
+  lastEvalsPass = null;
+}
+
+function recordEvalsPass(fingerprint: string, ran: HandoffEvalRecord[]): void {
+  lastEvalsPass = { fingerprint, ran: [...ran] };
+}
+
+function reusableEvals(fingerprint: string): HandoffEvalRecord[] | null {
+  if (lastEvalsPass && lastEvalsPass.fingerprint === fingerprint && lastEvalsPass.ran.length > 0) {
+    return [...lastEvalsPass.ran];
+  }
+  return null;
+}
+
 async function runSelectedEvals(
   repoRoot: string,
   config: HarnessConfigWithDefaults
@@ -335,9 +363,10 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
       report.reason = selectionError;
       return report;
     }
-    if (options.previous && options.previous.fingerprint === fingerprint && options.previous.evalsRan.length > 0) {
-      report.evalsRan = options.previous.evalsRan;
-      report.evalsFailed = options.previous.evalsFailed;
+    const reusedEvals = reusableEvals(fingerprint);
+    if (reusedEvals) {
+      report.evalsRan = reusedEvals;
+      report.evalsFailed = reusedEvals.filter((e) => !e.passed);
     } else {
       const evals = await runSelectedEvals(options.repoRoot, config);
       if (!evals.ok) {
@@ -348,6 +377,7 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
       }
       report.evalsRan = evals.ran;
       report.evalsFailed = evals.ran.filter((e) => !e.passed);
+      recordEvalsPass(fingerprint, evals.ran);
     }
   }
 

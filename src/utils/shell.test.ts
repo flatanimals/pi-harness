@@ -209,4 +209,38 @@ describe("unwrapCommand / commandName", () => {
   it("strips directories from command names", () => {
     expect(commandName("/usr/bin/git")).toBe("git");
   });
+
+  it("returns the inline script for package-runner --call / -c", () => {
+    expect(unwrapCommand("npx", ["-c", "rm -rf /"])).toEqual({ kind: "script", script: "rm -rf /" });
+    expect(unwrapCommand("npx", ["--call", "git apply evil.patch"])).toEqual({
+      kind: "script",
+      script: "git apply evil.patch",
+    });
+    expect(unwrapCommand("bunx", ["--call=touch pwned"])).toEqual({ kind: "script", script: "touch pwned" });
+  });
+
+  it("does not drop env -S / --split-string scripts", () => {
+    expect(unwrapCommand("env", ["-S", "git commit -m x"])).toEqual({
+      kind: "script",
+      script: "git commit -m x",
+    });
+    expect(unwrapCommand("env", ["--split-string=rm -rf src"])).toEqual({
+      kind: "script",
+      script: "rm -rf src",
+    });
+  });
+
+  it("treats env -C / --chdir as opaque", () => {
+    expect(unwrapCommand("env", ["-C", "/tmp", "git", "commit"])).toEqual({ kind: "opaque" });
+    expect(unwrapCommand("env", ["--chdir=/other", "git", "add", "."])).toEqual({ kind: "opaque" });
+  });
+
+  it.each([
+    ["npm", ["exec", "--", "npm", "publish"], ["npm", "publish"]],
+    ["pnpm", ["dlx", "npm", "publish"], ["npm", "publish"]],
+    ["yarn", ["dlx", "npm", "publish"], ["npm", "publish"]],
+    ["npm", ["exec", "-y", "gh", "pr", "merge", "1"], ["gh", "pr", "merge", "1"]],
+  ])("%s %j runs %j", (name, args, inner) => {
+    expect(unwrapCommand(name, args)).toEqual({ kind: "tokens", tokens: inner });
+  });
 });

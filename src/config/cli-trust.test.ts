@@ -27,7 +27,20 @@ describe("CLI project trust", () => {
     else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
   });
 
-  it("auto-trusts a project with only harness.json", () => {
+  it("does not auto-trust a project that only contains harness.json", () => {
+    expect(isCliProjectTrusted(root)).toBe(false);
+    expect(loadCliConfig(root).config.approval.mode).toBe("required");
+    expect(loadCliConfig(root).trusted).toBe(false);
+  });
+
+  it("does not auto-trust a subdirectory of a repo whose root has harness.json", () => {
+    const nested = join(root, "src", "pkg");
+    mkdirSync(nested, { recursive: true });
+    expect(isCliProjectTrusted(nested)).toBe(false);
+  });
+
+  it("honors a saved trust decision for a harness.json project", () => {
+    writeFileSync(join(agentDir, "trust.json"), `${JSON.stringify({ [root]: true }, null, 2)}\n`);
     expect(isCliProjectTrusted(root)).toBe(true);
     expect(loadCliConfig(root).config.approval.mode).toBe("contained");
   });

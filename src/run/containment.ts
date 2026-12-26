@@ -186,6 +186,9 @@ function gitWriteEscapesWorktree(command: string, cwd: string, worktreeRoot: str
   const invocations = collectGitInvocations(command);
   for (const inv of invocations) {
     if (!isGitWriteSubcommand(inv.sub, inv.rest)) continue;
+    if (cwd === UNRESOLVABLE_CD) {
+      return `contained mode blocked git ${inv.sub} (could not verify target repository)`;
+    }
     const resolved = resolveGitInvocationRepo(cwd, inv.targeting);
     if (!resolved) {
       return `contained mode blocked git ${inv.sub} (could not verify target repository)`;
@@ -194,6 +197,10 @@ function gitWriteEscapesWorktree(command: string, cwd: string, worktreeRoot: str
     const target = canonicalPath(resolved.workTree);
     if (target !== root && !isPathInsideRoot(target, root, root)) {
       return `contained mode blocked git ${inv.sub} targeting a repository outside the contained worktree`;
+    }
+    const expectedGitDir = worktreeGitDir(worktreeRoot);
+    if (!expectedGitDir || canonicalPath(resolved.gitDir) !== expectedGitDir) {
+      return `contained mode blocked git ${inv.sub} targeting a git dir outside the contained worktree`;
     }
     if (gitInvocationHasTargetOverride(inv.targeting) && target !== root) {
       return `contained mode blocked git ${inv.sub} targeting a repository outside the contained worktree`;
@@ -268,12 +275,25 @@ export function evaluateContainedBash(
   };
 }
 
+/** Sentinel used when `cd`/`pushd` cannot be resolved; later git writes fail closed. */
+export const UNRESOLVABLE_CD = "/unresolvable-cd";
+
 function containedCdTarget(segment: string, cwd: string): string | null {
   const tokens = segment.trim().split(/\s+/);
   if (tokens[0] !== "cd" && tokens[0] !== "pushd") return null;
-  const target = tokens.slice(1).find((t) => !t.startsWith("-"));
-  if (!target || target.startsWith("$") || target.startsWith("~")) return cwd;
+  const rest = tokens.slice(1).filter((t) => t !== "--");
+  const target = rest.find((t) => t === "-" || !t.startsWith("-"));
+  if (!target || target === "-" || target.startsWith("$") || target.startsWith("~") || target.includes("$")) {
+    return UNRESOLVABLE_CD;
+  }
+  if (cwd === UNRESOLVABLE_CD) return UNRESOLVABLE_CD;
   return canonicalPath(target.startsWith("/") ? target : `${cwd}/${target}`);
+}
+
+function worktreeGitDir(worktreeRoot: string): string | null {
+  const r = git(worktreeRoot, ["rev-parse", "--absolute-git-dir"]);
+  if (r.status !== 0 || !r.stdout) return null;
+  return canonicalPath(r.stdout);
 }
 
 export function formatMissingRequirements(missing: ContainmentRequirement[]): string {

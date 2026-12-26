@@ -71,9 +71,14 @@ describe("pi-harness run", () => {
   let root: string;
   let logs: string[];
   let errors: string[];
+  let agentDir: string;
+  const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), "pi-run-"));
+    root = realpathSync(mkdtempSync(join(tmpdir(), "pi-run-")));
+    agentDir = realpathSync(mkdtempSync(join(tmpdir(), "pi-run-agent-")));
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    writeFileSync(join(agentDir, "trust.json"), `${JSON.stringify({ [root]: true }, null, 2)}\n`);
     initRepo(root);
     mkdirSync(join(root, ".pi"), { recursive: true });
     writeFileSync(join(root, ".pi", "harness.json"), JSON.stringify({}));
@@ -87,6 +92,9 @@ describe("pi-harness run", () => {
     spawnSync("git", ["worktree", "prune"], { cwd: root });
     clearConfigCache();
     rmSync(root, { recursive: true, force: true });
+    rmSync(agentDir, { recursive: true, force: true });
+    if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
   });
 
   const io = () => ({

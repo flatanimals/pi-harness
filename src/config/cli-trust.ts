@@ -8,8 +8,8 @@
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { getConfig, getDefaultConfig } from "./loader.js";
+import { dirname, join, resolve, sep } from "node:path";
+import { findConfigPath, getConfig, getDefaultConfig } from "./loader.js";
 import { restrictUntrustedConfig } from "./trust.js";
 import type { HarnessConfigWithDefaults } from "./types.js";
 
@@ -69,16 +69,50 @@ function savedTrustDecision(cwd: string): boolean | null {
   }
 }
 
+function configProjectDir(configPath: string): string {
+  const dir = dirname(resolve(configPath));
+  return dir.endsWith(`${sep}.pi`) || dir.endsWith("/.pi") ? dirname(dir) : dir;
+}
+
+function discoverConfigPath(cwd: string): string | null {
+  let current = canonicalDir(cwd);
+  while (true) {
+    const found = findConfigPath(current);
+    if (found) return found;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+function directoryHasTrustRequiringResources(dir: string): boolean {
+  const start = canonicalDir(dir);
+  if (existsSync(join(start, "harness.json")) || existsSync(join(start, ".pi", "harness.json"))) {
+    return true;
+  }
+  const configDir = join(start, ".pi");
+  return TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES.some((entry) => existsSync(join(configDir, entry)));
+}
+
 function hasTrustRequiringProjectResources(cwd: string): boolean {
   const homeDir = canonicalDir(process.env.HOME || homedir());
   const userAgentsSkillsDir = canonicalDir(join(homeDir, ".agents", "skills"));
   const start = canonicalDir(cwd);
-  const configDir = join(start, ".pi");
-  if (TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES.some((entry) => existsSync(join(configDir, entry)))) {
+  if (directoryHasTrustRequiringResources(start)) return true;
+
+  const configPath = discoverConfigPath(cwd);
+  if (configPath) {
+    const configRoot = configProjectDir(configPath);
+    if (canonicalDir(configRoot) !== start && directoryHasTrustRequiringResources(configRoot)) {
+      return true;
+    }
+    // harness.json / .pi/harness.json themselves require a trust decision
     return true;
   }
+
   let current = start;
   while (true) {
+    if (current !== start && directoryHasTrustRequiringResources(current)) return true;
     const agentsSkillsDir = join(current, ".agents", "skills");
     if (canonicalDir(agentsSkillsDir) !== userAgentsSkillsDir && existsSync(agentsSkillsDir)) {
       return true;

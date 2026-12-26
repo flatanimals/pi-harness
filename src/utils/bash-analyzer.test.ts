@@ -1,5 +1,8 @@
-import { describe, it, expect } from "vitest";
-import { analyzeBashCommand, pathReferencedInCommand } from "./bash-analyzer.js";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { analyzeBashCommand, patchApplyBlocked, pathReferencedInCommand } from "./bash-analyzer.js";
 
 describe("analyzeBashCommand", () => {
   describe("read-only commands", () => {
@@ -259,6 +262,20 @@ describe("analyzeBashCommand", () => {
     it("does not treat a shell running a script file as read-only", () => {
       expect(analyzeBashCommand("bash deploy.sh").isReadOnly).toBe(false);
     });
+
+    it.each([
+      "npx -c 'rm -rf src'",
+      "npx --call 'touch pwned'",
+      "env -S 'rm -rf src'",
+      "env --split-string='git commit -m x'",
+      "npm exec -- rm -rf src",
+      "pnpm dlx rm -rf src",
+      "yarn dlx touch pwned",
+    ])("does not classify inline or unwrapped runner command %j as read-only", (cmd) => {
+      const result = analyzeBashCommand(cmd);
+      expect(result.isReadOnly).toBe(false);
+      expect(result.isMutating).toBe(true);
+    });
   });
 
   describe("git subcommands", () => {
@@ -482,5 +499,51 @@ describe("pathReferencedInCommand", () => {
     ["cd .git && cd .. && rm config", ".git/"],
   ])("does not block %j for %j", (cmd, prot) => {
     expect(pathReferencedInCommand(cmd, prot)).toBe(false);
+  });
+
+  it("extracts patch --output and --directory into protected-path matching", () => {
+    expect(pathReferencedInCommand("patch --output=.env < safe.patch", ".env")).toBe(true);
+    expect(pathReferencedInCommand("patch -o .pi/harness.json < safe.patch", ".pi/harness.json")).toBe(true);
+    expect(pathReferencedInCommand("git apply --directory=.git change.patch", ".git/")).toBe(true);
+  });
+});
+
+describe("patchApplyBlocked", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "patch-apply-"));
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(
+      join(root, "safe.patch"),
+      ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1 +1 @@", "-a", "+b", ""].join("\n")
+    );
+    writeFileSync(
+      join(root, "evil.patch"),
+      ["--- a/.env", "+++ b/.env", "@@ -0,0 +1 @@", "+SECRET=1", ""].join("\n")
+    );
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("unwraps nested wrappers before inspecting git apply", () => {
+    expect(patchApplyBlocked("env command git apply evil.patch", [".env"], root)).toBe(true);
+  });
+
+  it("fails closed when patch strip level is not 1", () => {
+    expect(patchApplyBlocked("patch -p0 < safe.patch", [".env"], root)).toBe(true);
+    expect(patchApplyBlocked("git apply -p2 safe.patch", [".env"], root)).toBe(true);
+  });
+
+  it("fails closed when directory or output overrides cannot be proven safe", () => {
+    expect(patchApplyBlocked("patch -d $DIR < safe.patch", [".env"], root)).toBe(true);
+    expect(patchApplyBlocked("git apply --directory=.git safe.patch", [".git/"], root)).toBe(true);
+    expect(patchApplyBlocked("patch --output=.env < safe.patch", [".env"], root)).toBe(true);
+  });
+
+  it("allows a proven-safe patch with default strip", () => {
+    expect(patchApplyBlocked("git apply safe.patch", [".env"], root)).toBe(false);
   });
 });
