@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { analyzeGitOps } from "./git-ops.js";
+import {
+  analyzeCheckoutOrSwitch,
+  analyzeGitOps,
+  analyzePush,
+  collectGitInvocations,
+  refMatchesProtected,
+} from "./git-ops.js";
 import { splitCommands } from "../utils/shell.js";
 
 describe("analyzeGitOps", () => {
@@ -142,5 +148,67 @@ describe("analyzeGitOps (shared shell parser)", () => {
     const r = analyzeGitOps("echo git commit --no-verify");
     expect(r.isGit).toBe(false);
     expect(r.hasHookBypass).toBe(false);
+  });
+});
+
+describe("checkout / switch / push ref parsing", () => {
+  it("treats git checkout -- file as a file restore", () => {
+    expect(analyzeCheckoutOrSwitch("checkout", ["--", "file.txt"])).toEqual({ kind: "file-restore" });
+  });
+
+  it("treats git checkout HEAD -- file as a file restore", () => {
+    expect(analyzeCheckoutOrSwitch("checkout", ["HEAD", "--", "file.txt"])).toEqual({
+      kind: "file-restore",
+    });
+  });
+
+  it("treats git checkout main as a branch switch", () => {
+    expect(analyzeCheckoutOrSwitch("checkout", ["main"])).toEqual({ kind: "switch", target: "main" });
+  });
+
+  it("treats git switch main as a branch switch", () => {
+    expect(analyzeCheckoutOrSwitch("switch", ["main"])).toEqual({ kind: "switch", target: "main" });
+  });
+
+  it("treats git checkout -b and git switch -c as branch create", () => {
+    expect(analyzeCheckoutOrSwitch("checkout", ["-b", "agent/xyz"])).toEqual({
+      kind: "create-branch",
+      newBranch: "agent/xyz",
+    });
+    expect(analyzeCheckoutOrSwitch("switch", ["-c", "feature/x"])).toEqual({
+      kind: "create-branch",
+      newBranch: "feature/x",
+    });
+  });
+
+  it("parses git push destinations", () => {
+    expect(analyzePush(["origin", "main"])).toEqual({
+      pushesAllBranches: false,
+      targets: ["main"],
+      usesCurrentBranch: false,
+    });
+    expect(analyzePush(["origin", "agent/20261226-120000-abcd"])).toEqual({
+      pushesAllBranches: false,
+      targets: ["agent/20261226-120000-abcd"],
+      usesCurrentBranch: false,
+    });
+    expect(analyzePush(["origin", "HEAD:main"]).targets).toEqual(["main"]);
+    expect(analyzePush([]).usesCurrentBranch).toBe(true);
+    expect(analyzePush(["--all"]).pushesAllBranches).toBe(true);
+  });
+
+  it("matches protected ref patterns", () => {
+    const patterns = ["main", "master", "release/*"];
+    expect(refMatchesProtected("main", patterns)).toBe(true);
+    expect(refMatchesProtected("refs/heads/main", patterns)).toBe(true);
+    expect(refMatchesProtected("release/1.2", patterns)).toBe(true);
+    expect(refMatchesProtected("agent/xyz", patterns)).toBe(false);
+    expect(refMatchesProtected("release/1.2/hotfix", patterns)).toBe(false);
+  });
+
+  it("collects quoted git invocations", () => {
+    const found = collectGitInvocations('git checkout "main" && git push origin agent/xyz');
+    expect(found.map((g) => g.sub)).toEqual(["checkout", "push"]);
+    expect(found[0]?.rest).toEqual(["main"]);
   });
 });

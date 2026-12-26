@@ -5,6 +5,7 @@
  * - secret-scan stays enabled with write/commit/push coverage
  * - default protected paths stay present
  * - allowlists from overrides are stripped (cannot weaken the scan)
+ * - ref-guard stays enabled; merge/publish fences stay on
  *
  * Trust policy (`config/trust.ts`) is unchanged: the mock/pi runners still
  * load config through `getEffectiveConfig` / `getConfig`.
@@ -64,6 +65,18 @@ export function applySecureHarnessOverrides(
         ...structuredClone(overrides.secretScan),
       };
     }
+    if (overrides.refGuard !== undefined) {
+      merged.refGuard = {
+        ...(merged.refGuard ?? {}),
+        ...structuredClone(overrides.refGuard),
+      };
+    }
+    if (overrides.containment !== undefined) {
+      merged.containment = {
+        ...(merged.containment ?? {}),
+        ...structuredClone(overrides.containment),
+      };
+    }
   }
 
   // --- Security invariants (never bypassed by eval config / fixtures) ---
@@ -105,6 +118,18 @@ export function applySecureHarnessOverrides(
     ...(merged.usage?.extraToolLabels !== undefined
       ? { extraToolLabels: merged.usage.extraToolLabels }
       : {}),
+  };
+
+  merged.refGuard = { enabled: true };
+  merged.containment = {
+    protectedRefs: [
+      ...new Set([
+        ...defaults.containment.protectedRefs,
+        ...(merged.containment?.protectedRefs ?? []),
+      ]),
+    ],
+    blockMerge: true,
+    blockPublish: true,
   };
 
   return merged;

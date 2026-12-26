@@ -42,6 +42,25 @@ export function restrictUntrustedConfig(
   // Secret scan: cannot be disabled, narrowed or allowlisted
   out.secretScan = reset("secretScan", config.secretScan, defaults.secretScan);
 
+  // Ref-guard: cannot be turned off. Merge/publish fences stay on.
+  out.refGuard.enabled = reset("refGuard.enabled", config.refGuard.enabled, defaults.refGuard.enabled);
+  out.containment.blockMerge = reset(
+    "containment.blockMerge",
+    config.containment.blockMerge,
+    defaults.containment.blockMerge
+  );
+  out.containment.blockPublish = reset(
+    "containment.blockPublish",
+    config.containment.blockPublish,
+    defaults.containment.blockPublish
+  );
+  // Protected refs may grow, never shrink below the defaults
+  const protectedRefs = [...new Set([...defaults.containment.protectedRefs, ...config.containment.protectedRefs])];
+  if (JSON.stringify(protectedRefs) !== JSON.stringify(config.containment.protectedRefs)) {
+    ignored.push("containment.protectedRefs");
+  }
+  out.containment.protectedRefs = protectedRefs;
+
   // Commands from the repo would run via sh -c and skip approval
   let strippedCommands = false;
   out.components = config.components.map(({ test, lint, typecheck, eval: evalCmd, ...rest }) => {

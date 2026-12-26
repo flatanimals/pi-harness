@@ -98,6 +98,9 @@ describe("config loader", () => {
         expect(result.config.approval.mode).toBe("required");
         expect(result.config.checks.maxRetries).toBe(2);
         expect(result.config.runLog.enabled).toBe(true);
+        expect(result.config.refGuard.enabled).toBe(true);
+        expect(result.config.containment.protectedRefs).toEqual(["main", "master", "release/*"]);
+        expect(result.config.handoff.pushBranch).toBe(false);
       }
     });
   });

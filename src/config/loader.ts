@@ -52,6 +52,18 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
     prometheusTextfile: "",
     extraToolLabels: [],
   },
+  refGuard: {
+    enabled: true,
+  },
+  containment: {
+    protectedRefs: ["main", "master", "release/*"],
+    blockMerge: true,
+    blockPublish: true,
+  },
+  budget: {},
+  handoff: {
+    pushBranch: false,
+  },
 };
 
 /** A fresh copy of the built-in defaults (used when no config is present). */
@@ -194,6 +206,13 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     ...(userConfig.protectedPaths ?? []),
   ];
 
+  const budget: HarnessConfigWithDefaults["budget"] = {};
+  if (userConfig.budget?.maxCostUsd !== undefined) budget.maxCostUsd = userConfig.budget.maxCostUsd;
+  if (userConfig.budget?.maxTurns !== undefined) budget.maxTurns = userConfig.budget.maxTurns;
+  if (userConfig.budget?.maxWallClockMs !== undefined) {
+    budget.maxWallClockMs = userConfig.budget.maxWallClockMs;
+  }
+
   return {
     components: userConfig.components ?? [],
     protectedPaths: [...new Set(protectedPaths)],
@@ -203,6 +222,18 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     runLog,
     secretScan,
     usage,
+    refGuard: {
+      enabled: userConfig.refGuard?.enabled ?? DEFAULT_CONFIG.refGuard.enabled,
+    },
+    containment: {
+      protectedRefs: userConfig.containment?.protectedRefs ?? [...DEFAULT_CONFIG.containment.protectedRefs],
+      blockMerge: userConfig.containment?.blockMerge ?? DEFAULT_CONFIG.containment.blockMerge,
+      blockPublish: userConfig.containment?.blockPublish ?? DEFAULT_CONFIG.containment.blockPublish,
+    },
+    budget,
+    handoff: {
+      pushBranch: userConfig.handoff?.pushBranch ?? DEFAULT_CONFIG.handoff.pushBranch,
+    },
   };
 }
 

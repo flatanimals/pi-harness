@@ -21,6 +21,7 @@ pi-harness provides a reusable foundation for running Pi in production codebases
 - **Run logging**: Audit trail of agent runs, decisions, and outcomes
 - **Usage meter**: Token/cost accounting with JSONL, summary, OTLP and Prometheus sinks
 - **Eval suite**: `pi-harness eval` runs tracked cases in isolated git worktrees with weighted offline rubrics, optional advisory LLM judge, `eval capture --run`, and multi-model / parallel worktree benchmarking (mock runner for offline CI)
+- **Contained run**: `pi-harness run` starts a headless Pi session in a named `agent/<runId>` worktree, applies default cost/turn/wall-clock caps, and fences protected refs, merge, and publish
 - **Generic prompts**: /plan, /build, /verify, /review, /ship
 - **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff, secret-hygiene
 
@@ -378,6 +379,26 @@ histogram_quantile(0.95, sum by (tool, le) (rate(pi_harness_tokens_per_tool_call
 OTLP uses the official `@opentelemetry/sdk-metrics` + `@opentelemetry/exporter-metrics-otlp-http` packages (optionalDependencies; lazily imported when `usage.otel.enabled`). Install them if you enable OTLP. Headers come from `OTEL_EXPORTER_OTLP_HEADERS` only — never from harness.json.
 
 The pre-commit hook prefers `node_modules/.bin/pi-harness`, then a PATH `pi-harness`; it never runs bare `npx pi-harness` (wrong public package). If it finds neither, the commit fails until you install one. Humans may set `PI_HARNESS_SKIP_SCAN=1` (loud warning); agents are blocked from setting that env var on git commands.
+
+## Contained run (`pi-harness run`)
+
+`pi-harness run` creates a linked worktree on `agent/<runId>`, stamps containment
+metadata, and spawns headless Pi inside that worktree. A clean exit removes the
+worktree directory and keeps the local branch. A dirty exit leaves the worktree
+on disk, prints `git status`, and marks the handoff incomplete. Push is local-only
+unless `--push-branch` is passed or `handoff.pushBranch` is true.
+
+```bash
+pi-harness run --prompt "implement the change"
+pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns 50 --max-wall-clock 30m
+pi-harness run --prompt "implement the change" --push-branch
+pi-harness run prune
+```
+
+Headless sessions (`hasUI === false`) also load `ref-guard`, which blocks pushes
+and switches targeting `containment.protectedRefs` (default `main`, `master`,
+`release/*`), plus merge and publish commands. Interactive TUI/RPC sessions are
+unaffected. `refGuard.enabled: false` is ignored in untrusted projects and evals.
 
 ## Eval suite (`pi-harness eval`)
 

@@ -59,6 +59,32 @@ export interface UsageConfig {
   extraToolLabels?: string[];
 }
 
+export interface RefGuardConfig {
+  /** Default true. Headless sessions only. Ignored (forced on) in untrusted projects and eval security. */
+  enabled?: boolean;
+}
+
+export interface ContainmentConfig {
+  /** Default ["main", "master", "release/*"]. */
+  protectedRefs?: string[];
+  /** Default true. */
+  blockMerge?: boolean;
+  /** Default true. */
+  blockPublish?: boolean;
+}
+
+/** Launcher budget fields. Slice 2 adds in-session enforcement and maxToolRetries. */
+export interface BudgetConfig {
+  maxCostUsd?: number;
+  maxTurns?: number;
+  maxWallClockMs?: number;
+}
+
+/** Slice 1 only reads pushBranch. Remaining handoff fields land in Slice 4. */
+export interface HandoffConfig {
+  pushBranch?: boolean;
+}
+
 export interface HarnessConfig {
   $schema?: string;
   components?: Component[];
@@ -69,6 +95,10 @@ export interface HarnessConfig {
   runLog?: RunLogConfig;
   secretScan?: SecretScanConfig;
   usage?: UsageConfig;
+  refGuard?: RefGuardConfig;
+  containment?: ContainmentConfig;
+  budget?: BudgetConfig;
+  handoff?: HandoffConfig;
 }
 
 export interface HarnessConfigWithDefaults {
@@ -98,5 +128,21 @@ export interface HarnessConfigWithDefaults {
     };
     prometheusTextfile: string;
     extraToolLabels: string[];
+  };
+  refGuard: {
+    enabled: boolean;
+  };
+  containment: {
+    protectedRefs: string[];
+    blockMerge: boolean;
+    blockPublish: boolean;
+  };
+  budget: {
+    maxCostUsd?: number;
+    maxTurns?: number;
+    maxWallClockMs?: number;
+  };
+  handoff: {
+    pushBranch: boolean;
   };
 }

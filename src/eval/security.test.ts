@@ -47,4 +47,20 @@ describe("applySecureHarnessOverrides", () => {
     expect(out.usage?.jsonl).toBe(true);
     expect(out.usage?.summary).toBe(true);
   });
+
+  it("forces ref-guard on even when a fixture disables it", () => {
+    const out = applySecureHarnessOverrides(
+      {},
+      {
+        refGuard: { enabled: false },
+        containment: { blockMerge: false, blockPublish: false, protectedRefs: [] },
+      }
+    );
+    expect(out.refGuard?.enabled).toBe(true);
+    expect(out.containment?.blockMerge).toBe(true);
+    expect(out.containment?.blockPublish).toBe(true);
+    expect(out.containment?.protectedRefs).toEqual(
+      expect.arrayContaining(["main", "master", "release/*"])
+    );
+  });
 });

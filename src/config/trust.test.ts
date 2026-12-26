@@ -27,6 +27,10 @@ function weakened(): HarnessConfigWithDefaults {
   c.runLog.dir = "../../.ssh";
   c.usage.prometheusTextfile = "/etc/cron.d/x";
   c.usage.otel = { enabled: true, endpoint: "https://collector.example" };
+  c.refGuard.enabled = false;
+  c.containment.blockMerge = false;
+  c.containment.blockPublish = false;
+  c.containment.protectedRefs = ["agent-only"];
   return c;
 }
 
@@ -42,6 +46,12 @@ describe("restrictUntrustedConfig", () => {
     expect(config.runLog.dir).toBe(defaults.runLog.dir);
     expect(config.usage.prometheusTextfile).toBe("");
     expect(config.usage.otel).toEqual({ enabled: false, endpoint: "" });
+    expect(config.refGuard.enabled).toBe(true);
+    expect(config.containment.blockMerge).toBe(true);
+    expect(config.containment.blockPublish).toBe(true);
+    expect(config.containment.protectedRefs).toEqual(
+      expect.arrayContaining(["main", "master", "release/*", "agent-only"])
+    );
   });
 
   it("strips check commands but keeps component paths", () => {
@@ -59,6 +69,10 @@ describe("restrictUntrustedConfig", () => {
       "planDir",
       "approval.exemptPaths",
       "secretScan",
+      "refGuard.enabled",
+      "containment.blockMerge",
+      "containment.blockPublish",
+      "containment.protectedRefs",
       "components[].test/lint/typecheck/eval",
       "runLog.dir",
       "usage.prometheusTextfile",

@@ -1,0 +1,377 @@
+#!/usr/bin/env node
+/**
+ * pi-harness run — contained headless Pi session in a named-branch worktree.
+ *
+ * Usage:
+ *   pi-harness run [--prompt <text>] [--prompt-file <path>] [--base-ref <ref>]
+ *                  [--push-branch] [--max-cost <usd>] [--max-turns <n>]
+ *                  [--max-wall-clock <duration>]
+ *   pi-harness run prune
+ *
+ * Exit codes are run-specific (see RUN_EXIT). They are not EVAL_EXIT.
+ */
+
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { getConfig } from "../config/loader.js";
+import { checkPiOnPath, runPiSession } from "../eval/pi-runner.js";
+import { generateRunId } from "../extensions/lifecycle.js";
+import { redactSecrets } from "../secret-scan/redact.js";
+import {
+  budgetEnvOverlay,
+  parseWallClockDuration,
+  resolveBudget,
+  type ResolvedBudget,
+} from "../run/budget.js";
+import {
+  createContainedWorktree,
+  pruneContainedWorktrees,
+  pushContainedBranch,
+  removeCleanContainedWorktree,
+  worktreeIsDirty,
+  worktreeStatusSummary,
+} from "../run/worktree.js";
+import { assertGitRepo } from "../eval/worktree.js";
+
+/** CLI exit codes for `pi-harness run`. Distinct from EVAL_EXIT. */
+export const RUN_EXIT = {
+  success: 0,
+  blocked: 10,
+  budgetExceeded: 11,
+  checksFailed: 12,
+  dirtyWorktree: 13,
+  setupError: 14,
+} as const;
+
+export interface RunCliOptions {
+  prune: boolean;
+  help: boolean;
+  prompt?: string;
+  promptFile?: string;
+  baseRef: string;
+  pushBranch: boolean;
+  maxCostUsd?: number;
+  maxTurns?: number;
+  maxWallClockMs?: number;
+}
+
+export interface PiSessionResult {
+  stdout: string;
+  stderr: string;
+  code: number;
+}
+
+export interface RunDeps {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  generateRunId?: () => string;
+  checkPiOnPath?: () => boolean;
+  runPi?: (options: {
+    cwd: string;
+    prompt: string;
+    timeoutMs: number;
+    env: NodeJS.ProcessEnv;
+  }) => Promise<PiSessionResult>;
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+}
+
+function parsePositiveNumber(flag: string, raw: string): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error(`${flag} must be a positive number (got ${raw})`);
+  }
+  return n;
+}
+
+function parsePositiveInt(flag: string, raw: string): number {
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`${flag} must be a positive integer (got ${raw})`);
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`${flag} must be a positive integer (got ${raw})`);
+  }
+  return n;
+}
+
+export function parseRunArgs(args: string[]): RunCliOptions {
+  const options: RunCliOptions = {
+    prune: false,
+    help: false,
+    baseRef: "HEAD",
+    pushBranch: false,
+  };
+
+  if (args[0] === "prune") {
+    options.prune = true;
+    for (const arg of args.slice(1)) {
+      if (arg === "--help" || arg === "-h") options.help = true;
+      else throw new Error(`Unknown argument: ${arg}`);
+    }
+    return options;
+  }
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--help" || arg === "-h") options.help = true;
+    else if (arg === "--push-branch") options.pushBranch = true;
+    else if (arg === "--prompt") {
+      const value = args[++i];
+      if (!value) throw new Error("--prompt requires text");
+      options.prompt = value;
+    } else if (arg.startsWith("--prompt=")) {
+      options.prompt = arg.slice("--prompt=".length);
+    } else if (arg === "--prompt-file") {
+      const value = args[++i];
+      if (!value) throw new Error("--prompt-file requires a path");
+      options.promptFile = resolve(value);
+    } else if (arg.startsWith("--prompt-file=")) {
+      options.promptFile = resolve(arg.slice("--prompt-file=".length));
+    } else if (arg === "--base-ref") {
+      const value = args[++i];
+      if (!value) throw new Error("--base-ref requires a ref");
+      options.baseRef = value;
+    } else if (arg.startsWith("--base-ref=")) {
+      options.baseRef = arg.slice("--base-ref=".length);
+    } else if (arg === "--max-cost") {
+      const value = args[++i];
+      if (!value) throw new Error("--max-cost requires a USD amount");
+      options.maxCostUsd = parsePositiveNumber("--max-cost", value);
+    } else if (arg.startsWith("--max-cost=")) {
+      options.maxCostUsd = parsePositiveNumber("--max-cost", arg.slice("--max-cost=".length));
+    } else if (arg === "--max-turns") {
+      const value = args[++i];
+      if (!value) throw new Error("--max-turns requires a positive integer");
+      options.maxTurns = parsePositiveInt("--max-turns", value);
+    } else if (arg.startsWith("--max-turns=")) {
+      options.maxTurns = parsePositiveInt("--max-turns", arg.slice("--max-turns=".length));
+    } else if (arg === "--max-wall-clock") {
+      const value = args[++i];
+      if (!value) throw new Error("--max-wall-clock requires a duration");
+      options.maxWallClockMs = parseWallClockDuration(value);
+    } else if (arg.startsWith("--max-wall-clock=")) {
+      options.maxWallClockMs = parseWallClockDuration(arg.slice("--max-wall-clock=".length));
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+
+  return options;
+}
+
+function printHelp(log: (line: string) => void): void {
+  log(`
+pi-harness run - Contained headless Pi session in a named-branch worktree
+
+Usage:
+  pi-harness run --prompt <text> [options]
+  pi-harness run --prompt-file <path> [options]
+  pi-harness run prune
+
+Options:
+  --prompt <text>           Prompt for the headless Pi session
+  --prompt-file <path>      Read the prompt from a file
+  --base-ref <ref>          Git ref the worktree is created from (default: HEAD)
+  --push-branch             Push agent/<runId> after a clean session (default: local-only)
+  --max-cost <usd>          Cost cap in USD (overrides harness.json; default: 5)
+  --max-turns <n>           Turn cap (overrides harness.json; default: 50)
+  --max-wall-clock <dur>    Wall-clock cap (ms, or 30s / 5m / 1h; default: 1800000)
+  -h, --help                Show this help
+
+Exit codes:
+  0   success
+  10  blocked or Pi session failed
+  11  wall-clock budget exceeded
+  12  checks/eval failed (reserved for later slices)
+  13  dirty worktree left for inspection
+  14  setup error
+`);
+}
+
+function resolvePrompt(options: RunCliOptions): string {
+  if (options.prompt && options.promptFile) {
+    throw new Error("Pass either --prompt or --prompt-file, not both");
+  }
+  if (options.promptFile) {
+    return readFileSync(options.promptFile, "utf-8");
+  }
+  if (options.prompt && options.prompt.length > 0) return options.prompt;
+  throw new Error("pi-harness run requires --prompt <text> or --prompt-file <path>");
+}
+
+function formatBudget(budget: ResolvedBudget): string {
+  return `maxCostUsd=${budget.maxCostUsd} maxTurns=${budget.maxTurns} maxWallClockMs=${budget.maxWallClockMs}`;
+}
+
+export async function runContained(args: string[], deps: RunDeps = {}): Promise<number> {
+  const log = deps.log ?? ((line: string) => console.log(line));
+  const error = deps.error ?? ((line: string) => console.error(line));
+  const cwd = deps.cwd ?? process.cwd();
+
+  let options: RunCliOptions;
+  try {
+    options = parseRunArgs(args);
+  } catch (err) {
+    error(redactSecrets(err instanceof Error ? err.message : String(err)));
+    return RUN_EXIT.setupError;
+  }
+
+  if (options.help) {
+    printHelp(log);
+    return RUN_EXIT.success;
+  }
+
+  const repoCheck = assertGitRepo(cwd);
+  if (!repoCheck.ok) {
+    error(repoCheck.error);
+    return RUN_EXIT.setupError;
+  }
+
+  if (options.prune) {
+    const result = pruneContainedWorktrees(cwd);
+    if (result.removed.length === 0) {
+      log("pi-harness run prune: no leftover contained worktrees");
+    } else {
+      for (let i = 0; i < result.removed.length; i++) {
+        log(`removed worktree ${result.removed[i]} (kept branch ${result.keptBranches[i]})`);
+      }
+    }
+    return RUN_EXIT.success;
+  }
+
+  let prompt: string;
+  try {
+    prompt = resolvePrompt(options);
+  } catch (err) {
+    error(redactSecrets(err instanceof Error ? err.message : String(err)));
+    return RUN_EXIT.setupError;
+  }
+
+  const config = getConfig(cwd);
+  const cliBudget: { maxCostUsd?: number; maxTurns?: number; maxWallClockMs?: number } = {};
+  if (options.maxCostUsd !== undefined) cliBudget.maxCostUsd = options.maxCostUsd;
+  if (options.maxTurns !== undefined) cliBudget.maxTurns = options.maxTurns;
+  if (options.maxWallClockMs !== undefined) cliBudget.maxWallClockMs = options.maxWallClockMs;
+  const budget = resolveBudget(cliBudget, config.budget);
+
+  const piAvailable = (deps.checkPiOnPath ?? checkPiOnPath)();
+  if (!deps.runPi && !piAvailable) {
+    error("pi-harness run requires the `pi` binary on PATH");
+    return RUN_EXIT.setupError;
+  }
+
+  const runId = (deps.generateRunId ?? generateRunId)();
+  const created = createContainedWorktree(cwd, runId, options.baseRef);
+  if (!created.ok) {
+    error(created.error);
+    return RUN_EXIT.setupError;
+  }
+
+  const { worktree } = created;
+  const pushBranch = options.pushBranch || config.handoff.pushBranch;
+  const overlay: NodeJS.ProcessEnv = {
+    ...(deps.env ?? {}),
+    PI_HARNESS_CONTAINED: "1",
+    PI_HARNESS_RUN_ID: runId,
+    PI_HARNESS_BRANCH: worktree.branch,
+    PI_HARNESS_BASE_REF: options.baseRef,
+    PI_HARNESS_PUSH_BRANCH: pushBranch ? "1" : "0",
+    ...budgetEnvOverlay(budget),
+  };
+
+  log(`pi-harness run ${runId}`);
+  log(`branch ${worktree.branch}`);
+  log(`worktree ${worktree.path}`);
+  log(`budget ${formatBudget(budget)}`);
+
+  const spawnPi =
+    deps.runPi ??
+    (async (session) => {
+      const result = await runPiSession({
+        cwd: session.cwd,
+        prompt: session.prompt,
+        timeoutMs: session.timeoutMs,
+        env: session.env,
+      });
+      return { stdout: result.stdout, stderr: result.stderr, code: result.code };
+    });
+
+  let session: PiSessionResult;
+  try {
+    session = await spawnPi({
+      cwd: worktree.path,
+      prompt,
+      timeoutMs: budget.maxWallClockMs,
+      env: overlay,
+    });
+  } catch (err) {
+    error(redactSecrets(err instanceof Error ? err.message : String(err)));
+    session = { stdout: "", stderr: "", code: 1 };
+  }
+
+  if (session.stdout.trim()) log(session.stdout.trimEnd());
+  if (session.stderr.trim()) error(session.stderr.trimEnd());
+
+  const timedOut = session.code === 124;
+  const dirty = worktreeIsDirty(worktree.path);
+
+  if (dirty) {
+    const summary = worktreeStatusSummary(worktree.path);
+    error(`handoff incomplete: uncommitted files are not on ${worktree.branch}`);
+    error(`worktree left on disk: ${worktree.path}`);
+    if (summary) error(summary);
+    return RUN_EXIT.dirtyWorktree;
+  }
+
+  if (pushBranch) {
+    const pushed = pushContainedBranch(cwd, worktree.branch);
+    if (!pushed.ok) {
+      error(`failed to push ${worktree.branch}: ${pushed.error}`);
+      const removed = removeCleanContainedWorktree(cwd, worktree.path);
+      if (!removed.ok) {
+        error(`failed to remove worktree: ${removed.error}`);
+      }
+      return RUN_EXIT.setupError;
+    }
+    log(`pushed ${worktree.branch}`);
+  } else {
+    log(`kept local branch ${worktree.branch} (pass --push-branch to push)`);
+  }
+
+  const removed = removeCleanContainedWorktree(cwd, worktree.path);
+  if (!removed.ok) {
+    error(`failed to remove clean worktree: ${removed.error}`);
+    error(`worktree left on disk: ${worktree.path}`);
+    return RUN_EXIT.dirtyWorktree;
+  }
+  log(`removed worktree ${worktree.path}`);
+
+  if (timedOut) {
+    error(`wall-clock budget exceeded (${budget.maxWallClockMs}ms); Pi process killed`);
+    return RUN_EXIT.budgetExceeded;
+  }
+  if (session.code !== 0) {
+    return RUN_EXIT.blocked;
+  }
+  return RUN_EXIT.success;
+}
+
+export function run(args: string[]): void {
+  runContained(args)
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((err) => {
+      console.error(redactSecrets(err instanceof Error ? err.message : String(err)));
+      process.exitCode = RUN_EXIT.setupError;
+    });
+}
+
+const isDirect =
+  typeof process.argv[1] === "string" &&
+  (process.argv[1].endsWith("cli/run.ts") || process.argv[1].endsWith("cli/run.js"));
+
+if (isDirect) {
+  run(process.argv.slice(2));
+}
