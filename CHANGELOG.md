@@ -11,9 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Contained sessions refuse `git` writes whose `-C`, `--git-dir`, `--work-tree`,
   `GIT_DIR`, or `GIT_WORK_TREE` target is outside the contained worktree.
-  Headless ref-guard also blocks `git commit` when the target repository HEAD
-  is a protected ref, and unwraps `npx` / `pnpx` / `bunx` before matching
-  publish, merge, and push commands.
+  Headless ref-guard also blocks redirected `git commit` (`-C`, `--git-dir`,
+  `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`) when the target repository HEAD
+  is a protected ref or cannot be verified, and unwraps `npx` / `pnpx` /
+  `bunx` before matching publish, merge, and push commands.
 - Contained `write` and `edit` are confined to the canonical worktree root,
   including `../` paths, absolute paths, and symlinks that leave the worktree.
 - `pi-harness run` and `pi-harness scan` apply the same untrusted-project trust

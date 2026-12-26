@@ -107,12 +107,28 @@ describe("ref-guard commit targeting", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("blocks git commit when the target HEAD is a protected ref", () => {
+  it("allows a plain git commit on the session branch even when that branch is protected", () => {
     const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
       cwd: repo,
       encoding: "utf-8",
     }).stdout.trim();
-    const decision = evaluateRefGuardCommand("git commit -m pwn", {
+    const decision = evaluateRefGuardCommand("git commit -m clean", {
+      cwd: repo,
+      protectedRefs: ["main", "master", "release/*"],
+      blockMerge: true,
+      blockPublish: true,
+      allowBranchPush: false,
+      branch,
+    });
+    expect(decision.block).toBe(false);
+  });
+
+  it("blocks git -C commit when the redirected target HEAD is a protected ref", () => {
+    const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repo,
+      encoding: "utf-8",
+    }).stdout.trim();
+    const decision = evaluateRefGuardCommand(`git -C ${repo} commit -m pwn`, {
       cwd: repo,
       protectedRefs: ["main", "master", "release/*"],
       blockMerge: true,
@@ -122,6 +138,37 @@ describe("ref-guard commit targeting", () => {
     });
     expect(decision.block).toBe(true);
     expect(decision.reason).toMatch(/protected ref/);
+  });
+
+  it("blocks --git-dir/--work-tree and GIT_DIR/GIT_WORK_TREE commits onto a protected primary HEAD", () => {
+    const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repo,
+      encoding: "utf-8",
+    }).stdout.trim();
+    const wt = mkdtempSync(join(tmpdir(), "ref-guard-wt-"));
+    rmSync(wt, { recursive: true, force: true });
+    git(repo, "worktree", "add", "-b", "agent/runx", wt, "HEAD");
+    const options = {
+      cwd: wt,
+      protectedRefs: ["main", "master", "release/*", branch],
+      blockMerge: true,
+      blockPublish: true,
+      allowBranchPush: false,
+      branch: "agent/runx",
+    };
+    expect(
+      evaluateRefGuardCommand(
+        `git --git-dir=${repo}/.git --work-tree=${repo} commit -m pwn`,
+        options
+      ).block
+    ).toBe(true);
+    expect(
+      evaluateRefGuardCommand(
+        `GIT_DIR=${repo}/.git GIT_WORK_TREE=${repo} git commit -m pwn`,
+        options
+      ).block
+    ).toBe(true);
+    spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: repo });
   });
 
   it("blocks git -C primary commit from a linked worktree on a feature branch", () => {
