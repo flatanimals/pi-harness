@@ -281,7 +281,7 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
           </thead>
           <tbody>
             <tr><td><code>0</code></td><td>Clean handoff</td></tr>
-            <tr><td><code>10</code></td><td>Containment blocked</td></tr>
+            <tr><td><code>10</code></td><td>Containment or headless approval blocked</td></tr>
             <tr><td><code>11</code></td><td>Budget exceeded (in-session trip or wall-clock process kill)</td></tr>
             <tr><td><code>12</code></td><td>Handoff failed (checks or evals)</td></tr>
             <tr><td><code>13</code></td><td>Dirty worktree left for inspection</td></tr>
@@ -350,7 +350,7 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
             <tr><td><code>1</code></td><td><code>init</code>, <code>scan</code>, unknown command</td><td>Init or scan failure, or unknown top-level command.</td></tr>
             <tr><td><code>1</code></td><td><code>eval</code></td><td>One or more cases failed grading.</td></tr>
             <tr><td><code>2</code></td><td><code>eval</code>, <code>eval capture</code></td><td>Setup, config, unknown case, invalid concurrency/trials, worktree error, or capture failure.</td></tr>
-            <tr><td><code>10</code></td><td><code>run</code></td><td>Containment blocked.</td></tr>
+            <tr><td><code>10</code></td><td><code>run</code></td><td>Containment or headless approval blocked.</td></tr>
             <tr><td><code>11</code></td><td><code>run</code></td><td>Budget exceeded.</td></tr>
             <tr><td><code>12</code></td><td><code>run</code></td><td>Handoff failed.</td></tr>
             <tr><td><code>13</code></td><td><code>run</code></td><td>Dirty worktree left on disk.</td></tr>

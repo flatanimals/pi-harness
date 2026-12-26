@@ -166,7 +166,7 @@ pi-harness run --prompt "implement the change" --push-branch
 pi-harness run prune
 ```
 
-Exit codes: `0` clean handoff, `10` containment blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error. A dirty tree returns `13`, or `11` if a budget also tripped; `10`, `12`, and `15` apply only on a clean tree. Flags: [CLI run](https://flatanimals.github.io/pi-harness/cli.html#run). Recovery: [operations](https://flatanimals.github.io/pi-harness/operations.html#troubleshooting). Worktrees: [lifecycle](https://flatanimals.github.io/pi-harness/operations.html#worktrees).
+Exit codes: `0` clean handoff, `10` containment or headless approval blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error. A dirty tree returns `13`, or `11` if a budget also tripped; `10`, `12`, and `15` apply only on a clean tree. Flags: [CLI run](https://flatanimals.github.io/pi-harness/cli.html#run). Recovery: [operations](https://flatanimals.github.io/pi-harness/operations.html#troubleshooting). Worktrees: [lifecycle](https://flatanimals.github.io/pi-harness/operations.html#worktrees).
 
 ## Eval suite (`pi-harness eval`)
 

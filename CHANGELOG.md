@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `pi-harness run` symlinks a gitignored primary `node_modules` into the linked
+  worktree so contained verification commands can run without `npm ci`. A
+  worktree-local exclude keeps `git status` clean when ignore rules match only
+  a real directory. Removal and prune unlink the symlink without touching the
+  primary install.
+- Headless `pi-harness run` starts Pi with `--no-extensions` plus `-e` for this
+  package, and the extension registers once per process, so a globally installed
+  older copy cannot double-log or reject `approval.mode: "contained"`.
+- The launcher handoff artifact and stdout keep the session's real budget
+  `used` / `remaining` numbers and always fill `resolved` from the launcher caps.
+- Usage summary `Per-tool` and `Top 5 costly calls` follow Pi's turn sequence
+  (`message_end` before tools, `turn_end` after) instead of attributing too early.
+- Headless approval blocks no longer report `handoff ready` / exit `0`. They
+  write `approval-blocked`, set handoff status `approval-blocked`, and exit `10`.
+  The block hint names `approval.mode: "contained"` for contained worktree runs.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

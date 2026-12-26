@@ -1,9 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import {
+  bootstrapWorktreeNodeModules,
   createContainedWorktree,
   pruneContainedWorktrees,
   removeCleanContainedWorktree,
@@ -102,5 +112,63 @@ describe("contained worktree", () => {
   it("rejects an invalid baseRef", () => {
     const created = createContainedWorktree(root, "badref", "no-such-ref");
     expect(created.ok).toBe(false);
+  });
+
+  it("symlinks gitignored node_modules and keeps git status clean", () => {
+    writeFileSync(join(root, ".gitignore"), "node_modules/\n");
+    git(root, "add", ".gitignore");
+    git(root, "commit", "-m", "ignore");
+    mkdirSync(join(root, "node_modules", "vitest"), { recursive: true });
+    writeFileSync(join(root, "node_modules", "vitest", "marker.txt"), "keep-me\n");
+
+    const created = createContainedWorktree(root, "nm1", "HEAD");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    expect(bootstrapWorktreeNodeModules(root, created.worktree.path)).toBe(true);
+    expect(lstatSync(join(created.worktree.path, "node_modules")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(created.worktree.path, "node_modules", "vitest", "marker.txt"), "utf-8")).toBe(
+      "keep-me\n"
+    );
+    expect(git(created.worktree.path, "status", "--porcelain").trim()).toBe("");
+    expect(worktreeIsDirty(created.worktree.path)).toBe(false);
+
+    const removed = removeCleanContainedWorktree(root, created.worktree.path);
+    expect(removed.ok).toBe(true);
+    expect(readFileSync(join(root, "node_modules", "vitest", "marker.txt"), "utf-8")).toBe("keep-me\n");
+    expect(readdirSync(join(root, "node_modules", "vitest"))).toContain("marker.txt");
+  });
+
+  it("does not symlink node_modules when git tracks that path", () => {
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    writeFileSync(join(root, "node_modules", "tracked.txt"), "tracked\n");
+    git(root, "add", "node_modules/tracked.txt");
+    git(root, "commit", "-m", "track modules");
+
+    const created = createContainedWorktree(root, "nm2", "HEAD");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(bootstrapWorktreeNodeModules(root, created.worktree.path)).toBe(false);
+  });
+
+  it("prune unlinks the worktree node_modules symlink without deleting the primary tree", () => {
+    writeFileSync(join(root, ".gitignore"), "node_modules/\n");
+    git(root, "add", ".gitignore");
+    git(root, "commit", "-m", "ignore");
+    mkdirSync(join(root, "node_modules", "pkg"), { recursive: true });
+    writeFileSync(join(root, "node_modules", "pkg", "index.js"), "module.exports = 1;\n");
+
+    const created = createContainedWorktree(root, "nmprune", "HEAD");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(bootstrapWorktreeNodeModules(root, created.worktree.path)).toBe(true);
+    writeFileSync(join(created.worktree.path, "leftover.txt"), "dirty\n");
+
+    const result = pruneContainedWorktrees(root);
+    expect(result.removed).toContain(created.worktree.path);
+    expect(existsSync(created.worktree.path)).toBe(false);
+    expect(readFileSync(join(root, "node_modules", "pkg", "index.js"), "utf-8")).toBe(
+      "module.exports = 1;\n"
+    );
   });
 });

@@ -35,6 +35,7 @@ import {
   type HandoffReport,
 } from "../run/handoff.js";
 import {
+  bootstrapWorktreeNodeModules,
   createContainedWorktree,
   pruneContainedWorktrees,
   pushContainedBranch,
@@ -42,6 +43,7 @@ import {
   worktreeIsDirty,
   worktreeStatusSummary,
 } from "../run/worktree.js";
+import type { BudgetSnapshot } from "../extensions/budget-gate.js";
 import { assertGitRepo } from "../eval/worktree.js";
 import { defaultEvalConfigPath, loadEvalSuite, selectCases } from "../eval/loader.js";
 import { spawnSync } from "node:child_process";
@@ -195,7 +197,7 @@ Options:
 
 Exit codes:
   0   clean handoff
-  10  containment blocked
+  10  containment or headless approval blocked
   11  budget exceeded (in-session trip or wall-clock process kill)
   12  handoff failed (checks or evals)
   13  dirty worktree left for inspection
@@ -266,7 +268,7 @@ export function readBudgetExceededReport(cwd: string, logDir = ".pi/runs"): Budg
   return null;
 }
 
-function readContainmentBlocked(cwd: string, logDir = ".pi/runs"): boolean {
+function readRunLogFlag(cwd: string, eventName: string, logDir = ".pi/runs"): boolean {
   const dir = resolve(cwd, logDir);
   if (!existsSync(dir)) return false;
   for (const name of readdirSync(dir)) {
@@ -275,14 +277,83 @@ function readContainmentBlocked(cwd: string, logDir = ".pi/runs"): boolean {
     for (const line of text.split(/\r?\n/)) {
       if (!line.trim()) continue;
       try {
-        const entry = JSON.parse(line) as { event?: string };
-        if (entry.event === "containment-blocked") return true;
+        const entry = JSON.parse(line) as {
+          event?: string;
+          data?: { approvalDecisions?: Array<{ decision?: unknown }> };
+        };
+        if (entry.event === eventName) return true;
+        if (
+          eventName === "approval-blocked" &&
+          entry.event === "end" &&
+          Array.isArray(entry.data?.approvalDecisions) &&
+          entry.data.approvalDecisions.some((d) => d.decision === "blocked-headless")
+        ) {
+          return true;
+        }
       } catch {
         // skip malformed lines
       }
     }
   }
   return false;
+}
+
+function readContainmentBlocked(cwd: string, logDir = ".pi/runs"): boolean {
+  return readRunLogFlag(cwd, "containment-blocked", logDir);
+}
+
+function readApprovalBlocked(cwd: string, logDir = ".pi/runs"): boolean {
+  return readRunLogFlag(cwd, "approval-blocked", logDir);
+}
+
+function remainingFromResolved(
+  resolved: ResolvedBudget,
+  used: BudgetSnapshot["used"]
+): BudgetSnapshot["remaining"] {
+  return {
+    costUsd: Math.max(0, resolved.maxCostUsd - used.costUsd),
+    turns: Math.max(0, resolved.maxTurns - used.turns),
+    wallClockMs: Math.max(0, resolved.maxWallClockMs - used.wallClockMs),
+  };
+}
+
+/** Session telemetry lives in the Pi process; overlay the launcher's resolved caps. */
+export function launcherBudgetSnapshot(
+  resolved: ResolvedBudget,
+  previous: HandoffReport | null,
+  budgetReport: BudgetExceededReport | null
+): BudgetSnapshot {
+  const previousUsed = previous?.budgetSnapshot?.used;
+  const totals = budgetReport?.totals;
+  const used: BudgetSnapshot["used"] = {
+    costUsd: previousUsed?.costUsd ?? (typeof totals?.costUsd === "number" ? totals.costUsd : 0),
+    turns: previousUsed?.turns ?? (typeof totals?.turns === "number" ? totals.turns : 0),
+    wallClockMs:
+      previousUsed?.wallClockMs ?? (typeof totals?.wallClockMs === "number" ? totals.wallClockMs : 0),
+    toolRetries:
+      previousUsed?.toolRetries ??
+      (totals?.toolRetries && typeof totals.toolRetries === "object"
+        ? (totals.toolRetries as Record<string, number>)
+        : {}),
+  };
+  const snapshot: BudgetSnapshot = {
+    resolved: {
+      maxCostUsd: resolved.maxCostUsd,
+      maxTurns: resolved.maxTurns,
+      maxWallClockMs: resolved.maxWallClockMs,
+      ...(previous?.budgetSnapshot?.resolved.maxToolRetries !== undefined
+        ? { maxToolRetries: previous.budgetSnapshot.resolved.maxToolRetries }
+        : {}),
+    },
+    used,
+    remaining: remainingFromResolved(resolved, used),
+    exceeded: previous?.budgetSnapshot?.exceeded === true || budgetReport !== null,
+  };
+  const reason = previous?.reason ?? budgetReport?.reason;
+  if ((previous?.budgetSnapshot?.exceeded || budgetReport) && reason !== undefined) {
+    snapshot.reason = reason;
+  }
+  return snapshot;
 }
 
 function loadRunConfig(cwd: string): { ok: true; config: HarnessConfigWithDefaults } | { ok: false; error: string } {
@@ -318,11 +389,16 @@ function validateHandoffSetup(
   return null;
 }
 
-function exitForReport(report: HandoffReport, sessionCode: number, containmentBlocked: boolean): number {
+function exitForReport(
+  report: HandoffReport,
+  sessionCode: number,
+  containmentBlocked: boolean,
+  approvalBlocked: boolean
+): number {
   if (report.status === "budget-exceeded") return RUN_EXIT.budgetExceeded;
   if (report.status === "dirty-worktree") return RUN_EXIT.dirtyWorktree;
   if (report.status === "blocked-at-handoff") return RUN_EXIT.checksFailed;
-  if (containmentBlocked) return RUN_EXIT.blocked;
+  if (report.status === "approval-blocked" || containmentBlocked || approvalBlocked) return RUN_EXIT.blocked;
   if (sessionCode !== 0) return RUN_EXIT.runnerError;
   return RUN_EXIT.success;
 }
@@ -412,6 +488,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   }
 
   const { worktree } = created;
+  bootstrapWorktreeNodeModules(cwd, worktree.path);
   const pushBranch = options.pushBranch || config.handoff.pushBranch;
   const overlay: NodeJS.ProcessEnv = {
     ...(deps.env ?? {}),
@@ -463,6 +540,9 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   const dirty = worktreeIsDirty(worktree.path, dirtyIgnore);
   const previous = readHandoffReport(worktree.path, runId, config.runLog.dir);
   const containmentBlocked = readContainmentBlocked(worktree.path, config.runLog.dir);
+  const approvalBlocked =
+    readApprovalBlocked(worktree.path, config.runLog.dir) || previous?.status === "approval-blocked";
+  const budgetSnapshot = launcherBudgetSnapshot(budget, previous, budgetReport);
 
   const budgetReason = budgetReport
     ? budgetReport.reason
@@ -478,6 +558,8 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     config,
     budgetExceeded: budgetHit,
     previous,
+    budgetSnapshot,
+    approvalBlocked,
     ...(budgetReason !== undefined ? { budgetReason } : {}),
   });
 
@@ -520,7 +602,11 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   }
 
   const handoffReady =
-    report.status === "ready" && report.passed && session.code === 0 && !containmentBlocked;
+    report.status === "ready" &&
+    report.passed &&
+    session.code === 0 &&
+    !containmentBlocked &&
+    !approvalBlocked;
   if (pushBranch && handoffReady) {
     if (!worktree.branch.startsWith("agent/") || worktree.branch !== `agent/${runId}`) {
       error(`refusing to push unexpected branch ${worktree.branch}`);
@@ -551,7 +637,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   }
   log(`removed worktree ${worktree.path}`);
 
-  return exitForReport(report, session.code, containmentBlocked);
+  return exitForReport(report, session.code, containmentBlocked, approvalBlocked);
 }
 
 export function run(args: string[]): void {

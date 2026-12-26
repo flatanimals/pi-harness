@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { clearConfigCache } from "../config/loader.js";
 import { resetTrustWarnings } from "./effective-config.js";
-import piHarness from "./index.js";
+import piHarness, { resetPiHarnessRegistrationForTests } from "./index.js";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
@@ -71,6 +71,7 @@ describe("trust policy across the harness", () => {
     process.chdir(repo);
     clearConfigCache();
     resetTrustWarnings();
+    resetPiHarnessRegistrationForTests();
   });
 
   afterEach(() => {

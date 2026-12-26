@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -12,6 +14,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { clearConfigCache } from "../config/loader.js";
 import { parseRunArgs, runContained, RUN_EXIT } from "./run.js";
+import { buildPiSessionArgs } from "../eval/pi-runner.js";
 import { createContainedWorktree, pruneContainedWorktrees } from "../run/worktree.js";
 
 const BIN = resolve(__dirname, "../../bin/pi-harness.mjs");
@@ -451,6 +454,115 @@ describe("pi-harness run", () => {
     expect(git(root, "branch", "--list", "agent/leftover")).toContain("agent/leftover");
   });
 
+  it("bootstraps a gitignored node_modules symlink into the worktree", async () => {
+    writeFileSync(join(root, ".gitignore"), "node_modules/\n.pi/runs/\n");
+    git(root, "add", ".gitignore", ".pi/harness.json");
+    git(root, "commit", "-m", "ignore");
+    mkdirSync(join(root, "node_modules", "vitest"), { recursive: true });
+    writeFileSync(join(root, "node_modules", "vitest", "marker.txt"), "primary\n");
+
+    let sawLink = false;
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async (session) => {
+        sawLink = lstatSync(join(session.cwd, "node_modules")).isSymbolicLink();
+        expect(git(session.cwd, "status", "--porcelain").trim()).toBe("");
+        writeFileSync(join(session.cwd, "done.txt"), "ok\n");
+        git(session.cwd, "add", "done.txt");
+        git(session.cwd, "commit", "-m", "work");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.success);
+    expect(sawLink).toBe(true);
+    expect(readFileSync(join(root, "node_modules", "vitest", "marker.txt"), "utf-8")).toBe("primary\n");
+    expect(readdirSync(join(root, "node_modules", "vitest"))).toContain("marker.txt");
+  });
+
+  it("preserves session budget numbers in the launcher handoff artifact", async () => {
+    writeFileSync(join(root, ".gitignore"), ".pi/runs/\n");
+    git(root, "add", ".gitignore", ".pi/harness.json");
+    git(root, "commit", "-m", "ignore runs");
+    const code = await runContained(["--prompt", "hello", "--max-cost", "1", "--max-turns", "9"], {
+      ...io(),
+      runPi: async (session) => {
+        mkdirSync(join(session.cwd, ".pi", "runs"), { recursive: true });
+        writeFileSync(
+          join(session.cwd, ".pi", "runs", "testrunid.handoff.json"),
+          `${JSON.stringify({
+            status: "ready",
+            passed: true,
+            branch: "agent/testrunid",
+            changedFiles: [],
+            checksRan: [],
+            checksFailed: [],
+            checksReused: false,
+            evalsRan: [],
+            evalsFailed: [],
+            budgetRemaining: { cost: 0.8787914, turns: 6, wallClock: 148905 },
+            budgetSnapshot: {
+              resolved: {},
+              used: { costUsd: 0.1212086, turns: 3, wallClockMs: 31095, toolRetries: {} },
+              remaining: { costUsd: 0.8787914, turns: 6, wallClockMs: 148905 },
+              exceeded: false,
+            },
+            fingerprint: "abc",
+          })}\n`
+        );
+        writeFileSync(join(session.cwd, "done.txt"), "ok\n");
+        git(session.cwd, "add", "done.txt");
+        git(session.cwd, "commit", "-m", "work");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.success);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      budgetRemaining: { cost?: number; turns?: number; wallClock?: number };
+      budgetSnapshot: {
+        resolved: { maxCostUsd?: number; maxTurns?: number };
+        used: { costUsd: number; turns: number };
+        remaining: { costUsd?: number; turns?: number };
+      };
+    };
+    expect(artifact.budgetSnapshot.resolved.maxCostUsd).toBe(1);
+    expect(artifact.budgetSnapshot.resolved.maxTurns).toBe(9);
+    expect(artifact.budgetSnapshot.used.costUsd).toBeCloseTo(0.1212086);
+    expect(artifact.budgetSnapshot.used.turns).toBe(3);
+    expect(artifact.budgetRemaining.cost).toBeCloseTo(0.8787914);
+    expect(artifact.budgetRemaining.turns).toBe(6);
+    expect(logs.some((l) => l.includes("budget remaining cost=0.8787914"))).toBe(true);
+    expect(logs.some((l) => l.includes("cost=unlimited"))).toBe(false);
+  });
+
+  it("returns blocked when headless approval stopped the session with no work", async () => {
+    writeFileSync(join(root, ".gitignore"), ".pi/runs/\n");
+    git(root, "add", ".gitignore", ".pi/harness.json");
+    git(root, "commit", "-m", "ignore runs");
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async (session) => {
+        mkdirSync(join(session.cwd, ".pi", "runs"), { recursive: true });
+        writeFileSync(
+          join(session.cwd, ".pi", "runs", "testrunid.jsonl"),
+          `${JSON.stringify({
+            event: "approval-blocked",
+            data: { tool: "edit", target: "src/a.ts", decision: "blocked-headless" },
+          })}\n`
+        );
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.blocked);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      status: string;
+      passed: boolean;
+    };
+    expect(artifact.status).toBe("approval-blocked");
+    expect(artifact.passed).toBe(false);
+    expect(logs.some((l) => l.includes("handoff ready"))).toBe(false);
+    expect(errors.some((l) => l.includes("approval-blocked") || l.includes("approval blocked"))).toBe(true);
+  });
+
   it("reads the prompt from --prompt-file", async () => {
     const promptPath = join(root, "prompt.txt");
     writeFileSync(promptPath, "from file\n");
@@ -465,6 +577,32 @@ describe("pi-harness run", () => {
     expect(code).toBe(RUN_EXIT.success);
     expect(seen).toBe("from file\n");
     expect(readFileSync(promptPath, "utf-8")).toBe("from file\n");
+  });
+});
+
+describe("buildPiSessionArgs", () => {
+  it("loads only explicit extensions and keeps the llama.cpp provider", () => {
+    expect(
+      buildPiSessionArgs({
+        extensionPath: "/tmp/harness.ts",
+        extraExtensions: ["/tmp/mock.ts"],
+        model: "mock/mock-model",
+        prompt: "hello",
+      })
+    ).toEqual([
+      "--no-extensions",
+      "-e",
+      "builtin:llama.cpp",
+      "-e",
+      "/tmp/harness.ts",
+      "-e",
+      "/tmp/mock.ts",
+      "--model",
+      "mock/mock-model",
+      "--print",
+      "--no-session",
+      "hello",
+    ]);
   });
 });
 

@@ -15,7 +15,7 @@ import { getEffectiveConfig } from "./effective-config.js";
 import { onTaskStart } from "./lifecycle.js";
 import { getBudgetSnapshot, isBudgetExceeded } from "./budget-gate.js";
 import { checksRequestedContinue } from "./checks-gate.js";
-import { HARNESS_EVENTS, type BlockEvent, type HandoffEvent } from "./events.js";
+import { HARNESS_EVENTS, type ApprovalEvent, type BlockEvent, type HandoffEvent } from "./events.js";
 import { collectGitInvocations } from "../secret-scan/git-ops.js";
 import { currentGitBranch, isLinkedGitWorktree } from "../run/containment.js";
 import {
@@ -29,6 +29,7 @@ import {
 import { CONTAINED_BRANCH_PREFIX } from "../run/worktree.js";
 
 let lastReport: HandoffReport | null = null;
+let approvalBlocked = false;
 
 export function getLastHandoffReport(): HandoffReport | null {
   return lastReport;
@@ -36,6 +37,7 @@ export function getLastHandoffReport(): HandoffReport | null {
 
 export function resetHandoffState(): void {
   lastReport = null;
+  approvalBlocked = false;
 }
 
 function isContainedSession(cwd: string, hasUI: boolean): boolean {
@@ -65,8 +67,13 @@ function emitReport(pi: ExtensionAPI, report: HandoffReport): void {
 }
 
 export default function handoffGate(pi: ExtensionAPI): void {
+  pi.events.on(HARNESS_EVENTS.approval, (data) => {
+    if ((data as ApprovalEvent).decision === "blocked-headless") approvalBlocked = true;
+  });
+
   onTaskStart(pi, () => {
     lastReport = null;
+    approvalBlocked = false;
   });
 
   pi.on("agent_before_settle", async (_event, ctx) => {
@@ -92,6 +99,7 @@ export default function handoffGate(pi: ExtensionAPI): void {
       ...(budget.reason !== undefined ? { budgetReason: budget.reason } : {}),
       budgetSnapshot: budget,
       previous: lastReport ?? readHandoffReport(ctx.cwd, runId, config.runLog.dir),
+      approvalBlocked,
       // In-session settle records check reuse; evals run here when required so
       // a later push can reuse the same result.
       runEvals: config.handoff.requireEval,

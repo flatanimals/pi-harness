@@ -94,7 +94,8 @@ pi-harness run --prompt "implement the change"</code></pre>
       <h2 id="worktrees">Worktree lifecycle</h2>
       <ol>
         <li>The launcher generates a <code>runId</code> (<code>YYYYMMDD-HHMMSS-xxxx</code>) and creates a linked worktree with <code>git worktree add -b agent/&lt;runId&gt;</code> from <code>--base-ref</code> (default <code>HEAD</code>).</li>
-        <li>Headless Pi runs inside that worktree with stamped containment and budget env vars.</li>
+        <li>If the primary checkout has <code>node_modules/</code>, the worktree does not, and <code>git check-ignore</code> reports that path as ignored, the launcher symlinks <code>&lt;worktree&gt;/node_modules</code> to the primary tree (<code>junction</code> on Windows, <code>dir</code> on POSIX). Gitignore rules such as <code>node_modules/</code> match a real directory, not a symlink, so the launcher also adds a local <code>info/exclude</code> entry. That keeps <code>git status --porcelain</code> clean. Worktree removal and <code>run prune</code> unlink the symlink first so the primary install is never deleted. Repositories that track <code>node_modules</code> are left unchanged.</li>
+        <li>Headless Pi runs inside that worktree with stamped containment and budget env vars. The launcher starts Pi with <code>--no-extensions</code> and <code>-e</code> for this package so a globally installed older <code>pi-harness</code> cannot register twice. There is no separate <code>--no-packages</code> flag; provider and model catalogs still load. The built-in <code>llama.cpp</code> provider is re-enabled with <code>-e builtin:llama.cpp</code>.</li>
         <li>After the session, the launcher writes the handoff report, then decides cleanup.</li>
       </ol>
       <div class="table-wrap">
@@ -120,7 +121,7 @@ git log agent/&lt;runId&gt;</code></pre>
       </div>
 
       <h2 id="artifacts">Inspecting run artifacts</h2>
-      <p>The launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> in the directory where you invoked <code>pi-harness run</code> (default <code>.pi/runs</code>). Status is one of <code>ready</code>, <code>blocked-at-handoff</code>, <code>budget-exceeded</code>, or <code>dirty-worktree</code>.</p>
+      <p>The launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> in the directory where you invoked <code>pi-harness run</code> (default <code>.pi/runs</code>). Status is one of <code>ready</code>, <code>blocked-at-handoff</code>, <code>budget-exceeded</code>, <code>dirty-worktree</code>, or <code>approval-blocked</code>. The launcher copies the session budget snapshot and always fills <code>budgetSnapshot.resolved</code> from the caps it stamped for that run.</p>
       <div class="table-wrap">
         <table class="ref-table">
           <caption>Handoff report fields</caption>
@@ -216,8 +217,8 @@ pi-harness eval --config evals/evals.json --json</code></pre>
           <tbody>
             <tr>
               <td><code>10</code></td>
-              <td>A <code>containment-blocked</code> event was written and the worktree is clean: <code>approval.mode</code> is <code>"contained"</code> but activation failed (not a linked worktree, branch is not <code>agent/&lt;runId&gt;</code>, budgets missing, or <code>hasUI</code> is true). Forged env vars do not unlock writes. A dirty tree returns <code>13</code> instead, or <code>11</code> if a budget also tripped.</td>
-              <td>Trust the project, set <code>"approval": { "mode": "contained" }</code>, and start the session with <code>pi-harness run --prompt "…"</code>. Do not export <code>PI_HARNESS_CONTAINED=1</code> on the primary checkout.</td>
+              <td>A <code>containment-blocked</code> or headless <code>approval-blocked</code> event was written and the worktree is clean. Contained activation failed, or <code>approval.mode</code> is <code>"required"</code> so the headless gate blocked writes. Forged env vars do not unlock writes. A dirty tree returns <code>13</code> instead, or <code>11</code> if a budget also tripped.</td>
+              <td>Trust the project, set <code>"approval": { "mode": "contained" }</code>, and start the session with <code>pi-harness run --prompt "…"</code>. Do not export <code>PI_HARNESS_CONTAINED=1</code> on the primary checkout. Headless approval blocks are exit <code>10</code>, not a ready handoff.</td>
             </tr>
             <tr>
               <td><code>11</code></td>

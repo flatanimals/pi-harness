@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { clearConfigCache } from "../config/loader.js";
-import piHarness from "./index.js";
+import piHarness, { resetPiHarnessRegistrationForTests } from "./index.js";
 import { resetBudgetState } from "./budget-gate.js";
 import { createContainedWorktree, pruneContainedWorktrees } from "../run/worktree.js";
 
@@ -77,6 +77,7 @@ describe("contained approval with hard gates", () => {
     }
     clearConfigCache();
     resetBudgetState();
+    resetPiHarnessRegistrationForTests();
   });
 
   afterEach(() => {

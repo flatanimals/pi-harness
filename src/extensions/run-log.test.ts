@@ -183,6 +183,24 @@ describe("run-log extension", () => {
     expect(entries[2]!.data["budgetExceeded"]).toEqual(expect.objectContaining({ budget: "maxTurns" }));
   });
 
+  it("records an approval-blocked event for headless approval decisions", async () => {
+    const { emit, events } = setup(repo);
+    await emit("agent_start");
+    events.emit(HARNESS_EVENTS.approval, {
+      toolCallId: "w1",
+      tool: "write",
+      target: "src/a.ts",
+      decision: "blocked-headless",
+    });
+    await emit("agent_settled", { aborted: false });
+
+    const entries = readEntries(repo);
+    expect(entries.map((e) => e.event)).toEqual(["start", "approval-blocked", "end"]);
+    expect(entries[1]!.data).toEqual(
+      expect.objectContaining({ tool: "write", target: "src/a.ts", decision: "blocked-headless" })
+    );
+  });
+
   it("records a containment-blocked event with missing requirements", async () => {
     const { emit, events } = setup(repo);
     await emit("agent_start");

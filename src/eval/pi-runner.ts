@@ -103,6 +103,30 @@ export function checkPiOnPath(): boolean {
 }
 
 /**
+ * Headless Pi argv. `--no-extensions` disables discovered/global packages so a
+ * stale `pi-harness` install cannot load beside `-e`. Explicit `-e` paths still
+ * load. There is no separate `--no-packages` flag; providers and models are not
+ * extension discovery. `builtin:llama.cpp` is re-enabled because `--no-extensions`
+ * also turns off that built-in provider.
+ */
+export function buildPiSessionArgs(options: {
+  extensionPath: string;
+  extraExtensions?: string[];
+  model?: string;
+  prompt: string;
+}): string[] {
+  const args = ["--no-extensions", "-e", "builtin:llama.cpp", "-e", options.extensionPath];
+  for (const ext of options.extraExtensions ?? []) {
+    args.push("-e", ext);
+  }
+  if (options.model) {
+    args.push("--model", options.model);
+  }
+  args.push("--print", "--no-session", options.prompt);
+  return args;
+}
+
+/**
  * Run a headless `pi --print` session in `cwd` with the harness extension loaded.
  */
 export async function runPiSession(options: PiRunnerOptions): Promise<{
@@ -112,14 +136,12 @@ export async function runPiSession(options: PiRunnerOptions): Promise<{
   code: number;
 }> {
   const extensionPath = join(REPO_ROOT, "src", "extensions", "index.ts");
-  const args = ["-e", extensionPath];
-  for (const ext of options.extraExtensions ?? []) {
-    args.push("-e", ext);
-  }
-  if (options.model) {
-    args.push("--model", options.model);
-  }
-  args.push("--print", "--no-session", options.prompt);
+  const args = buildPiSessionArgs({
+    extensionPath,
+    prompt: options.prompt,
+    ...(options.extraExtensions ? { extraExtensions: options.extraExtensions } : {}),
+    ...(options.model ? { model: options.model } : {}),
+  });
 
   const started = Date.now();
 
