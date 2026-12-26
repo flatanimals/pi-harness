@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'sha256-hwDvxyyNkT1w3XRBe/MWU4YzRw2/jxVdxRIV4yn2kys='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>CLI reference · pi-harness</title>
+<meta name="description" content="Complete pi-harness CLI reference for init, scan, eval, eval capture, run, and run prune. Flags, defaults, environment variables, and exit codes for v0.4.0.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="pi-harness, overview"><img src="favicon.svg" alt="" width="22" height="22"> pi-harness</a>
+    <nav class="docs-nav" aria-label="Documentation">
+      <ul>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="cli.html" aria-current="page">CLI</a></li>
+        <li><a href="config.html">Config</a></li>
+        <li><a href="operations.html">Operations</a></li>
+      </ul>
+    </nav>
+    <a class="header-github" href="https://github.com/flatanimals/pi-harness">GitHub ↗</a>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="doc-hero" aria-labelledby="title">
+    <div class="wrap">
+      <span class="eyebrow">v0.4.0</span>
+      <h1 id="title">CLI reference</h1>
+      <p class="lede">Every subcommand in <code>src/cli/</code>: <code>init</code>, <code>scan</code>, <code>eval</code>, <code>eval capture</code>, <code>run</code>, and <code>run prune</code>. Defaults and exit codes match the TypeScript sources.</p>
+    </div>
+  </section>
+
+  <div class="wrap doc-layout">
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#entry">Entry point</a></li>
+        <li><a href="#init">init</a></li>
+        <li><a href="#scan">scan</a></li>
+        <li><a href="#eval">eval</a></li>
+        <li><a href="#capture">eval capture</a></li>
+        <li><a href="#run">run</a></li>
+        <li><a href="#prune">run prune</a></li>
+        <li><a href="#env">Environment</a></li>
+        <li><a href="#exits">Exit codes</a></li>
+      </ul>
+    </nav>
+
+    <article class="doc-body">
+      <h2 id="entry">Entry point</h2>
+      <p>The binary is <code>bin/pi-harness.mjs</code>. It dispatches on the first argument:</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>CLI dispatch</caption>
+          <thead>
+            <tr><th scope="col">Invocation</th><th scope="col">Handler</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>pi-harness init</code></td><td><code>src/cli/init.ts</code></td></tr>
+            <tr><td><code>pi-harness</code> with no command, or a leading flag</td><td>Same as <code>init</code></td></tr>
+            <tr><td><code>pi-harness scan</code></td><td><code>src/cli/scan.ts</code></td></tr>
+            <tr><td><code>pi-harness eval</code></td><td><code>src/cli/eval.ts</code></td></tr>
+            <tr><td><code>pi-harness run</code></td><td><code>src/cli/run.ts</code></td></tr>
+            <tr><td>Any other command</td><td>Prints usage and exits <code>1</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="callout"><strong>Warning:</strong> Do not run bare <code>npx pi-harness</code>. That npm name belongs to an unrelated package. Use <code>npx --yes --package github:flatanimals/pi-harness pi-harness …</code> or a local/global install from GitHub source.</p>
+
+      <div class="code" data-label="cli help">
+        <div class="code-bar"><span class="code-label">cli help</span></div>
+<pre tabindex="0"><code>pi-harness init --help
+pi-harness scan --help
+pi-harness eval --help
+pi-harness run --help</code></pre>
+      </div>
+
+      <h2 id="init">pi-harness init</h2>
+      <p>Detects the stack, writes <code>.pi/harness.json</code> and <code>AGENTS.md</code>, creates <code>docs/plans/</code>, appends the run-log directory to <code>.gitignore</code>, and installs a chaining secret-scan pre-commit hook unless <code>--no-hooks</code> is set.</p>
+      <div class="code" data-label="init usage">
+        <div class="code-bar"><span class="code-label">init usage</span></div>
+<pre tabindex="0"><code>pi-harness init [options] [directory]
+npx --yes --package github:flatanimals/pi-harness pi-harness init</code></pre>
+      </div>
+
+      <h3 id="init-detect">Stack detection order</h3>
+      <p><code>detectStack</code> checks the target directory in this order:</p>
+      <ol>
+        <li><strong>Rails</strong> if both <code>Gemfile</code> and <code>config/application.rb</code> exist.</li>
+        <li>Otherwise, if <code>package.json</code> exists:
+          <ul>
+            <li><strong>Next.js</strong> if <code>next</code> is in <code>dependencies</code> or <code>devDependencies</code>.</li>
+            <li><strong>React</strong> if <code>react</code> and <code>react-dom</code> are in <code>dependencies</code>, <code>devDependencies</code>, or <code>peerDependencies</code>, and <code>next</code> is not. Checked after Next.js because a Next app also depends on React.</li>
+            <li><strong>Node</strong> for any other readable <code>package.json</code>.</li>
+          </ul>
+        </li>
+        <li>If nothing matches and <code>--pack</code> is omitted, init exits <code>1</code> and asks for <code>--pack &lt;node|next|react|rails&gt;</code>.</li>
+      </ol>
+      <p>A Rails app with a React frontend stays a Rails app. Overlays <code>frontend</code> and <code>tailwind</code> apply to the <code>react</code> and <code>next</code> packs; they append <code>AGENTS.md</code> fragments and do not change <code>harness.json</code>.</p>
+
+      <h3 id="init-flags">Flags</h3>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>pi-harness init</code> flags</caption>
+          <thead>
+            <tr><th scope="col">Flag</th><th scope="col">Default</th><th scope="col">Description</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>--pack</code>, <code>-p</code> <code>&lt;name&gt;</code></td><td>auto-detect</td><td>Force <code>node</code>, <code>next</code>, <code>react</code>, or <code>rails</code>. Any other value exits <code>1</code>.</td></tr>
+            <tr><td><code>--yes</code>, <code>-y</code></td><td>off</td><td>Accepted. Help text: run non-interactively (no prompts). Init currently has no interactive prompts.</td></tr>
+            <tr><td><code>--force</code>, <code>-f</code></td><td>off</td><td>Overwrite existing <code>.pi/harness.json</code> and <code>AGENTS.md</code>. Without it, those existing files cause exit <code>1</code>.</td></tr>
+            <tr><td><code>--no-hooks</code></td><td>off (hooks install)</td><td>Skip the secret-scan pre-commit hook.</td></tr>
+            <tr><td><code>--strict</code></td><td>off</td><td>Write <code>checks.strict: true</code> so lint warnings fail the checks gate. Without the flag, the key is left out.</td></tr>
+            <tr><td><code>--dir</code>, <code>-d</code> <code>&lt;path&gt;</code></td><td>current directory</td><td>Target directory. A positional <code>[directory]</code> argument also sets it.</td></tr>
+            <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>If the target directory does not exist, init exits <code>1</code>. After a successful scaffold it prints next steps, including <code>pi install git:github.com/flatanimals/pi-harness</code>.</p>
+      <p>The hook prefers <code>node_modules/.bin/pi-harness</code>, then a PATH <code>pi-harness</code>. It never runs bare <code>npx pi-harness</code>. If neither binary is found, init still succeeds but warns that every commit will fail until one is installed. Humans may set <code>PI_HARNESS_SKIP_SCAN=1</code>; agents are blocked from setting that variable on git commands.</p>
+
+      <h2 id="scan">pi-harness scan</h2>
+      <p>Hard gate used by the pre-commit hook (<code>pi-harness scan --staged</code>). Findings print file, line, and rule id only, never secret values.</p>
+      <div class="code" data-label="scan usage">
+        <div class="code-bar"><span class="code-label">scan usage</span></div>
+<pre tabindex="0"><code>pi-harness scan --staged
+pi-harness scan --push
+pi-harness scan --file path/to/file</code></pre>
+      </div>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>pi-harness scan</code> flags</caption>
+          <thead>
+            <tr><th scope="col">Flag</th><th scope="col">Default</th><th scope="col">Description</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>--staged</code></td><td>on, if no mode is given</td><td>Scan the staged git diff.</td></tr>
+            <tr><td><code>--push</code></td><td>off</td><td>Scan commits not on upstream.</td></tr>
+            <tr><td><code>--file</code>, <code>-f</code> <code>&lt;path&gt;</code></td><td>—</td><td>Scan a single file. Missing file exits <code>1</code>.</td></tr>
+            <tr><td><code>--dir</code>, <code>-d</code> <code>&lt;path&gt;</code></td><td>current directory</td><td>Working directory. Config is loaded from here.</td></tr>
+            <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Scanner selection comes from loaded <code>harness.json</code> <code>secretScan.scanner</code> (default <code>auto</code>):</p>
+      <ul>
+        <li><code>auto</code>: gitleaks if <code>gitleaks version</code> succeeds on PATH, otherwise the built-in ruleset.</li>
+        <li><code>gitleaks</code>: require gitleaks; missing binary is a scan error.</li>
+        <li><code>builtin</code>: always use the built-in ruleset.</li>
+      </ul>
+      <p>If more than one mode is set, <code>--file</code> wins; otherwise <code>--push</code> wins over <code>--staged</code>. Allowlists from <code>secretScan.allowlist</code> apply. An empty staged or unpushed diff prints <code>clean (empty diff)</code> and exits <code>0</code>.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>pi-harness scan</code> exit codes</caption>
+          <thead>
+            <tr><th scope="col">Code</th><th scope="col">Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>0</code></td><td>Clean</td></tr>
+            <tr><td><code>1</code></td><td>Findings, missing file, or scan error</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="eval">pi-harness eval</h2>
+      <p>Runs tracked cases from <code>.pi/evals.json</code> (override with <code>--config</code>) in isolated detached git worktrees. Worktrees are always cleaned up. Default runner is <code>mock</code> (scripted actions, no API keys). <code>runner: "pi"</code> needs <code>pi</code> on PATH; <code>--model</code> is forwarded.</p>
+      <div class="code" data-label="eval usage">
+        <div class="code-bar"><span class="code-label">eval usage</span></div>
+<pre tabindex="0"><code>pi-harness eval --list
+pi-harness eval --case mock-pass-write
+pi-harness eval --json
+pi-harness eval --config path/to/evals.json
+pi-harness eval --llm-judge
+pi-harness eval --models model-a,model-b --concurrency 4 --trials 3</code></pre>
+      </div>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>pi-harness eval</code> flags</caption>
+          <thead>
+            <tr><th scope="col">Flag</th><th scope="col">Default</th><th scope="col">Description</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>--list</code></td><td>off</td><td>List discovered cases (id and description). Does not run them. Honors <code>--case</code> selection and <code>--json</code>.</td></tr>
+            <tr><td><code>--case</code> <code>&lt;id&gt;</code></td><td>all cases</td><td>Repeatable. Comma-separated ids allowed. Unknown id exits <code>2</code>.</td></tr>
+            <tr><td><code>--json</code></td><td>off</td><td>Machine-readable JSON summary on stdout.</td></tr>
+            <tr><td><code>--config</code> <code>&lt;path&gt;</code></td><td><code>.pi/evals.json</code></td><td>Suite config path. Also accepted as <code>--config=</code>.</td></tr>
+            <tr><td><code>--models</code> <code>&lt;m1,m2&gt;</code></td><td>suite <code>models</code>, or none</td><td>Head-to-head models. CLI overrides suite defaults.</td></tr>
+            <tr><td><code>--model</code> <code>&lt;m&gt;</code></td><td>—</td><td>Repeatable alias for <code>--models</code> (cumulative).</td></tr>
+            <tr><td><code>--concurrency</code> <code>&lt;n&gt;</code></td><td>suite value, else <code>1</code></td><td>Max parallel isolated worktree runs. Must be a positive integer.</td></tr>
+            <tr><td><code>--trials</code> <code>&lt;n&gt;</code></td><td>suite value, else <code>1</code></td><td>Repeat each (case, model) pair. Must be a positive integer.</td></tr>
+            <tr><td><code>--llm-judge</code></td><td>off</td><td>Opt in to the advisory LLM judge. Also enabled by env (see below).</td></tr>
+            <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Unknown arguments, invalid <code>--concurrency</code> / <code>--trials</code>, missing suite config, schema errors, duplicate case ids, and an empty selection exit <code>2</code>. When more than one model or more than one trial is used, human output includes a comparison table and <code>--json</code> adds a <code>comparison</code> array.</p>
+      <p>The LLM judge is advisory only. It records a redacted score and rationale and never overrides deterministic pass/fail or exit codes. Truthy env values are <code>1</code>, <code>true</code>, <code>yes</code>, and <code>on</code> (case-insensitive). Endpoint: <code>EVAL_LLM_JUDGE_URL</code> or <code>PI_HARNESS_EVAL_LLM_JUDGE_URL</code>. Optional key: <code>EVAL_LLM_JUDGE_API_KEY</code>, <code>PI_HARNESS_EVAL_LLM_JUDGE_API_KEY</code>, or <code>OPENAI_API_KEY</code>. Optional model: <code>EVAL_LLM_JUDGE_MODEL</code> or <code>PI_HARNESS_EVAL_LLM_JUDGE_MODEL</code> (default <code>advisory-judge</code>). Timeout default is 30000 ms. If opted in with no URL, the judge records an error and grading continues.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>pi-harness eval</code> exit codes</caption>
+          <thead>
+            <tr><th scope="col">Code</th><th scope="col">Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>0</code></td><td>All selected cases passed, <code>--list</code> succeeded, or capture wrote a case</td></tr>
+            <tr><td><code>1</code></td><td>One or more cases failed grading</td></tr>
+            <tr><td><code>2</code></td><td>Invalid config or schema, unknown case id, invalid <code>--concurrency</code> or <code>--trials</code>, worktree setup error, or capture failure</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="capture">pi-harness eval capture</h2>
+      <p>Looks up correlated run-log and usage-meter JSONL by <code>runId</code>, redacts secrets, and writes a schema-valid starter case. Default output is <code>evals/cases/&lt;id&gt;.json</code> with id <code>captured-&lt;runId&gt;</code> (sanitized).</p>
+      <div class="code" data-label="capture usage">
+        <div class="code-bar"><span class="code-label">capture usage</span></div>
+<pre tabindex="0"><code>pi-harness eval capture --run &lt;runId&gt;
+pi-harness eval capture --run &lt;runId&gt; --id my-case --out evals/cases/my-case.json --force</code></pre>
+      </div>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>pi-harness eval capture</code> flags</caption>
+          <thead>
+            <tr><th scope="col">Flag</th><th scope="col">Default</th><th scope="col">Description</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>--run</code> <code>&lt;id&gt;</code></td><td>required</td><td>Correlated <code>runId</code> from run-log / usage-meter. Missing <code>--run</code> exits <code>2</code>.</td></tr>
+            <tr><td><code>--id</code> <code>&lt;case-id&gt;</code></td><td><code>captured-&lt;runId&gt;</code></td><td>Case id to write.</td></tr>
+            <tr><td><code>--out</code> <code>&lt;path&gt;</code></td><td><code>evals/cases/&lt;id&gt;.json</code></td><td>Output file.</td></tr>
+            <tr><td><code>--runs-dir</code> <code>&lt;dir&gt;</code></td><td><code>.pi/runs</code></td><td>Directory of run-log and usage JSONL.</td></tr>
+            <tr><td><code>--force</code></td><td>off</td><td>Overwrite an existing case file. Without it, an existing file exits <code>2</code>.</td></tr>
+            <tr><td><code>--json</code></td><td>off</td><td>Emit the capture result as JSON.</td></tr>
+            <tr><td><code>--config</code> <code>&lt;path&gt;</code></td><td><code>.pi/evals.json</code></td><td>Suite config used to resolve the project root.</td></tr>
+            <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A missing run, existing file without <code>--force</code>, invalid synthesized case, or write error exits <code>2</code>. Capture success exits <code>0</code>.</p>
+
+      <h2 id="run">pi-harness run</h2>
+      <p>Creates a linked worktree on <code>agent/&lt;runId&gt;</code>, stamps containment metadata, and spawns headless Pi in that worktree. Requires a git repo and the <code>pi</code> binary on PATH. Pass exactly one of <code>--prompt</code> or <code>--prompt-file</code>.</p>
+      <div class="code" data-label="run usage">
+        <div class="code-bar"><span class="code-label">run usage</span></div>
+<pre tabindex="0"><code>pi-harness run --prompt "implement the change"
+pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns 50 --max-wall-clock 30m
+pi-harness run --prompt "implement the change" --push-branch</code></pre>
+      </div>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>pi-harness run</code> flags</caption>
+          <thead>
+            <tr><th scope="col">Flag</th><th scope="col">Default</th><th scope="col">Description</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>--prompt</code> <code>&lt;text&gt;</code></td><td>—</td><td>Prompt for the headless Pi session. Also <code>--prompt=</code>.</td></tr>
+            <tr><td><code>--prompt-file</code> <code>&lt;path&gt;</code></td><td>—</td><td>Read the prompt from a file. Also <code>--prompt-file=</code>. Mutually exclusive with <code>--prompt</code>.</td></tr>
+            <tr><td><code>--base-ref</code> <code>&lt;ref&gt;</code></td><td><code>HEAD</code></td><td>Git ref the worktree is created from. Invalid ref exits <code>14</code>.</td></tr>
+            <tr><td><code>--push-branch</code></td><td>off</td><td>Push <code>agent/&lt;runId&gt;</code> after a successful handoff. Also enabled by <code>handoff.pushBranch</code>.</td></tr>
+            <tr><td><code>--max-cost</code> <code>&lt;usd&gt;</code></td><td>launcher <code>5</code></td><td>Cost cap in USD. Must be a positive number. Overrides <code>harness.json</code>.</td></tr>
+            <tr><td><code>--max-turns</code> <code>&lt;n&gt;</code></td><td>launcher <code>50</code></td><td>Turn cap. Must be a positive integer. Overrides <code>harness.json</code>.</td></tr>
+            <tr><td><code>--max-wall-clock</code> <code>&lt;dur&gt;</code></td><td>launcher <code>1800000</code></td><td>Wall-clock cap: integer milliseconds, or <code>30s</code> / <code>5m</code> / <code>1h</code>. Overrides <code>harness.json</code>.</td></tr>
+            <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Budget resolution: CLI flag, then <code>harness.json</code> <code>budget.*</code>, then launcher defaults <code>maxCostUsd=5</code>, <code>maxTurns=50</code>, <code>maxWallClockMs=1800000</code>. There is no <code>--strict-config</code> flag. The launcher stamps <code>PI_HARNESS_CONTAINED=1</code>, <code>PI_HARNESS_RUN_ID</code>, <code>PI_HARNESS_BRANCH</code>, <code>PI_HARNESS_BASE_REF</code>, <code>PI_HARNESS_PUSH_BRANCH</code>, <code>PI_HARNESS_MAX_COST_USD</code>, <code>PI_HARNESS_MAX_TURNS</code>, and <code>PI_HARNESS_MAX_WALL_CLOCK_MS</code>. Those stamps are metadata. Contained approval still verifies a linked worktree, branch <code>agent/&lt;runId&gt;</code>, resolved budgets, and <code>hasUI === false</code>.</p>
+      <p>A clean exit removes the worktree directory without <code>--force</code> and keeps the local <code>agent/&lt;runId&gt;</code> branch. A dirty exit leaves the worktree on disk, prints <code>git status</code> and <code>pi-harness run prune</code>, and marks the handoff incomplete. Uncommitted files are never auto-committed. Push stays local-only unless <code>--push-branch</code> or <code>handoff.pushBranch</code> is set, and only when handoff status is ready.</p>
+      <p>The in-session budget gate enforces the stamped caps. If a tool hangs, the launcher kills the Pi process at <code>maxWallClockMs</code> (session code <code>124</code>) and treats that as budget exceeded.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>pi-harness run</code> exit codes (distinct from eval)</caption>
+          <thead>
+            <tr><th scope="col">Code</th><th scope="col">Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>0</code></td><td>Clean handoff</td></tr>
+            <tr><td><code>10</code></td><td>Containment blocked</td></tr>
+            <tr><td><code>11</code></td><td>Budget exceeded (in-session trip or wall-clock process kill)</td></tr>
+            <tr><td><code>12</code></td><td>Handoff failed (checks or evals)</td></tr>
+            <tr><td><code>13</code></td><td>Dirty worktree left for inspection</td></tr>
+            <tr><td><code>14</code></td><td>Setup error</td></tr>
+            <tr><td><code>15</code></td><td>Runner error (Pi session exited non-zero)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A dirty worktree takes precedence over containment, handoff, and runner failures: the launcher returns <code>13</code>, or <code>11</code> when a budget also tripped. Codes <code>10</code>, <code>12</code>, and <code>15</code> apply only when the tree is clean. Recovery steps are in the <a href="operations.html#troubleshooting">operations guide</a>.</p>
+
+      <h2 id="prune">pi-harness run prune</h2>
+      <p>Removes leftover contained worktrees whose <code>agent/&lt;runId&gt;</code> branch still exists in the parent repo. Branch refs are kept. Dirty leftovers are force-removed because prune is an explicit cleanup command. The primary checkout is never removed.</p>
+      <div class="code" data-label="prune usage">
+        <div class="code-bar"><span class="code-label">prune usage</span></div>
+<pre tabindex="0"><code>pi-harness run prune</code></pre>
+      </div>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>pi-harness run prune</code> flags</caption>
+          <thead>
+            <tr><th scope="col">Flag</th><th scope="col">Default</th><th scope="col">Description</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Any other argument after <code>prune</code> is a setup error (exit <code>14</code>). With nothing to remove, prune prints <code>pi-harness run prune: no leftover contained worktrees</code> and exits <code>0</code>. Successful removals print the worktree path and the kept branch.</p>
+
+      <h2 id="env">Environment variables</h2>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Environment variables read or stamped by pi-harness</caption>
+          <thead>
+            <tr><th scope="col">Variable</th><th scope="col">Role</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>PI_HARNESS_CONTAINED</code></td><td>Launcher stamps <code>1</code>. Metadata only; forging it on the primary checkout does not unlock contained writes. Also applies launcher budget defaults when set.</td></tr>
+            <tr><td><code>PI_HARNESS_RUN_ID</code></td><td><code>pi-harness run</code> always generates a new <code>YYYYMMDD-HHMMSS-xxxx</code> id and stamps it into the worktree Pi env. Inside that session, run-log and usage-meter reuse the stamped id so the two streams join.</td></tr>
+            <tr><td><code>PI_HARNESS_BRANCH</code></td><td>Stamped contained branch name. Metadata only.</td></tr>
+            <tr><td><code>PI_HARNESS_BASE_REF</code></td><td>Resolved base SHA stamped by the launcher.</td></tr>
+            <tr><td><code>PI_HARNESS_PUSH_BRANCH</code></td><td><code>1</code>/<code>true</code> allows contained-branch push; <code>0</code>/<code>false</code> denies it. Otherwise <code>handoff.pushBranch</code> applies.</td></tr>
+            <tr><td><code>PI_HARNESS_MAX_COST_USD</code></td><td>In-session cost cap. Launcher overlay wins over <code>harness.json</code>.</td></tr>
+            <tr><td><code>PI_HARNESS_MAX_TURNS</code></td><td>In-session turn cap.</td></tr>
+            <tr><td><code>PI_HARNESS_MAX_WALL_CLOCK_MS</code></td><td>In-session wall-clock cap in milliseconds.</td></tr>
+            <tr><td><code>PI_HARNESS_SKIP_SCAN</code></td><td>Human escape hatch for the pre-commit hook. Agents are blocked from setting it on git commands.</td></tr>
+            <tr><td><code>EVAL_LLM_JUDGE</code></td><td>Truthy values enable the advisory judge.</td></tr>
+            <tr><td><code>PI_HARNESS_EVAL_LLM_JUDGE</code></td><td>Same as <code>EVAL_LLM_JUDGE</code>.</td></tr>
+            <tr><td><code>EVAL_LLM_JUDGE_URL</code> / <code>PI_HARNESS_EVAL_LLM_JUDGE_URL</code></td><td>Judge HTTP endpoint.</td></tr>
+            <tr><td><code>EVAL_LLM_JUDGE_API_KEY</code> / <code>PI_HARNESS_EVAL_LLM_JUDGE_API_KEY</code></td><td>Optional judge API key. Falls back to <code>OPENAI_API_KEY</code>.</td></tr>
+            <tr><td><code>EVAL_LLM_JUDGE_MODEL</code> / <code>PI_HARNESS_EVAL_LLM_JUDGE_MODEL</code></td><td>Judge model id. Default <code>advisory-judge</code>.</td></tr>
+            <tr><td><code>OTEL_EXPORTER_OTLP_HEADERS</code></td><td>OTLP headers. Never read from <code>harness.json</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="exits">Exit codes</h2>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Consolidated exit codes</caption>
+          <thead>
+            <tr><th scope="col">Code</th><th scope="col">Command</th><th scope="col">Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>0</code></td><td>all</td><td>Success: init wrote files, scan clean, eval/capture passed, run handoff ready, prune finished, or <code>--help</code>.</td></tr>
+            <tr><td><code>1</code></td><td><code>init</code>, <code>scan</code>, unknown command</td><td>Init or scan failure, or unknown top-level command.</td></tr>
+            <tr><td><code>1</code></td><td><code>eval</code></td><td>One or more cases failed grading.</td></tr>
+            <tr><td><code>2</code></td><td><code>eval</code>, <code>eval capture</code></td><td>Setup, config, unknown case, invalid concurrency/trials, worktree error, or capture failure.</td></tr>
+            <tr><td><code>10</code></td><td><code>run</code></td><td>Containment blocked.</td></tr>
+            <tr><td><code>11</code></td><td><code>run</code></td><td>Budget exceeded.</td></tr>
+            <tr><td><code>12</code></td><td><code>run</code></td><td>Handoff failed.</td></tr>
+            <tr><td><code>13</code></td><td><code>run</code></td><td>Dirty worktree left on disk.</td></tr>
+            <tr><td><code>14</code></td><td><code>run</code></td><td>Setup error.</td></tr>
+            <tr><td><code>15</code></td><td><code>run</code></td><td>Runner error.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Eval codes <code>0</code>/<code>1</code>/<code>2</code> and run codes <code>10</code>–<code>15</code> are separate namespaces. See <a href="config.html">configuration</a> for <code>harness.json</code> and <code>evals.json</code>, and <a href="operations.html">operations</a> for day-2 recovery.</p>
+      <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>MIT License</p>
+    <nav aria-label="Project links">
+      <ul>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="cli.html" aria-current="page">CLI</a></li>
+        <li><a href="config.html">Config</a></li>
+        <li><a href="operations.html">Operations</a></li>
+        <li><a href="llms.txt">llms.txt</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness">Repository</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/SECURITY.md">Security</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/LICENSE">License</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var live = document.getElementById("copy-status");
+  if (!live || !navigator.clipboard || !window.isSecureContext) return;
+  var blocks = document.querySelectorAll(".code");
+  for (var i = 0; i < blocks.length; i++) {
+    (function (block) {
+      var pre = block.querySelector("pre");
+      var bar = block.querySelector(".code-bar");
+      var label = block.getAttribute("data-label") || "code";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "copy-btn";
+      btn.textContent = "Copy";
+      btn.setAttribute("aria-label", "Copy " + label);
+      btn.addEventListener("click", function () {
+        navigator.clipboard.writeText(pre.textContent.trim()).then(function () {
+          btn.textContent = "Copied";
+          live.textContent = "Copied " + label + " to clipboard";
+          setTimeout(function () { btn.textContent = "Copy"; live.textContent = ""; }, 2000);
+        }, function () {
+          live.textContent = "Copy failed. Select the text and copy it manually.";
+        });
+      });
+      (bar || block).appendChild(btn);
+    })(blocks[i]);
+  }
+})();
+</script>
+</body>
+</html>
