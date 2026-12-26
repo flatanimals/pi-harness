@@ -96,6 +96,15 @@ describe("evaluateRefGuardCommand", () => {
   ])("unwraps package runners and blocks %s", (command) => {
     expect(evaluateRefGuardCommand(command, base).block).toBe(true);
   });
+
+  it.each([
+    "env -S 'git push origin main'",
+    "env -iS 'git push origin main'",
+    "env -0S 'npm publish'",
+    "env -iS 'npm publish'",
+  ])("unwraps env split-string clusters and blocks %s", (command) => {
+    expect(evaluateRefGuardCommand(command, base).block).toBe(true);
+  });
 });
 
 describe("ref-guard commit targeting", () => {

@@ -93,8 +93,9 @@ function splitPipes(command: string): string[] {
     }
     if (c === "|" && prev !== ">") {
       if (next === "&") i++;
-      else if (next === "|") {
-        current += c;
+      else if (c === "|" && next === "|") {
+        current += "||";
+        i += 1;
         continue;
       }
       push();
