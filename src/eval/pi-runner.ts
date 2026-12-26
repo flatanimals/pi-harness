@@ -20,6 +20,8 @@ export interface PiRunnerOptions {
   /** Extra `-e` extension paths (e.g. mock provider). */
   extraExtensions?: string[];
   model?: string;
+  /** Overlay merged onto `process.env` for the spawned Pi process. */
+  env?: NodeJS.ProcessEnv;
 }
 
 function readRunsDir(cwd: string): { runLogText: string; usageLogText: string } {
@@ -124,7 +126,7 @@ export async function runPiSession(options: PiRunnerOptions): Promise<{
   const result = await new Promise<{ stdout: string; stderr: string; code: number }>((resolvePromise) => {
     const proc = spawn("pi", args, {
       cwd: options.cwd,
-      env: process.env,
+      env: options.env ? { ...process.env, ...options.env } : process.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
 

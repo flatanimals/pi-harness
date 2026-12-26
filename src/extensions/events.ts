@@ -25,7 +25,7 @@ export interface CheckEvent {
 }
 
 export interface BlockEvent {
-  source: "protected-paths" | "secret-scan";
+  source: "protected-paths" | "secret-scan" | "ref-guard";
   /** The tool call that was blocked. */
   toolCallId: string;
   tool: string;

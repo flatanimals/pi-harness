@@ -52,6 +52,14 @@ describe("validateConfig", () => {
         otel: { enabled: false },
         extraToolLabels: ["my_tool"],
       },
+      refGuard: { enabled: true },
+      containment: {
+        protectedRefs: ["main", "master", "release/*"],
+        blockMerge: true,
+        blockPublish: true,
+      },
+      budget: { maxCostUsd: 5, maxTurns: 50, maxWallClockMs: 1800000 },
+      handoff: { pushBranch: false },
     });
     expect(result.valid).toBe(true);
     expect(result.errors).toHaveLength(0);

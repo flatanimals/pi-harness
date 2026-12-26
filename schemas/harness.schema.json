@@ -221,6 +221,70 @@
         }
       },
       "additionalProperties": false
+    },
+    "refGuard": {
+      "type": "object",
+      "description": "Headless ref / merge / publish fence. Active when the session has no dialog UI. 'enabled: false' is ignored in untrusted projects and eval security.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the ref-guard is active in headless sessions (default: true)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "containment": {
+      "type": "object",
+      "description": "Protected git refs and merge/publish fences for headless sessions",
+      "properties": {
+        "protectedRefs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Branch names or globs that headless sessions must not push, switch to, or update (default: main, master, release/*)"
+        },
+        "blockMerge": {
+          "type": "boolean",
+          "description": "Block git merge and forge merge commands in headless sessions (default: true)"
+        },
+        "blockPublish": {
+          "type": "boolean",
+          "description": "Block npm publish, docker push, and equivalent publish commands in headless sessions (default: true)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "budget": {
+      "type": "object",
+      "description": "Hard budget caps. pi-harness run applies launcher defaults when a field is omitted. CLI flags override these values.",
+      "properties": {
+        "maxCostUsd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Maximum spend in USD"
+        },
+        "maxTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum agent turns"
+        },
+        "maxWallClockMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum wall-clock duration in milliseconds"
+        }
+      },
+      "additionalProperties": false
+    },
+    "handoff": {
+      "type": "object",
+      "description": "Handoff policy for contained runs. Slice 1 reads pushBranch only.",
+      "properties": {
+        "pushBranch": {
+          "type": "boolean",
+          "description": "Push agent/<runId> after a successful contained session (default: false). CLI --push-branch also enables the push."
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

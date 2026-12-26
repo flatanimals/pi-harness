@@ -103,6 +103,21 @@ describe("extension ordering", () => {
     expect(ctx.ui.select).toHaveBeenCalledWith(expect.stringContaining("WRITE src/a.ts"), expect.any(Array));
   });
 
+  it("blocks a protected-ref switch without asking for approval", async () => {
+    const { emit, ctx } = createHarness(repo);
+    ctx.hasUI = false;
+    await emit("agent_start", {});
+
+    const result = await emit("tool_call", {
+      toolName: "bash",
+      toolCallId: "t-switch",
+      input: { command: "git checkout main" },
+    });
+
+    expect(result).toEqual(expect.objectContaining({ block: true, reason: expect.stringContaining("ref-guard") }));
+    expect(ctx.ui.select).not.toHaveBeenCalled();
+  });
+
   it("asks for approval on a normal write", async () => {
     const { emit, ctx } = createHarness(repo);
     await emit("agent_start", {});

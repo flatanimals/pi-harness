@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `pi-harness run`: contained headless Pi session in a named `agent/<runId>`
+  worktree, with launcher budget defaults, wall-clock process kill, dirty-worktree
+  inspection, opt-in `--push-branch`, and `pi-harness run prune`.
+- Headless `ref-guard` extension: blocks protected-ref pushes and branch switches,
+  merge, and publish when `ctx.hasUI === false`. Interactive sessions are unaffected.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

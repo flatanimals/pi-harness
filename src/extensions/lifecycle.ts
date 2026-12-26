@@ -67,7 +67,9 @@ export function generateRunId(): string {
 export function beginTaskIdentity(sessionId?: string): TaskIdentity {
   const store = identityStore();
   if (!store.open || !store.current) {
-    const runId = generateRunId();
+    const envRunId = process.env.PI_HARNESS_RUN_ID;
+    const runId =
+      typeof envRunId === "string" && envRunId.length > 0 ? envRunId : generateRunId();
     store.current = {
       runId,
       sessionId: sessionId && sessionId.length > 0 ? sessionId : runId,

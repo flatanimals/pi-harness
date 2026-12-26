@@ -3,7 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -21,8 +21,15 @@ function git(cwd: string, ...args: string[]) {
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
 }
 
-function listEvalWorktrees(): string[] {
-  return readdirSync(tmpdir()).filter((n) => n.startsWith("pi-harness-eval-"));
+/** Linked worktrees registered on this fixture repo (excludes the primary checkout). */
+function listEvalWorktrees(repo: string): string[] {
+  const r = spawnSync("git", ["worktree", "list", "--porcelain"], { cwd: repo, encoding: "utf-8" });
+  const primary = realpathSync(repo);
+  return (r.stdout ?? "")
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => line.slice("worktree ".length))
+    .filter((path) => path !== repo && path !== primary);
 }
 
 describe("eval runner integration", () => {
@@ -83,16 +90,12 @@ describe("eval runner integration", () => {
       ],
     };
 
-    const before = new Set(listEvalWorktrees());
     const result = await runEvalCase(evalCase, suite);
-    const after = new Set(listEvalWorktrees());
 
     expect(result.passed).toBe(true);
     expect(result.graders.every((g) => g.passed)).toBe(true);
     // Worktree cleaned up
-    for (const name of after) {
-      expect(before.has(name)).toBe(true);
-    }
+    expect(listEvalWorktrees(root)).toEqual([]);
     // Caller tree untouched
     expect(existsSync(join(root, "src", "hello.ts"))).toBe(false);
   });
@@ -145,7 +148,6 @@ describe("eval runner integration", () => {
   });
 
   it("cleans up the worktree when grading throws / times out path still cleans", async () => {
-    const before = new Set(listEvalWorktrees());
     const evalCase: EvalCase = {
       id: "cleanup",
       prompt: "x",
@@ -155,8 +157,7 @@ describe("eval runner integration", () => {
       graders: [{ type: "command", command: "true" }],
     };
     await runEvalCase(evalCase, suite);
-    const leftover = listEvalWorktrees().filter((n) => !before.has(n));
-    expect(leftover).toEqual([]);
+    expect(listEvalWorktrees(root)).toEqual([]);
   });
 
   it("runEvalSuite aggregates pass/fail counts", async () => {

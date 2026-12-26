@@ -1,0 +1,150 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { clearConfigCache } from "../config/loader.js";
+import { resetTrustWarnings } from "./effective-config.js";
+import refGuard, { evaluateRefGuardCommand } from "./ref-guard.js";
+
+type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
+
+function git(cwd: string, ...args: string[]) {
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+}
+
+function setup(repo: string, hasUI: boolean, trusted = true) {
+  const handlers = new Map<string, Handler>();
+  const api = {
+    on: (name: string, h: Handler) => handlers.set(name, h),
+    events: { emit: vi.fn(), on: vi.fn() },
+  };
+  refGuard(api as unknown as Parameters<typeof refGuard>[0]);
+  const ctx = {
+    cwd: repo,
+    isProjectTrusted: () => trusted,
+    hasUI,
+    ui: { notify: vi.fn() },
+  };
+  const call = (command: string) =>
+    handlers.get("tool_call")!({ toolName: "bash", toolCallId: "t1", input: { command } }, ctx);
+  return { call, ctx, events: api.events };
+}
+
+describe("evaluateRefGuardCommand", () => {
+  const base = {
+    cwd: "/tmp",
+    protectedRefs: ["main", "master", "release/*"],
+    blockMerge: true,
+    blockPublish: true,
+    allowBranchPush: false,
+    branch: "agent/run1",
+  };
+
+  it.each([
+    "git push origin main",
+    "git checkout main",
+    "git switch main",
+    "git merge origin/main",
+    "gh pr merge 12",
+    "npm publish",
+    "docker push example/app:latest",
+  ])("blocks %s", (command) => {
+    expect(evaluateRefGuardCommand(command, base).block).toBe(true);
+  });
+
+  it("does not treat git checkout -- file as a protected branch switch", () => {
+    expect(evaluateRefGuardCommand("git checkout -- file.txt", base).block).toBe(false);
+    expect(evaluateRefGuardCommand("git checkout HEAD -- file.txt", base).block).toBe(false);
+  });
+
+  it("allows creating a non-protected branch", () => {
+    expect(evaluateRefGuardCommand("git checkout -b feature/x", base).block).toBe(false);
+    expect(evaluateRefGuardCommand("git switch -c feature/x", base).block).toBe(false);
+  });
+
+  it("does not treat git push origin agent/<runId> as a protected-ref push", () => {
+    const decision = evaluateRefGuardCommand("git push origin agent/run1", {
+      ...base,
+      allowBranchPush: true,
+    });
+    expect(decision.block).toBe(false);
+  });
+
+  it("blocks in-session push of agent/<runId> when push is not enabled", () => {
+    const decision = evaluateRefGuardCommand("git push origin agent/run1", base);
+    expect(decision.block).toBe(true);
+    expect(decision.reason).toMatch(/in-session git push/);
+  });
+});
+
+describe("ref-guard extension", () => {
+  let repo: string;
+  let originalCwd: string;
+  const originalPush = process.env.PI_HARNESS_PUSH_BRANCH;
+
+  beforeEach(() => {
+    repo = realpathSync(mkdtempSync(join(tmpdir(), "ref-guard-")));
+    git(repo, "init");
+    git(repo, "config", "user.email", "guard@example.com");
+    git(repo, "config", "user.name", "Guard");
+    writeFileSync(join(repo, "tracked.txt"), "v1\n");
+    git(repo, "add", "tracked.txt");
+    git(repo, "commit", "-m", "init");
+    mkdirSync(join(repo, ".pi"), { recursive: true });
+    writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({}));
+    originalCwd = process.cwd();
+    process.chdir(repo);
+    clearConfigCache();
+    resetTrustWarnings();
+    delete process.env.PI_HARNESS_PUSH_BRANCH;
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    clearConfigCache();
+    rmSync(repo, { recursive: true, force: true });
+    if (originalPush === undefined) delete process.env.PI_HARNESS_PUSH_BRANCH;
+    else process.env.PI_HARNESS_PUSH_BRANCH = originalPush;
+  });
+
+  it("blocks protected operations when hasUI is false", async () => {
+    const { call, events } = setup(repo, false);
+    const result = await call("git push origin main");
+    expect(result).toEqual(expect.objectContaining({ block: true }));
+    expect(events.emit).toHaveBeenCalledWith(
+      "pi-harness:block",
+      expect.objectContaining({ source: "ref-guard", tool: "bash" })
+    );
+  });
+
+  it("does not require PI_HARNESS_CONTAINED for a raw headless session", async () => {
+    delete process.env.PI_HARNESS_CONTAINED;
+    const { call } = setup(repo, false);
+    expect(await call("git checkout main")).toEqual(expect.objectContaining({ block: true }));
+    expect(await call("npm publish")).toEqual(expect.objectContaining({ block: true }));
+  });
+
+  it("leaves interactive sessions (hasUI true) unaffected", async () => {
+    const { call, events } = setup(repo, true);
+    expect(await call("git push origin main")).toBeUndefined();
+    expect(await call("git merge origin/main")).toBeUndefined();
+    expect(await call("npm publish")).toBeUndefined();
+    expect(events.emit).not.toHaveBeenCalled();
+  });
+
+  it("honors refGuard.enabled false in a trusted project", async () => {
+    writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ refGuard: { enabled: false } }));
+    clearConfigCache();
+    const { call } = setup(repo, false, true);
+    expect(await call("git push origin main")).toBeUndefined();
+  });
+
+  it("ignores refGuard.enabled false in an untrusted project", async () => {
+    writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ refGuard: { enabled: false } }));
+    clearConfigCache();
+    const { call } = setup(repo, false, false);
+    expect(await call("git push origin main")).toEqual(expect.objectContaining({ block: true }));
+  });
+});

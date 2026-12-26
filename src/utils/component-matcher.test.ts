@@ -29,6 +29,14 @@ const makeConfig = (components: Component[]): HarnessConfigWithDefaults => ({
     prometheusTextfile: "",
     extraToolLabels: [],
   },
+  refGuard: { enabled: true },
+  containment: {
+    protectedRefs: ["main", "master", "release/*"],
+    blockMerge: true,
+    blockPublish: true,
+  },
+  budget: {},
+  handoff: { pushBranch: false },
 });
 
 describe("matchGlob", () => {
