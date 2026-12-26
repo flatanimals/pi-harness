@@ -1,6 +1,6 @@
 # pi-harness
 
-> Config-driven harness for the Pi coding agent (v0.4.2): approval and secret-scan gates, usage metering, eval suites, contained headless runs, and stack packs.
+> Config-driven harness for the Pi coding agent (v0.4.3): approval and secret-scan gates, usage metering, eval suites, contained headless runs, and stack packs.
 > Requires Pi (`@earendil-works/pi-coding-agent`) 1.1.0 or newer. Pre-1.0.
 
 ## Docs
