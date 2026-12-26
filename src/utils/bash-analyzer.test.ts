@@ -267,6 +267,8 @@ describe("analyzeBashCommand", () => {
       "npx -c 'rm -rf src'",
       "npx --call 'touch pwned'",
       "env -S 'rm -rf src'",
+      "env -iS 'rm -rf src'",
+      "env -0S 'git commit -m x'",
       "env --split-string='git commit -m x'",
       "npm exec -- rm -rf src",
       "pnpm dlx rm -rf src",
@@ -275,6 +277,12 @@ describe("analyzeBashCommand", () => {
       const result = analyzeBashCommand(cmd);
       expect(result.isReadOnly).toBe(false);
       expect(result.isMutating).toBe(true);
+    });
+
+    it("treats clustered env -iC as opaque, matching standalone -C", () => {
+      expect(analyzeBashCommand("env -C /tmp ls").isReadOnly).toBe(false);
+      expect(analyzeBashCommand("env -iC /tmp ls").isReadOnly).toBe(false);
+      expect(analyzeBashCommand("env -iC/tmp ls").isReadOnly).toBe(false);
     });
   });
 
@@ -534,7 +542,19 @@ describe("patchApplyBlocked", () => {
 
   it("fails closed when patch strip level is not 1", () => {
     expect(patchApplyBlocked("patch -p0 < safe.patch", [".env"], root)).toBe(true);
+    expect(patchApplyBlocked("patch -p2 < safe.patch", [".env"], root)).toBe(true);
     expect(patchApplyBlocked("git apply -p2 safe.patch", [".env"], root)).toBe(true);
+  });
+
+  it("fails closed for patch --strip=N and --strip N the same as -pN", () => {
+    expect(patchApplyBlocked("patch --strip=2 < safe.patch", [".env"], root)).toBe(
+      patchApplyBlocked("patch -p2 < safe.patch", [".env"], root)
+    );
+    expect(patchApplyBlocked("patch --strip 2 < safe.patch", [".env"], root)).toBe(
+      patchApplyBlocked("patch -p2 < safe.patch", [".env"], root)
+    );
+    expect(patchApplyBlocked("patch --strip=2 < safe.patch", [".env"], root)).toBe(true);
+    expect(patchApplyBlocked("patch --strip 2 < safe.patch", [".env"], root)).toBe(true);
   });
 
   it("fails closed when directory or output overrides cannot be proven safe", () => {

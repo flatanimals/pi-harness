@@ -508,9 +508,43 @@ export function unwrapCommand(name: string, args: string[]): Unwrapped | null {
 
 const ENV_FLAGS_WITH_VALUE = new Set(["-u", "--unset"]);
 
+const ENV_CLUSTERED_SHORT_FLAGS = /^-[a-zA-Z0-9]+$/;
+
+function envSplitString(value: string | undefined, rest: string[]): Unwrapped {
+  if (value === undefined || value === "") return { kind: "opaque" };
+  return { kind: "script", script: rest.length > 0 ? `${value} ${rest.join(" ")}` : value };
+}
+
+/**
+ * GNU `env` clusters short flags (`-iS`, `-0S`, `-iC`, `-iC/path`, `-iS...`).
+ * `-u` consumes the rest of the cluster or the next argv as the unset name, so
+ * a later `S` / `C` in that argv is not a split-string or chdir flag.
+ * Returns the unwrap result when `S` or `C` is reached, otherwise null.
+ */
+function unwrapEnvClusteredShortFlags(arg: string, args: string[], index: number): Unwrapped | null {
+  if (!/^-[a-zA-Z0-9]/.test(arg) || arg.startsWith("--")) return null;
+  if (!ENV_CLUSTERED_SHORT_FLAGS.test(arg) && !/[SC]/.test(arg.slice(1))) return null;
+
+  const body = arg.slice(1);
+  for (let k = 0; k < body.length; k++) {
+    const flag = body[k]!;
+    if (flag === "i" || flag === "v" || flag === "0") continue;
+    if (flag === "u") return null;
+    if (flag === "S") {
+      const inline = body.slice(k + 1);
+      if (inline) return envSplitString(inline, args.slice(index + 1));
+      return envSplitString(args[index + 1], args.slice(index + 2));
+    }
+    if (flag === "C") return { kind: "opaque" };
+    return null;
+  }
+  return null;
+}
+
 /**
  * Unwrap `env`. `-S` / `--split-string` is an inline script; `-C` / `--chdir`
  * changes directory and cannot be proven safe here, so it is opaque.
+ * Clustered short flags such as `-iS` and `-iC` are handled the same way.
  */
 function unwrapEnv(args: string[]): Unwrapped {
   let i = 0;
@@ -521,25 +555,19 @@ function unwrapEnv(args: string[]): Unwrapped {
       break;
     }
     if (a === "-S" || a === "--split-string") {
-      const value = args[i + 1];
-      if (value === undefined || value === "") return { kind: "opaque" };
-      const rest = args.slice(i + 2);
-      return { kind: "script", script: rest.length > 0 ? `${value} ${rest.join(" ")}` : value };
+      return envSplitString(args[i + 1], args.slice(i + 2));
     }
     if (a.startsWith("--split-string=")) {
-      const value = a.slice("--split-string=".length);
-      if (!value) return { kind: "opaque" };
-      const rest = args.slice(i + 1);
-      return { kind: "script", script: rest.length > 0 ? `${value} ${rest.join(" ")}` : value };
+      return envSplitString(a.slice("--split-string=".length), args.slice(i + 1));
     }
     if (a.startsWith("-S") && a.length > 2) {
-      const value = a.slice(2);
-      const rest = args.slice(i + 1);
-      return { kind: "script", script: rest.length > 0 ? `${value} ${rest.join(" ")}` : value };
+      return envSplitString(a.slice(2), args.slice(i + 1));
     }
     if (a === "-C" || a === "--chdir" || a.startsWith("--chdir=") || (a.startsWith("-C") && a.length > 2)) {
       return { kind: "opaque" };
     }
+    const clustered = unwrapEnvClusteredShortFlags(a, args, i);
+    if (clustered) return clustered;
     if (!a.startsWith("-") || a === "-") break;
     i += ENV_FLAGS_WITH_VALUE.has(a) ? 2 : 1;
   }

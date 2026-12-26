@@ -174,6 +174,7 @@ describe("unwrapCommand / commandName", () => {
   it.each([
     ["sudo", ["-u", "root", "git", "push"], ["git", "push"]],
     ["env", ["-i", "A=1", "git", "commit"], ["git", "commit"]],
+    ["env", ["-i0", "A=1", "git", "commit"], ["git", "commit"]],
     ["nice", ["-n", "5", "git", "push"], ["git", "push"]],
     ["timeout", ["-s", "KILL", "10", "git", "push"], ["git", "push"]],
     ["xargs", ["-n", "1", "git", "add"], ["git", "add"]],
@@ -233,6 +234,27 @@ describe("unwrapCommand / commandName", () => {
   it("treats env -C / --chdir as opaque", () => {
     expect(unwrapCommand("env", ["-C", "/tmp", "git", "commit"])).toEqual({ kind: "opaque" });
     expect(unwrapCommand("env", ["--chdir=/other", "git", "add", "."])).toEqual({ kind: "opaque" });
+  });
+
+  it("handles clustered env -iS / -0S the same as standalone -S", () => {
+    const standalone = unwrapCommand("env", ["-S", "git commit -m x"]);
+    expect(unwrapCommand("env", ["-iS", "git commit -m x"])).toEqual(standalone);
+    expect(unwrapCommand("env", ["-0S", "rm -rf src"])).toEqual(
+      unwrapCommand("env", ["-S", "rm -rf src"])
+    );
+    expect(unwrapCommand("env", ["-iSgit commit -m x"])).toEqual(
+      unwrapCommand("env", ["-Sgit commit -m x"])
+    );
+    expect(unwrapCommand("env", ["-iS"])).toEqual(unwrapCommand("env", ["-S"]));
+  });
+
+  it("handles clustered env -iC the same as standalone -C", () => {
+    const standalone = unwrapCommand("env", ["-C", "/tmp", "git", "commit"]);
+    expect(unwrapCommand("env", ["-iC", "/tmp", "git", "commit"])).toEqual(standalone);
+    expect(unwrapCommand("env", ["-iC/tmp", "git", "commit"])).toEqual(
+      unwrapCommand("env", ["-C/tmp", "git", "commit"])
+    );
+    expect(unwrapCommand("env", ["-0C", "/other", "git", "add", "."])).toEqual({ kind: "opaque" });
   });
 
   it.each([
