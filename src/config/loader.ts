@@ -212,6 +212,9 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
   if (userConfig.budget?.maxWallClockMs !== undefined) {
     budget.maxWallClockMs = userConfig.budget.maxWallClockMs;
   }
+  if (userConfig.budget?.maxToolRetries !== undefined) {
+    budget.maxToolRetries = userConfig.budget.maxToolRetries;
+  }
 
   return {
     components: userConfig.components ?? [],

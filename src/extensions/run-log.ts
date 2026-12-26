@@ -8,12 +8,14 @@
  * Records (one "start" and one "end" line per run, one file per day):
  * - Run start/end timestamps and duration
  * - Shared runId / sessionId (joined with usage-meter JSONL)
+ * - Resolved effective budget at start
  * - Model and provider when known
  * - Files changed (git status at settle)
  * - Write/edit attempts that reached execution
  * - Approval decisions (from approval-gate)
- * - Blocks (from protected-paths and secret-scan)
+ * - Blocks (from protected-paths, secret-scan, ref-guard, budget-gate)
  * - Check results (from checks-gate, including optional eval)
+ * - A "budget-exceeded" event when a hard budget trips
  * - Outcome (aborted or not)
  *
  * Other extensions report through pi.events (see events.ts), so there is no
@@ -28,7 +30,14 @@ import { getConfigPath } from "../config/loader.js";
 import { getEffectiveConfig } from "./effective-config.js";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
-import { HARNESS_EVENTS, type ApprovalEvent, type BlockEvent, type CheckEvent } from "./events.js";
+import {
+  HARNESS_EVENTS,
+  type ApprovalEvent,
+  type BlockEvent,
+  type BudgetExceededEvent,
+  type CheckEvent,
+} from "./events.js";
+import { getBudgetSnapshot } from "./budget-gate.js";
 import { modelProviderFromMessage } from "../usage/attribution.js";
 import {
   beginTaskIdentity,
@@ -41,7 +50,7 @@ interface RunLogEntry {
   timestamp: string;
   runId: string;
   sessionId: string;
-  event: "start" | "end";
+  event: "start" | "end" | "budget-exceeded";
   data: Record<string, unknown>;
 }
 
@@ -57,10 +66,14 @@ interface RunState {
   approvalDecisions: Array<Timestamped<ApprovalEvent>>;
   blocks: Array<Timestamped<BlockEvent>>;
   checkResults: Array<Timestamped<CheckEvent>>;
+  budgetExceeded?: Timestamped<BudgetExceededEvent>;
 }
 
 export default function runLog(pi: ExtensionAPI): void {
   let run: RunState | null = null;
+  let lastCwd = "";
+  let lastLogDir = ".pi/runs";
+  let lastLogEnabled = true;
 
   const record = <K extends "approvalDecisions" | "blocks" | "checkResults">(key: K) =>
     (data: unknown) => {
@@ -71,10 +84,30 @@ export default function runLog(pi: ExtensionAPI): void {
   pi.events.on(HARNESS_EVENTS.approval, record("approvalDecisions"));
   pi.events.on(HARNESS_EVENTS.block, record("blocks"));
   pi.events.on(HARNESS_EVENTS.check, record("checkResults"));
+  pi.events.on(HARNESS_EVENTS.budget, (data) => {
+    if (!run) return;
+    const payload = data as BudgetExceededEvent;
+    run.budgetExceeded = { ...payload, timestamp: new Date().toISOString() };
+    if (!lastLogEnabled) return;
+    writeLogEntry(lastCwd, lastLogDir, {
+      timestamp: run.budgetExceeded.timestamp,
+      runId: run.runId,
+      sessionId: run.sessionId,
+      event: "budget-exceeded",
+      data: {
+        budget: payload.budget,
+        reason: payload.reason,
+        totals: payload.totals,
+      },
+    });
+  });
 
   // One log entry pair per task (continuations and retries are the same run)
   onTaskStart(pi, async (_event, ctx) => {
+    lastCwd = ctx.cwd;
     const config = getEffectiveConfig(ctx);
+    lastLogEnabled = config.runLog.enabled;
+    lastLogDir = config.runLog.dir;
     if (!config.runLog.enabled) {
       run = null;
       return;
@@ -98,6 +131,7 @@ export default function runLog(pi: ExtensionAPI): void {
       cwd: ctx.cwd,
       configPath: getConfigPath(ctx.cwd),
       sessionId: run.sessionId,
+      budget: getBudgetSnapshot().resolved,
     };
     if (run.model !== undefined) startData["model"] = run.model;
     if (run.provider !== undefined) startData["provider"] = run.provider;
@@ -151,6 +185,9 @@ export default function runLog(pi: ExtensionAPI): void {
       blocks: finished.blocks,
       checkResults: finished.checkResults,
     };
+    if (finished.budgetExceeded !== undefined) {
+      endData["budgetExceeded"] = finished.budgetExceeded;
+    }
     if (finished.model !== undefined) endData["model"] = finished.model;
     if (finished.provider !== undefined) endData["provider"] = finished.provider;
 

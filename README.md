@@ -21,7 +21,7 @@ pi-harness provides a reusable foundation for running Pi in production codebases
 - **Run logging**: Audit trail of agent runs, decisions, and outcomes
 - **Usage meter**: Token/cost accounting with JSONL, summary, OTLP and Prometheus sinks
 - **Eval suite**: `pi-harness eval` runs tracked cases in isolated git worktrees with weighted offline rubrics, optional advisory LLM judge, `eval capture --run`, and multi-model / parallel worktree benchmarking (mock runner for offline CI)
-- **Contained run**: `pi-harness run` starts a headless Pi session in a named `agent/<runId>` worktree, applies default cost/turn/wall-clock caps, and fences protected refs, merge, and publish
+- **Contained run**: `pi-harness run` starts a headless Pi session in a named `agent/<runId>` worktree, applies default cost/turn/wall-clock caps, enforces those caps in-session, and fences protected refs, merge, and publish
 - **Generic prompts**: /plan, /build, /verify, /review, /ship
 - **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff, secret-hygiene
 
@@ -281,6 +281,31 @@ checks are already pass/fail and are not changed.
 > They only run when Pi reports the project as trusted (see
 > [Untrusted projects](#untrusted-projects)).
 
+### budget
+
+Hard caps for a task. Interactive sessions may omit every field (unlimited).
+`pi-harness run` always resolves cost, turns, and wall-clock, using launcher
+defaults when a field is omitted. CLI flags override `harness.json`. There is
+no `--strict-config` flag.
+
+```json
+{
+  "budget": {
+    "maxCostUsd": 5,
+    "maxTurns": 50,
+    "maxWallClockMs": 1800000,
+    "maxToolRetries": 2
+  }
+}
+```
+
+`maxToolRetries` is a per-tool retry cap after a failed execution. It is
+distinct from `checks.maxRetries`. The budget gate records cost, turns,
+wall-clock, and tool retries as the run proceeds, then blocks the next tool
+call and aborts when a cap is exceeded. After a trip, checks-gate does not
+start another retry loop. Run-log writes the resolved budget at start and a
+`budget-exceeded` event with the cap that tripped and the final totals.
+
 ### runLog
 
 Audit logging for agent runs.
@@ -295,10 +320,12 @@ Audit logging for agent runs.
 ```
 
 Logs are written as JSONL files, one per day, under the session working
-directory. Each task writes a `start` and an `end` entry; the end entry records
-changed files, write attempts, approval decisions, protected-path/secret-scan
+directory. Each task writes a `start` and an `end` entry; the start entry
+records the resolved effective budget, and the end entry records changed files,
+write attempts, approval decisions, protected-path/secret-scan/ref-guard/budget
 blocks, check results (including optional `eval`), duration and whether the run
-was aborted. Entries are passed through secret redaction.
+was aborted. A `budget-exceeded` entry is written when a hard budget trips.
+Entries are passed through secret redaction.
 
 `runId` and `sessionId` are shared with usage-meter JSONL for the same task, and
 both logs record `model` / `provider` when known, so task outcomes can be joined
@@ -394,6 +421,11 @@ pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns
 pi-harness run --prompt "implement the change" --push-branch
 pi-harness run prune
 ```
+
+The launcher stamps the resolved budget into the Pi environment. The in-session
+budget gate enforces those values and exits through run-log when a cap is hit.
+The launcher wall-clock process kill remains the backstop if a tool hangs.
+Exit code `11` means a budget was exceeded.
 
 Headless sessions (`hasUI === false`) also load `ref-guard`, which blocks pushes
 and switches targeting `containment.protectedRefs` (default `main`, `master`,

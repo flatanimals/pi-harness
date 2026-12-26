@@ -11,8 +11,8 @@
  * Exit codes are run-specific (see RUN_EXIT). They are not EVAL_EXIT.
  */
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { getConfig } from "../config/loader.js";
 import { checkPiOnPath, runPiSession } from "../eval/pi-runner.js";
 import { generateRunId } from "../extensions/lifecycle.js";
@@ -182,7 +182,7 @@ Options:
 Exit codes:
   0   success
   10  blocked or Pi session failed
-  11  wall-clock budget exceeded
+  11  budget exceeded (in-session trip or wall-clock process kill)
   12  checks/eval failed (reserved for later slices)
   13  dirty worktree left for inspection
   14  setup error
@@ -202,6 +202,53 @@ function resolvePrompt(options: RunCliOptions): string {
 
 function formatBudget(budget: ResolvedBudget): string {
   return `maxCostUsd=${budget.maxCostUsd} maxTurns=${budget.maxTurns} maxWallClockMs=${budget.maxWallClockMs}`;
+}
+
+export interface BudgetExceededReport {
+  budget: string;
+  reason: string;
+  totals?: Record<string, unknown>;
+}
+
+/** Read a Slice 2 budget-exceeded event from the worktree run-log, if present. */
+export function readBudgetExceededReport(cwd: string, logDir = ".pi/runs"): BudgetExceededReport | null {
+  const dir = resolve(cwd, logDir);
+  if (!existsSync(dir)) return null;
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".jsonl") || name.endsWith(".usage.jsonl")) continue;
+    const text = readFileSync(join(dir, name), "utf-8");
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line) as {
+          event?: string;
+          data?: { budget?: unknown; reason?: unknown; totals?: unknown; budgetExceeded?: unknown };
+        };
+        if (entry.event === "budget-exceeded" && entry.data) {
+          return {
+            budget: String(entry.data.budget ?? "unknown"),
+            reason: String(entry.data.reason ?? "budget exceeded"),
+            ...(entry.data.totals && typeof entry.data.totals === "object"
+              ? { totals: entry.data.totals as Record<string, unknown> }
+              : {}),
+          };
+        }
+        if (entry.event === "end" && entry.data?.budgetExceeded && typeof entry.data.budgetExceeded === "object") {
+          const trip = entry.data.budgetExceeded as { budget?: unknown; reason?: unknown; totals?: unknown };
+          return {
+            budget: String(trip.budget ?? "unknown"),
+            reason: String(trip.reason ?? "budget exceeded"),
+            ...(trip.totals && typeof trip.totals === "object"
+              ? { totals: trip.totals as Record<string, unknown> }
+              : {}),
+          };
+        }
+      } catch {
+        // skip malformed lines
+      }
+    }
+  }
+  return null;
 }
 
 export async function runContained(args: string[], deps: RunDeps = {}): Promise<number> {
@@ -314,6 +361,8 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   if (session.stderr.trim()) error(session.stderr.trimEnd());
 
   const timedOut = session.code === 124;
+  const budgetReport = readBudgetExceededReport(worktree.path, config.runLog.dir);
+  const budgetHit = timedOut || budgetReport !== null;
   const dirty = worktreeIsDirty(worktree.path);
 
   if (dirty) {
@@ -321,7 +370,32 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     error(`handoff incomplete: uncommitted files are not on ${worktree.branch}`);
     error(`worktree left on disk: ${worktree.path}`);
     if (summary) error(summary);
+    if (budgetHit) {
+      if (budgetReport) {
+        error(`budget exceeded (${budgetReport.budget}): ${budgetReport.reason}`);
+      } else {
+        error(`wall-clock budget exceeded (${budget.maxWallClockMs}ms); Pi process killed`);
+      }
+      return RUN_EXIT.budgetExceeded;
+    }
     return RUN_EXIT.dirtyWorktree;
+  }
+
+  if (budgetHit) {
+    if (budgetReport) {
+      error(`budget exceeded (${budgetReport.budget}): ${budgetReport.reason}`);
+    } else {
+      error(`wall-clock budget exceeded (${budget.maxWallClockMs}ms); Pi process killed`);
+    }
+    const removedAfterBudget = removeCleanContainedWorktree(cwd, worktree.path);
+    if (!removedAfterBudget.ok) {
+      error(`failed to remove clean worktree: ${removedAfterBudget.error}`);
+      error(`worktree left on disk: ${worktree.path}`);
+      return RUN_EXIT.dirtyWorktree;
+    }
+    log(`removed worktree ${worktree.path}`);
+    log(`kept local branch ${worktree.branch} (pass --push-branch to push)`);
+    return RUN_EXIT.budgetExceeded;
   }
 
   if (pushBranch) {
@@ -347,10 +421,6 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   }
   log(`removed worktree ${worktree.path}`);
 
-  if (timedOut) {
-    error(`wall-clock budget exceeded (${budget.maxWallClockMs}ms); Pi process killed`);
-    return RUN_EXIT.budgetExceeded;
-  }
   if (session.code !== 0) {
     return RUN_EXIT.blocked;
   }

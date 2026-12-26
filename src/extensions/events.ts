@@ -7,6 +7,7 @@ export const HARNESS_EVENTS = {
   approval: "pi-harness:approval",
   check: "pi-harness:check",
   block: "pi-harness:block",
+  budget: "pi-harness:budget-exceeded",
 } as const;
 
 export interface ApprovalEvent {
@@ -24,8 +25,19 @@ export interface CheckEvent {
   success: boolean;
 }
 
+export interface BudgetExceededEvent {
+  budget: "maxCostUsd" | "maxTurns" | "maxWallClockMs" | "maxToolRetries";
+  reason: string;
+  totals: {
+    costUsd: number;
+    turns: number;
+    wallClockMs: number;
+    toolRetries: Record<string, number>;
+  };
+}
+
 export interface BlockEvent {
-  source: "protected-paths" | "secret-scan" | "ref-guard";
+  source: "protected-paths" | "secret-scan" | "ref-guard" | "budget-gate";
   /** The tool call that was blocked. */
   toolCallId: string;
   tool: string;

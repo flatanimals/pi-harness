@@ -160,6 +160,29 @@ describe("run-log extension", () => {
     expect(readEntries(repo)).toEqual([]);
   });
 
+  it("records the resolved budget at start and a budget-exceeded event", async () => {
+    const { emit, events } = setup(repo);
+    await emit("agent_start");
+    events.emit(HARNESS_EVENTS.budget, {
+      budget: "maxTurns",
+      reason: "turn budget exceeded (maxTurns=1, used=2)",
+      totals: { costUsd: 0.2, turns: 2, wallClockMs: 15, toolRetries: {} },
+    });
+    await emit("agent_settled", { aborted: true });
+
+    const entries = readEntries(repo);
+    expect(entries.map((e) => e.event)).toEqual(["start", "budget-exceeded", "end"]);
+    expect(entries[0]!.data["budget"]).toEqual(expect.any(Object));
+    expect(entries[1]!.data).toEqual(
+      expect.objectContaining({
+        budget: "maxTurns",
+        reason: expect.stringContaining("turn budget exceeded"),
+        totals: expect.objectContaining({ turns: 2 }),
+      })
+    );
+    expect(entries[2]!.data["budgetExceeded"]).toEqual(expect.objectContaining({ budget: "maxTurns" }));
+  });
+
   it("writes nothing when runLog is disabled", async () => {
     mkdirSync(join(repo, ".pi"), { recursive: true });
     writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ runLog: { enabled: false } }));

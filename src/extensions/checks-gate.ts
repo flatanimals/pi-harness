@@ -29,6 +29,7 @@ import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
 import { HARNESS_EVENTS, type CheckEvent } from "./events.js";
 import { onTaskStart } from "./lifecycle.js";
 import { rewriteLintCommand } from "../utils/strict-lint.js";
+import { isBudgetExceeded } from "./budget-gate.js";
 
 interface CheckResult {
   component: string;
@@ -52,6 +53,11 @@ export default function checksGate(pi: ExtensionAPI): void {
     const config = getEffectiveConfig(ctx);
 
     if (config.checks.runOn === "off") {
+      return;
+    }
+
+    // A budget trip ends the task; do not spend another checks retry.
+    if (isBudgetExceeded()) {
       return;
     }
 

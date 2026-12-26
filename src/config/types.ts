@@ -73,11 +73,13 @@ export interface ContainmentConfig {
   blockPublish?: boolean;
 }
 
-/** Launcher budget fields. Slice 2 adds in-session enforcement and maxToolRetries. */
+/** Hard budget caps. Interactive sessions may omit fields (unlimited). */
 export interface BudgetConfig {
   maxCostUsd?: number;
   maxTurns?: number;
   maxWallClockMs?: number;
+  /** Per-tool retry cap, distinct from checks.maxRetries. */
+  maxToolRetries?: number;
 }
 
 /** Slice 1 only reads pushBranch. Remaining handoff fields land in Slice 4. */
@@ -141,6 +143,7 @@ export interface HarnessConfigWithDefaults {
     maxCostUsd?: number;
     maxTurns?: number;
     maxWallClockMs?: number;
+    maxToolRetries?: number;
   };
   handoff: {
     pushBranch: boolean;

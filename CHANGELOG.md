@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inspection, opt-in `--push-branch`, and `pi-harness run prune`.
 - Headless `ref-guard` extension: blocks protected-ref pushes and branch switches,
   merge, and publish when `ctx.hasUI === false`. Interactive sessions are unaffected.
+- In-session `budget-gate`: enforces `budget.maxCostUsd`, `maxTurns`,
+  `maxWallClockMs`, and `maxToolRetries`. Observation hooks record usage;
+  the next `tool_call` is blocked and the run is aborted when a cap is hit.
+  Interactive sessions with omitted budgets stay unlimited. `pi-harness run`
+  honors CLI overrides and writes a `budget-exceeded` run-log event.
 
 ## [0.3.0] - 2026-12-19
 

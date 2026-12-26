@@ -11,6 +11,7 @@ import runLog from "./run-log.js";
 import secretScan from "./secret-scan.js";
 import usageMeter from "./usage-meter.js";
 import refGuard from "./ref-guard.js";
+import budgetGate, { registerBudgetSettleFence } from "./budget-gate.js";
 
 /**
  * Registration order matters: Pi runs tool_call handlers in order and stops
@@ -22,10 +23,21 @@ export default function piHarness(pi: ExtensionAPI): void {
   protectedPaths(pi);
   secretScan(pi);
   refGuard(pi);
+  budgetGate(pi);
   approvalGate(pi);
   checksGate(pi);
+  registerBudgetSettleFence(pi);
   runLog(pi);
   usageMeter(pi);
 }
 
-export { approvalGate, protectedPaths, checksGate, runLog, secretScan, usageMeter, refGuard };
+export {
+  approvalGate,
+  protectedPaths,
+  checksGate,
+  runLog,
+  secretScan,
+  usageMeter,
+  refGuard,
+  budgetGate,
+};

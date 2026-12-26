@@ -271,6 +271,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "Maximum wall-clock duration in milliseconds"
+        },
+        "maxToolRetries": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Per-tool retry cap after a failed execution. Distinct from checks.maxRetries."
         }
       },
       "additionalProperties": false
