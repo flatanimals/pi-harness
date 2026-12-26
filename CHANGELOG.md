@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Contained mode allows autonomous writes only in a verified `agent/<runId>`
   worktree with resolved budgets and no UI. Hard gates still apply. Untrusted
   projects reset `"contained"` to `"required"`.
+- Contained-run `handoff-gate`: after checks-gate, writes
+  `.pi/runs/<runId>.handoff.json` and `handoff` / `handoff-failed` run-log
+  events. Reuses checks-gate results when the tree is unchanged, optionally
+  runs the union of `handoff.evalTags` and `handoff.evalCaseIds` when
+  `requireEval` is true, keeps dirty worktrees on disk without auto-commit,
+  and pushes `agent/<runId>` only when handoff passes and push is opted in.
 
 ## [0.3.0] - 2026-12-19
 

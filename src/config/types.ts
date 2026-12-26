@@ -86,8 +86,14 @@ export interface BudgetConfig {
   maxToolRetries?: number;
 }
 
-/** Slice 1 only reads pushBranch. Remaining handoff fields land in Slice 4. */
+/** Contained-run handoff policy. `requireEval` stays off unless tags or case ids are set. */
 export interface HandoffConfig {
+  /** Default true. */
+  requireChecks?: boolean;
+  /** Default false. When true, `evalTags` and/or `evalCaseIds` are required. */
+  requireEval?: boolean;
+  evalCaseIds?: string[];
+  evalTags?: string[];
   pushBranch?: boolean;
 }
 
@@ -151,6 +157,10 @@ export interface HarnessConfigWithDefaults {
     maxToolRetries?: number;
   };
   handoff: {
+    requireChecks: boolean;
+    requireEval: boolean;
+    evalCaseIds: string[];
+    evalTags: string[];
     pushBranch: boolean;
   };
 }

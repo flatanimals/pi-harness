@@ -21,7 +21,7 @@ pi-harness provides a reusable foundation for running Pi in production codebases
 - **Run logging**: Audit trail of agent runs, decisions, and outcomes
 - **Usage meter**: Token/cost accounting with JSONL, summary, OTLP and Prometheus sinks
 - **Eval suite**: `pi-harness eval` runs tracked cases in isolated git worktrees with weighted offline rubrics, optional advisory LLM judge, `eval capture --run`, and multi-model / parallel worktree benchmarking (mock runner for offline CI)
-- **Contained run**: `pi-harness run` starts a headless Pi session in a named `agent/<runId>` worktree, applies default cost/turn/wall-clock caps, enforces those caps in-session, and fences protected refs, merge, and publish
+- **Contained run**: `pi-harness run` starts a headless Pi session in a named `agent/<runId>` worktree, applies default cost/turn/wall-clock caps, enforces those caps in-session, fences protected refs, merge, and publish, and writes a structured handoff report before the branch is treated as ready
 - **Generic prompts**: /plan, /build, /verify, /review, /ship
 - **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff, secret-hygiene
 
@@ -318,6 +318,25 @@ call and aborts when a cap is exceeded. After a trip, checks-gate does not
 start another retry loop. Run-log writes the resolved budget at start and a
 `budget-exceeded` event with the cap that tripped and the final totals.
 
+### handoff
+
+Contained-run handoff policy. `requireChecks` defaults to true. `requireEval`
+defaults to false; when it is true, set `evalTags` and/or `evalCaseIds` (union).
+Push of `agent/<runId>` stays local-only unless `--push-branch` or
+`handoff.pushBranch` is set, and only after the handoff passes.
+
+```json
+{
+  "handoff": {
+    "requireChecks": true,
+    "requireEval": false,
+    "evalTags": ["smoke"],
+    "evalCaseIds": ["mock-pass-write"],
+    "pushBranch": false
+  }
+}
+```
+
 ### runLog
 
 Audit logging for agent runs.
@@ -426,8 +445,14 @@ The pre-commit hook prefers `node_modules/.bin/pi-harness`, then a PATH `pi-harn
 `pi-harness run` creates a linked worktree on `agent/<runId>`, stamps containment
 metadata, and spawns headless Pi inside that worktree. A clean exit removes the
 worktree directory and keeps the local branch. A dirty exit leaves the worktree
-on disk, prints `git status`, and marks the handoff incomplete. Push is local-only
-unless `--push-branch` is passed or `handoff.pushBranch` is true.
+on disk, prints `git status`, prints `pi-harness run prune`, and marks the
+handoff incomplete. Uncommitted files are never auto-committed. After the
+session, the launcher writes `.pi/runs/<runId>.handoff.json` with branch,
+worktree path, changed files, check results, optional eval results, budget
+snapshot, and commit/diff summary. Checks-gate results are reused when the
+working tree has not changed since the last pass. Push is local-only unless
+`--push-branch` is passed or `handoff.pushBranch` is true, and only when the
+handoff status is `ready`.
 
 ```bash
 pi-harness run --prompt "implement the change"
@@ -439,7 +464,8 @@ pi-harness run prune
 The launcher stamps the resolved budget into the Pi environment. The in-session
 budget gate enforces those values and exits through run-log when a cap is hit.
 The launcher wall-clock process kill remains the backstop if a tool hangs.
-Exit code `11` means a budget was exceeded.
+Exit codes: `0` clean handoff, `10` containment blocked, `11` budget exceeded,
+`12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error.
 
 Headless sessions (`hasUI === false`) also load `ref-guard`, which blocks pushes
 and switches targeting `containment.protectedRefs` (default `main`, `master`,
@@ -542,6 +568,8 @@ pi-harness ignores these settings there and uses the defaults instead:
 | `components[].test` / `lint` / `typecheck` / `eval` | run via `sh -c`, and skip approval |
 | `runLog.dir`, `usage.prometheusTextfile` | could write files to arbitrary paths |
 | `usage.otel` | could send usage data to an arbitrary endpoint |
+| `refGuard.enabled: false` | could turn off the headless ref / merge / publish fence |
+| `handoff.requireChecks: false`, `handoff.pushBranch: true` | could skip required checks or push without an explicit trusted opt-in |
 
 Additive settings (`protectedPaths`, component `paths`, `checks`,
 `runLog.enabled`, other `usage` options) still apply. You get one warning per

@@ -63,4 +63,15 @@ describe("applySecureHarnessOverrides", () => {
       expect.arrayContaining(["main", "master", "release/*"])
     );
   });
+
+  it("forces handoff checks on and branch push off", () => {
+    const out = applySecureHarnessOverrides(
+      {},
+      { handoff: { requireChecks: false, pushBranch: true, requireEval: true, evalTags: ["smoke"] } }
+    );
+    expect(out.handoff?.requireChecks).toBe(true);
+    expect(out.handoff?.pushBranch).toBe(false);
+    expect(out.handoff?.requireEval).toBe(true);
+    expect(out.handoff?.evalTags).toEqual(["smoke"]);
+  });
 });

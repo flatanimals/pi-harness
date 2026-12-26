@@ -31,6 +31,8 @@ function weakened(): HarnessConfigWithDefaults {
   c.containment.blockMerge = false;
   c.containment.blockPublish = false;
   c.containment.protectedRefs = ["agent-only"];
+  c.handoff.requireChecks = false;
+  c.handoff.pushBranch = true;
   return c;
 }
 
@@ -52,6 +54,8 @@ describe("restrictUntrustedConfig", () => {
     expect(config.containment.protectedRefs).toEqual(
       expect.arrayContaining(["main", "master", "release/*", "agent-only"])
     );
+    expect(config.handoff.requireChecks).toBe(true);
+    expect(config.handoff.pushBranch).toBe(false);
   });
 
   it("strips check commands but keeps component paths", () => {
@@ -72,6 +76,8 @@ describe("restrictUntrustedConfig", () => {
       "refGuard.enabled",
       "containment.blockMerge",
       "containment.blockPublish",
+      "handoff.requireChecks",
+      "handoff.pushBranch",
       "containment.protectedRefs",
       "components[].test/lint/typecheck/eval",
       "runLog.dir",

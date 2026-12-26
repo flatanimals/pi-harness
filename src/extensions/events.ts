@@ -10,6 +10,8 @@ export const HARNESS_EVENTS = {
   block: "pi-harness:block",
   budget: "pi-harness:budget-exceeded",
   containment: "pi-harness:containment-blocked",
+  handoff: "pi-harness:handoff",
+  handoffFailed: "pi-harness:handoff-failed",
 } as const;
 
 export interface ApprovalEvent {
@@ -52,8 +54,19 @@ export interface BudgetExceededEvent {
   };
 }
 
+export interface HandoffEvent {
+  status: "blocked-at-handoff" | "budget-exceeded" | "ready" | "dirty-worktree";
+  passed: boolean;
+  branch: string;
+  reason?: string;
+  checksReused: boolean;
+  checksFailed: Array<{ component: string; checkType: string; success: boolean }>;
+  evalsFailed: Array<{ id: string; passed: boolean; error?: string }>;
+  budgetRemaining: { cost?: number; turns?: number; wallClock?: number };
+}
+
 export interface BlockEvent {
-  source: "protected-paths" | "secret-scan" | "ref-guard" | "budget-gate";
+  source: "protected-paths" | "secret-scan" | "ref-guard" | "budget-gate" | "handoff-gate";
   /** The tool call that was blocked. */
   toolCallId: string;
   tool: string;

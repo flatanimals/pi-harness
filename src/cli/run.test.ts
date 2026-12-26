@@ -170,7 +170,132 @@ describe("pi-harness run", () => {
     expect(errors.some((l) => l.includes("handoff incomplete"))).toBe(true);
     expect(errors.some((l) => l.includes(worktreePath))).toBe(true);
     expect(errors.some((l) => l.includes("uncommitted.txt"))).toBe(true);
+    expect(errors.some((l) => l.includes("pi-harness run prune"))).toBe(true);
     expect(git(root, "log", "-1", "--pretty=%s", "agent/testrunid").trim()).toBe("init");
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      status: string;
+      worktreePath: string;
+    };
+    expect(artifact.status).toBe("dirty-worktree");
+    expect(artifact.worktreePath).toBe(worktreePath);
+  });
+
+  it("writes a ready handoff artifact and exits 0 on a clean pass", async () => {
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async (session) => {
+        writeFileSync(join(session.cwd, "done.txt"), "ok\n");
+        git(session.cwd, "add", "done.txt");
+        git(session.cwd, "commit", "-m", "work");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.success);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      status: string;
+      passed: boolean;
+      branch: string;
+      changedFiles: string[];
+      checksRan: unknown[];
+      evalsRan: unknown[];
+      budgetRemaining: unknown;
+      commitSummary: string;
+      diffSummary: string;
+    };
+    expect(artifact.status).toBe("ready");
+    expect(artifact.passed).toBe(true);
+    expect(artifact.branch).toBe("agent/testrunid");
+    expect(artifact.changedFiles).toContain("done.txt");
+    expect(artifact.checksRan).toEqual([]);
+    expect(artifact.evalsRan).toEqual([]);
+    expect(artifact.budgetRemaining).toEqual(expect.any(Object));
+    expect(artifact.commitSummary).toContain("work");
+    expect(artifact.diffSummary.length).toBeGreaterThan(0);
+  });
+
+  it("fails handoff when required checks fail and does not push", async () => {
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({
+        components: [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }],
+      })
+    );
+    clearConfigCache();
+    const remote = mkdtempSync(join(tmpdir(), "pi-run-remote-fail-"));
+    git(remote, "init", "--bare");
+    git(root, "remote", "add", "origin", remote);
+
+    const code = await runContained(["--prompt", "hello", "--push-branch"], {
+      ...io(),
+      runPi: async (session) => {
+        mkdirSync(join(session.cwd, "src"), { recursive: true });
+        writeFileSync(join(session.cwd, "src", "a.ts"), "x\n");
+        git(session.cwd, "add", "src/a.ts");
+        git(session.cwd, "commit", "-m", "change");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.checksFailed);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      status: string;
+      checksFailed: unknown[];
+    };
+    expect(artifact.status).toBe("blocked-at-handoff");
+    expect(artifact.checksFailed.length).toBeGreaterThan(0);
+    const remoteBranches = spawnSync("git", ["branch", "--list"], { cwd: remote, encoding: "utf-8" });
+    expect(remoteBranches.stdout).not.toContain("agent/testrunid");
+    rmSync(remote, { recursive: true, force: true });
+  });
+
+  it("rejects requireEval without evalTags or evalCaseIds", async () => {
+    writeFileSync(join(root, ".pi", "harness.json"), JSON.stringify({ handoff: { requireEval: true } }));
+    clearConfigCache();
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+    });
+    expect(code).toBe(RUN_EXIT.setupError);
+    expect(errors.some((l) => l.includes("evalTags") && l.includes("evalCaseIds"))).toBe(true);
+  });
+
+  it("fails setup for unknown handoff evalCaseIds", async () => {
+    mkdirSync(join(root, "evals", "cases"), { recursive: true });
+    writeFileSync(
+      join(root, ".pi", "evals.json"),
+      JSON.stringify({ casesDir: "evals/cases", defaultRunner: "mock" })
+    );
+    writeFileSync(
+      join(root, "evals", "cases", "known.json"),
+      JSON.stringify({
+        id: "known",
+        prompt: "x",
+        tags: ["smoke"],
+        runner: "mock",
+        actions: [],
+        graders: [{ type: "command", command: "true" }],
+      })
+    );
+    git(root, "add", ".pi/evals.json", "evals/cases/known.json");
+    git(root, "commit", "-m", "evals");
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({ handoff: { requireEval: true, evalCaseIds: ["missing"] } })
+    );
+    clearConfigCache();
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+    });
+    expect(code).toBe(RUN_EXIT.setupError);
+    expect(errors.some((l) => l.includes("Unknown eval case id"))).toBe(true);
+  });
+
+  it("returns runnerError when the Pi session fails after a ready handoff", async () => {
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async () => ({ stdout: "", stderr: "boom", code: 1 }),
+    });
+    expect(code).toBe(RUN_EXIT.runnerError);
   });
 
   it("does not push by default and pushes only agent/<runId> with --push-branch", async () => {
@@ -196,6 +321,20 @@ describe("pi-harness run", () => {
     expect(after.stdout).toContain("agent/pushrun");
     expect(after.stdout).not.toContain("main");
     expect(after.stdout).not.toContain("master");
+
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({ handoff: { pushBranch: true } })
+    );
+    clearConfigCache();
+    const viaConfig = await runContained(["--prompt", "hello"], {
+      ...io(),
+      generateRunId: () => "cfgpush",
+      runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+    });
+    expect(viaConfig).toBe(RUN_EXIT.success);
+    const configPush = spawnSync("git", ["branch", "--list"], { cwd: remote, encoding: "utf-8" });
+    expect(configPush.stdout).toContain("agent/cfgpush");
 
     rmSync(remote, { recursive: true, force: true });
   });

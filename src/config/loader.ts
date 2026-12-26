@@ -63,6 +63,10 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
   },
   budget: {},
   handoff: {
+    requireChecks: true,
+    requireEval: false,
+    evalCaseIds: [],
+    evalTags: [],
     pushBranch: false,
   },
 };
@@ -237,6 +241,10 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
     },
     budget,
     handoff: {
+      requireChecks: userConfig.handoff?.requireChecks ?? DEFAULT_CONFIG.handoff.requireChecks,
+      requireEval: userConfig.handoff?.requireEval ?? DEFAULT_CONFIG.handoff.requireEval,
+      evalCaseIds: userConfig.handoff?.evalCaseIds ?? [...DEFAULT_CONFIG.handoff.evalCaseIds],
+      evalTags: userConfig.handoff?.evalTags ?? [...DEFAULT_CONFIG.handoff.evalTags],
       pushBranch: userConfig.handoff?.pushBranch ?? DEFAULT_CONFIG.handoff.pushBranch,
     },
   };

@@ -17,6 +17,7 @@
  * - Check results (from checks-gate, including optional eval)
  * - A "budget-exceeded" event when a hard budget trips
  * - A "containment-blocked" event when contained mode fails closed
+ * - A "handoff" or "handoff-failed" event when the contained handoff gate runs
  * - Outcome (aborted or not)
  *
  * Other extensions report through pi.events (see events.ts), so there is no
@@ -38,6 +39,7 @@ import {
   type BudgetExceededEvent,
   type CheckEvent,
   type ContainmentBlockedEvent,
+  type HandoffEvent,
 } from "./events.js";
 import { getBudgetSnapshot } from "./budget-gate.js";
 import { modelProviderFromMessage } from "../usage/attribution.js";
@@ -52,7 +54,7 @@ interface RunLogEntry {
   timestamp: string;
   runId: string;
   sessionId: string;
-  event: "start" | "end" | "budget-exceeded" | "containment-blocked";
+  event: "start" | "end" | "budget-exceeded" | "containment-blocked" | "handoff" | "handoff-failed";
   data: Record<string, unknown>;
 }
 
@@ -70,6 +72,7 @@ interface RunState {
   checkResults: Array<Timestamped<CheckEvent>>;
   budgetExceeded?: Timestamped<BudgetExceededEvent>;
   containmentBlocked?: Timestamped<ContainmentBlockedEvent>;
+  handoff?: Timestamped<HandoffEvent>;
 }
 
 export default function runLog(pi: ExtensionAPI): void {
@@ -108,6 +111,30 @@ export default function runLog(pi: ExtensionAPI): void {
       },
     });
   });
+  const recordHandoff = (event: "handoff" | "handoff-failed") => (data: unknown) => {
+    if (!run) return;
+    const payload = data as HandoffEvent;
+    run.handoff = { ...payload, timestamp: new Date().toISOString() };
+    if (!lastLogEnabled) return;
+    writeLogEntry(lastCwd, lastLogDir, {
+      timestamp: run.handoff.timestamp,
+      runId: run.runId,
+      sessionId: run.sessionId,
+      event,
+      data: {
+        status: payload.status,
+        passed: payload.passed,
+        branch: payload.branch,
+        reason: payload.reason ?? null,
+        checksReused: payload.checksReused,
+        checksFailed: payload.checksFailed,
+        evalsFailed: payload.evalsFailed,
+        budgetRemaining: payload.budgetRemaining,
+      },
+    });
+  };
+  pi.events.on(HARNESS_EVENTS.handoff, recordHandoff("handoff"));
+  pi.events.on(HARNESS_EVENTS.handoffFailed, recordHandoff("handoff-failed"));
   pi.events.on(HARNESS_EVENTS.budget, (data) => {
     if (!run) return;
     const payload = data as BudgetExceededEvent;
@@ -214,6 +241,9 @@ export default function runLog(pi: ExtensionAPI): void {
     }
     if (finished.containmentBlocked !== undefined) {
       endData["containmentBlocked"] = finished.containmentBlocked;
+    }
+    if (finished.handoff !== undefined) {
+      endData["handoff"] = finished.handoff;
     }
     if (finished.model !== undefined) endData["model"] = finished.model;
     if (finished.provider !== undefined) endData["provider"] = finished.provider;

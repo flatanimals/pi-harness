@@ -102,6 +102,10 @@ describe("config loader", () => {
         expect(result.config.containment.protectedRefs).toEqual(["main", "master", "release/*"]);
         expect(result.config.containment.allowedCommands).toEqual([]);
         expect(result.config.handoff.pushBranch).toBe(false);
+        expect(result.config.handoff.requireChecks).toBe(true);
+        expect(result.config.handoff.requireEval).toBe(false);
+        expect(result.config.handoff.evalCaseIds).toEqual([]);
+        expect(result.config.handoff.evalTags).toEqual([]);
         expect(result.config.budget).toEqual({});
       }
     });

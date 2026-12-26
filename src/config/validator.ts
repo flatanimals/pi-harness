@@ -45,11 +45,26 @@ export function validateConfig(data: unknown): ValidationResult {
   const valid = validate(data);
 
   if (valid) {
-    const errors = checkDuplicateComponentNames(data as Record<string, unknown>);
+    const errors = [
+      ...checkDuplicateComponentNames(data as Record<string, unknown>),
+      ...checkHandoffEvalSelection(data as Record<string, unknown>),
+    ];
     return { valid: errors.length === 0, errors };
   }
 
-  const errors: ValidationError[] = (validate.errors ?? []).map((err: ErrorObject) => {
+  const handoffErrors = checkHandoffEvalSelection(data as Record<string, unknown>);
+  const schemaErrors = isRequireEvalSchemaFailure(validate.errors)
+    ? (validate.errors ?? []).filter((err) => {
+        const path = err.instancePath ?? "";
+        return path !== "/handoff" && !path.startsWith("/handoff/");
+      })
+    : (validate.errors ?? []);
+
+  if (schemaErrors.length === 0 && handoffErrors.length > 0) {
+    return { valid: false, errors: handoffErrors };
+  }
+
+  const errors: ValidationError[] = schemaErrors.map((err: ErrorObject) => {
     const path = err.instancePath ? err.instancePath.slice(1).replace(/\//g, ".") : "";
     let message = err.message ?? "Invalid value";
 
@@ -72,7 +87,38 @@ export function validateConfig(data: unknown): ValidationResult {
     return { path: path || err.params.missingProperty || "", message };
   });
 
-  return { valid: false, errors };
+  return { valid: false, errors: [...errors, ...handoffErrors] };
+}
+
+function isRequireEvalSchemaFailure(errors: ErrorObject[] | null | undefined): boolean {
+  return (errors ?? []).some((err) => {
+    const path = err.instancePath ?? "";
+    return path === "/handoff" || path.startsWith("/handoff/");
+  });
+}
+
+/** `requireEval: true` needs at least one tag or case id. Empty arrays do not count. */
+export function checkHandoffEvalSelection(config: Record<string, unknown>): ValidationError[] {
+  const handoff = config["handoff"];
+  if (typeof handoff !== "object" || handoff === null || Array.isArray(handoff)) return [];
+  const record = handoff as Record<string, unknown>;
+  if (record["requireEval"] !== true) return [];
+
+  const tags = Array.isArray(record["evalTags"])
+    ? record["evalTags"].filter((t) => typeof t === "string" && t.length > 0)
+    : [];
+  const ids = Array.isArray(record["evalCaseIds"])
+    ? record["evalCaseIds"].filter((t) => typeof t === "string" && t.length > 0)
+    : [];
+  if (tags.length > 0 || ids.length > 0) return [];
+
+  return [
+    {
+      path: "handoff.requireEval",
+      message:
+        "handoff.requireEval is true but neither handoff.evalTags nor handoff.evalCaseIds is set",
+    },
+  ];
 }
 
 function checkDuplicateComponentNames(config: Record<string, unknown>): ValidationError[] {

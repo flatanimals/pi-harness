@@ -60,7 +60,7 @@ describe("validateConfig", () => {
         blockPublish: true,
       },
       budget: { maxCostUsd: 5, maxTurns: 50, maxWallClockMs: 1800000, maxToolRetries: 2 },
-      handoff: { pushBranch: false },
+      handoff: { requireChecks: true, requireEval: false, pushBranch: false },
     });
     expect(result.valid).toBe(true);
     expect(result.errors).toHaveLength(0);
@@ -229,6 +229,30 @@ describe("validateConfig", () => {
 
     it("rejects unknown keys under budget", () => {
       expect(validateConfig({ budget: { maxRetries: 2 } }).valid).toBe(false);
+    });
+  });
+
+  describe("handoff validation", () => {
+    it("accepts requireEval with evalTags or evalCaseIds", () => {
+      expect(validateConfig({ handoff: { requireEval: true, evalTags: ["smoke"] } }).valid).toBe(true);
+      expect(validateConfig({ handoff: { requireEval: true, evalCaseIds: ["case-a"] } }).valid).toBe(true);
+      expect(
+        validateConfig({ handoff: { requireEval: true, evalTags: ["smoke"], evalCaseIds: ["case-a"] } }).valid
+      ).toBe(true);
+    });
+
+    it("rejects requireEval without evalTags or evalCaseIds", () => {
+      const result = validateConfig({ handoff: { requireEval: true } });
+      expect(result.valid).toBe(false);
+      expect(result.errors.some((e) => e.message.includes("evalTags") && e.message.includes("evalCaseIds"))).toBe(
+        true
+      );
+    });
+
+    it("rejects requireEval with empty evalTags and evalCaseIds", () => {
+      const result = validateConfig({ handoff: { requireEval: true, evalTags: [], evalCaseIds: [] } });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]?.message).toContain("handoff.requireEval is true");
     });
   });
 
