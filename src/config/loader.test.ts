@@ -250,6 +250,13 @@ describe("config loader", () => {
       expect(getConfig(testDir).approval.exemptPaths).toContain("docs/plans/**");
     });
 
+    it("rejects planDir values that would exempt the repository root", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(join(testDir, ".pi", "harness.json"), JSON.stringify({ planDir: "." }));
+      const result = loadConfig(testDir);
+      expect(result.success).toBe(false);
+    });
+
     it("normalizes a trailing slash on planDir", () => {
       mkdirSync(join(testDir, ".pi"));
       writeFileSync(join(testDir, ".pi", "harness.json"), JSON.stringify({ planDir: "plans/" }));

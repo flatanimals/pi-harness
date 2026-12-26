@@ -24,6 +24,7 @@ import { spawnSync } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { getEffectiveConfig } from "./effective-config.js";
+import { isSafePlanDir, normalizePlanDir } from "../config/validator.js";
 import { getComponentsWithChecks, matchGlob } from "../utils/component-matcher.js";
 import type { Component, HarnessConfigWithDefaults } from "../config/types.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
@@ -213,8 +214,10 @@ function hashFile(path: string): string {
 }
 
 function isInPlanDir(file: string, planDir: string): boolean {
+  if (!isSafePlanDir(planDir)) return false;
   const normalizedFile = file.startsWith("./") ? file.slice(2) : file;
-  const normalizedPlanDir = planDir.startsWith("./") ? planDir.slice(2) : planDir;
+  const normalizedPlanDir = normalizePlanDir(planDir);
+  if (!normalizedPlanDir) return false;
 
   if (matchGlob(normalizedFile, `${normalizedPlanDir}/**`)) {
     return true;

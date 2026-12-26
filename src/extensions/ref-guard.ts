@@ -19,6 +19,7 @@ import {
   analyzeRefUpdates,
   collectGitInvocations,
   gitInvocationHasTargetOverride,
+  isOpaqueBranchSwitchTarget,
   refMatchesProtected,
   resolveGitInvocationRepo,
 } from "../secret-scan/git-ops.js";
@@ -56,10 +57,18 @@ function pushEnabled(configPush: boolean): boolean {
   return configPush;
 }
 
+function isGhApiMerge(args: string[]): boolean {
+  if (args[0] !== "api") return false;
+  const joined = args.join(" ");
+  if (/\bmergePullRequest\b/.test(joined)) return true;
+  return args.some((arg) => /(?:^|\/)pulls\/[^/\s]+\/merge(?:\/|$|\?)/.test(arg));
+}
+
 function isMergeCommand(name: string, args: string[]): boolean {
   if (name === "gh") {
     if (args[0] === "pr" && args[1] === "merge") return true;
     if (args[0] === "merge") return true;
+    if (isGhApiMerge(args)) return true;
   }
   if (name === "glab" && args[0] === "mr" && args[1] === "merge") return true;
   return false;
@@ -135,6 +144,10 @@ export function evaluateRefGuardCommand(
       return { block: true, reason: `ref-guard blocked merge command: ${command}` };
     }
 
+    if (options.blockMerge && inv.sub === "pull") {
+      return { block: true, reason: `ref-guard blocked git pull: ${command}` };
+    }
+
     if (inv.sub === "checkout" || inv.sub === "switch") {
       const parsed = analyzeCheckoutOrSwitch(inv.sub, inv.rest);
       if (parsed.kind === "file-restore") continue;
@@ -148,6 +161,12 @@ export function evaluateRefGuardCommand(
         continue;
       }
       if (parsed.kind === "switch" && parsed.target) {
+        if (isOpaqueBranchSwitchTarget(parsed.target) && options.protectedRefs.length > 0) {
+          return {
+            block: true,
+            reason: `ref-guard blocked switching to unresolvable ref "${parsed.target}"`,
+          };
+        }
         if (refMatchesProtected(parsed.target, options.protectedRefs)) {
           return {
             block: true,
@@ -163,11 +182,33 @@ export function evaluateRefGuardCommand(
       if (parsed.pushesAllBranches) {
         return { block: true, reason: "ref-guard blocked git push --all/--mirror (includes protected refs)" };
       }
+
+      let pushBranch = branch;
+      if (parsed.usesCurrentBranch || parsed.targets.includes("HEAD") || gitInvocationHasTargetOverride(inv.targeting)) {
+        const resolved = resolveGitInvocationRepo(options.cwd, inv.targeting);
+        if (!resolved) {
+          if (gitInvocationHasTargetOverride(inv.targeting) || options.branch === undefined) {
+            return {
+              block: true,
+              reason: "ref-guard blocked git push (could not verify target repository HEAD)",
+            };
+          }
+        } else if (gitInvocationHasTargetOverride(inv.targeting) || options.branch === undefined) {
+          pushBranch = resolved.branch;
+          if (parsed.usesCurrentBranch && !pushBranch) {
+            return {
+              block: true,
+              reason: "ref-guard blocked git push (could not verify target repository HEAD)",
+            };
+          }
+        }
+      }
+
       const targets = parsed.usesCurrentBranch
-        ? branch
-          ? [branch]
+        ? pushBranch
+          ? [pushBranch]
           : []
-        : parsed.targets.map((t) => (t === "HEAD" && branch ? branch : t));
+        : parsed.targets.map((t) => (t === "HEAD" && pushBranch ? pushBranch : t));
 
       for (const target of targets) {
         if (refMatchesProtected(target, options.protectedRefs)) {

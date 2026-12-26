@@ -65,6 +65,17 @@ export function restrictUntrustedConfig(
     config.handoff.pushBranch,
     defaults.handoff.pushBranch
   );
+  // Untrusted repos cannot raise or disable budgets, or run eval graders
+  out.budget = structuredClone(defaults.budget);
+  if (!same(config.budget.maxCostUsd, defaults.budget.maxCostUsd)) ignored.push("budget.maxCostUsd");
+  if (!same(config.budget.maxTurns, defaults.budget.maxTurns)) ignored.push("budget.maxTurns");
+  if (!same(config.budget.maxWallClockMs, defaults.budget.maxWallClockMs)) ignored.push("budget.maxWallClockMs");
+  if (!same(config.budget.maxToolRetries, defaults.budget.maxToolRetries)) ignored.push("budget.maxToolRetries");
+  out.handoff.requireEval = reset(
+    "handoff.requireEval",
+    config.handoff.requireEval,
+    false
+  );
 
   // Protected refs may grow, never shrink below the defaults
   const protectedRefs = [...new Set([...defaults.containment.protectedRefs, ...config.containment.protectedRefs])];

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -152,6 +152,67 @@ describe("secret-scan extension", () => {
         const { call } = setup(repo);
 
         expect(await call("bash", { command: "git commit -m 'add a'" })).toBeUndefined();
+      });
+    });
+
+    describe("git commit scans the repository the invocation targets", () => {
+      let repoB: string;
+
+      const initRepo = (dir: string) => {
+        git(dir, "init", "-q");
+        git(dir, "config", "user.email", "t@example.com");
+        git(dir, "config", "user.name", "t");
+        writeFileSync(join(dir, "README.md"), "clean\n");
+        git(dir, "add", "README.md");
+        git(dir, "commit", "-m", "init");
+      };
+
+      beforeEach(() => {
+        initRepo(repo);
+        repoB = realpathSync(mkdtempSync(join(tmpdir(), "secret-scan-b-")));
+        initRepo(repoB);
+      });
+
+      afterEach(() => {
+        rmSync(repoB, { recursive: true, force: true });
+      });
+
+      it("blocks git -C repoB commit when repoB has a staged secret and cwd is clean", async () => {
+        writeFileSync(join(repoB, "creds.ts"), `const k = "${AWS_KEY}";\n`);
+        git(repoB, "add", "creds.ts");
+        const { call } = setup(repo);
+
+        const result = await call("bash", { command: `git -C ${repoB} commit -m "x"` });
+        expect(result?.block).toBe(true);
+        expect(result?.reason).toContain("creds.ts");
+        expect(result?.reason).not.toContain(AWS_KEY);
+      });
+
+      it("blocks git --git-dir/--work-tree commit when the target repo has a staged secret", async () => {
+        writeFileSync(join(repoB, "creds.ts"), `const k = "${AWS_KEY}";\n`);
+        git(repoB, "add", "creds.ts");
+        const { call } = setup(repo);
+
+        const result = await call("bash", {
+          command: `git --git-dir=${repoB}/.git --work-tree=${repoB} commit -m "x"`,
+        });
+        expect(result?.block).toBe(true);
+        expect(result?.reason).toContain("creds.ts");
+      });
+
+      it("allows a clean git -C repoB commit while cwd stays clean", async () => {
+        writeFileSync(join(repoB, "a.ts"), "export const a = 1;\n");
+        git(repoB, "add", "a.ts");
+        const { call } = setup(repo);
+
+        expect(await call("bash", { command: `git -C ${repoB} commit -m "x"` })).toBeUndefined();
+      });
+
+      it("fails closed when the commit target repository cannot be resolved", async () => {
+        const { call } = setup(repo);
+        const result = await call("bash", { command: "git -C /no/such/secret-scan-repo commit -m x" });
+        expect(result?.block).toBe(true);
+        expect(result?.reason).toMatch(/could not resolve|Refusing to proceed/);
       });
     });
   });

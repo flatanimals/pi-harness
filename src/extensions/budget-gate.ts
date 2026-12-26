@@ -155,7 +155,7 @@ function evaluateLimits(pi: ExtensionAPI, ctx: ExtensionContext): void {
   if (state.exceeded) return;
   const { resolved } = state;
 
-  if (resolved.maxCostUsd !== undefined && state.costUsd > resolved.maxCostUsd) {
+  if (resolved.maxCostUsd !== undefined && state.costUsd >= resolved.maxCostUsd) {
     trip(
       "maxCostUsd",
       `cost budget exceeded (maxCostUsd=${resolved.maxCostUsd}, used=${state.costUsd})`,
@@ -232,6 +232,20 @@ export default function budgetGate(pi: ExtensionAPI): void {
   });
 
   pi.on("turn_start", async (_event, ctx) => {
+    if (
+      !state.exceeded &&
+      state.resolved.maxTurns !== undefined &&
+      state.turns >= state.resolved.maxTurns
+    ) {
+      trip(
+        "maxTurns",
+        `turn budget exceeded (maxTurns=${state.resolved.maxTurns}, used=${state.turns})`,
+        pi,
+        ctx
+      );
+      abortIfExceeded(ctx);
+      return;
+    }
     state.turns += 1;
     evaluateLimits(pi, ctx);
     abortIfExceeded(ctx);

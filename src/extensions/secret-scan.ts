@@ -21,6 +21,8 @@ import { getEffectiveConfig } from "./effective-config.js";
 import type { HarnessConfigWithDefaults } from "../config/types.js";
 import {
   analyzeGitOps,
+  collectGitInvocations,
+  resolveGitInvocationRepo,
   scanContent,
   scanDiff,
   getStagedDiff,
@@ -124,20 +126,53 @@ async function evaluate(event: ToolCallEvent, ctx: ExtensionContext): Promise<To
     let context = "commit";
 
     try {
-      if (shouldScanCommit) {
-        const diff = getStagedDiff(ctx.cwd);
-        if (diff.trim()) {
-          const result = await scanDiff(diff, mode, opts);
-          findings = result.findings;
-          context = "commit (staged diff)";
-        }
+      const invocations = collectGitInvocations(command).filter(
+        (inv) => (inv.sub === "commit" && shouldScanCommit) || (inv.sub === "push" && shouldScanPush)
+      );
+      if (invocations.length === 0) {
+        return {
+          block: true,
+          reason: redactSecrets(
+            "secret-scan could not identify the git commit/push invocation to scan. Refusing to proceed."
+          ),
+        };
       }
-      if (shouldScanPush && findings.length === 0) {
-        const diff = getUnpushedDiff(ctx.cwd);
-        if (diff.trim()) {
-          const result = await scanDiff(diff, mode, opts);
-          findings = result.findings;
-          context = "push (unpushed commits)";
+
+      for (const inv of invocations) {
+        const resolved = resolveGitInvocationRepo(ctx.cwd, inv.targeting);
+        if (!resolved) {
+          return {
+            block: true,
+            reason: redactSecrets(
+              `secret-scan could not resolve the repository targeted by git ${inv.sub}. Refusing to proceed.`
+            ),
+          };
+        }
+        const target = {
+          cwd: resolved.workTree,
+          gitDir: resolved.gitDir,
+          workTree: resolved.workTree,
+        };
+        if (inv.sub === "commit") {
+          const diff = getStagedDiff(target);
+          if (diff.trim()) {
+            const result = await scanDiff(diff, mode, opts);
+            if (result.findings.length > 0) {
+              findings = result.findings;
+              context = "commit (staged diff)";
+              break;
+            }
+          }
+        } else {
+          const diff = getUnpushedDiff(target);
+          if (diff.trim()) {
+            const result = await scanDiff(diff, mode, opts);
+            if (result.findings.length > 0) {
+              findings = result.findings;
+              context = "push (unpushed commits)";
+              break;
+            }
+          }
         }
       }
     } catch (err) {

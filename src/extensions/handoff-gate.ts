@@ -17,7 +17,7 @@ import { getBudgetSnapshot, isBudgetExceeded } from "./budget-gate.js";
 import { checksRequestedContinue } from "./checks-gate.js";
 import { HARNESS_EVENTS, type ApprovalEvent, type BlockEvent, type HandoffEvent } from "./events.js";
 import { collectGitInvocations } from "../secret-scan/git-ops.js";
-import { currentGitBranch, isLinkedGitWorktree } from "../run/containment.js";
+import { currentGitBranch, evaluateContainmentActivation } from "../run/containment.js";
 import {
   checksFingerprintMatches,
   evaluateHandoff,
@@ -41,10 +41,7 @@ export function resetHandoffState(): void {
 }
 
 function isContainedSession(cwd: string, hasUI: boolean): boolean {
-  if (hasUI) return false;
-  if (process.env.PI_HARNESS_CONTAINED === "1") return true;
-  const branch = currentGitBranch(cwd);
-  return isLinkedGitWorktree(cwd) && !!branch && branch.startsWith(CONTAINED_BRANCH_PREFIX);
+  return evaluateContainmentActivation({ cwd, hasUI }).active;
 }
 
 function isPushOfContainedBranch(command: string, branch: string | null): boolean {

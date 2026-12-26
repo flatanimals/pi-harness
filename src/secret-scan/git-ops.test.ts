@@ -170,6 +170,12 @@ describe("checkout / switch / push ref parsing", () => {
     expect(analyzeCheckoutOrSwitch("switch", ["main"])).toEqual({ kind: "switch", target: "main" });
   });
 
+  it("treats previous-branch aliases as switch targets", () => {
+    expect(analyzeCheckoutOrSwitch("switch", ["-"])).toEqual({ kind: "switch", target: "-" });
+    expect(analyzeCheckoutOrSwitch("checkout", ["-"])).toEqual({ kind: "switch", target: "-" });
+    expect(analyzeCheckoutOrSwitch("switch", ["@{-1}"])).toEqual({ kind: "switch", target: "@{-1}" });
+  });
+
   it("treats git checkout -b and git switch -c as branch create", () => {
     expect(analyzeCheckoutOrSwitch("checkout", ["-b", "agent/xyz"])).toEqual({
       kind: "create-branch",

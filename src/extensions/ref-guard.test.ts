@@ -48,6 +48,12 @@ describe("evaluateRefGuardCommand", () => {
     "git switch main",
     "git merge origin/main",
     "gh pr merge 12",
+    "gh api -X PUT repos/x/y/pulls/1/merge",
+    "gh api repos/x/y/pulls/1/merge --method PUT",
+    "git pull origin main",
+    "git switch -",
+    "git checkout -",
+    "git switch @{-1}",
     "npm publish",
     "docker push example/app:latest",
   ])("blocks %s", (command) => {
@@ -188,6 +194,37 @@ describe("ref-guard commit targeting", () => {
       branch: "agent/runx",
     });
     expect(decision.block).toBe(true);
+    spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: repo });
+  });
+
+  it("blocks git -C primary push origin when the target HEAD is a protected ref", () => {
+    const primaryBranch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repo,
+      encoding: "utf-8",
+    }).stdout.trim();
+    const wt = mkdtempSync(join(tmpdir(), "ref-guard-push-"));
+    rmSync(wt, { recursive: true, force: true });
+    git(repo, "worktree", "add", "-b", "agent/run1", wt, "HEAD");
+    const decision = evaluateRefGuardCommand(`git -C ${repo} push origin`, {
+      cwd: wt,
+      protectedRefs: ["main", "master", "release/*", primaryBranch],
+      blockMerge: true,
+      blockPublish: true,
+      allowBranchPush: true,
+      branch: "agent/run1",
+    });
+    expect(decision.block).toBe(true);
+    expect(decision.reason).toMatch(/protected ref/);
+
+    const allowed = evaluateRefGuardCommand("git push origin agent/run1", {
+      cwd: wt,
+      protectedRefs: ["main", "master", "release/*", primaryBranch],
+      blockMerge: true,
+      blockPublish: true,
+      allowBranchPush: true,
+      branch: "agent/run1",
+    });
+    expect(allowed.block).toBe(false);
     spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: repo });
   });
 });
