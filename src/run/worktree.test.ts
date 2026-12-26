@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -52,6 +53,9 @@ describe("contained worktree", () => {
     if (!created.ok) return;
 
     expect(created.worktree.branch).toBe("agent/testrun1");
+    expect(created.worktree.path).toBe(realpathSync(created.worktree.path));
+    const listed = git(root, "worktree", "list", "--porcelain");
+    expect(listed).toContain(`worktree ${created.worktree.path}`);
     const head = git(created.worktree.path, "rev-parse", "--abbrev-ref", "HEAD").trim();
     expect(head).toBe("agent/testrun1");
     expect(git(root, "branch", "--list", "agent/testrun1").trim()).toContain("agent/testrun1");

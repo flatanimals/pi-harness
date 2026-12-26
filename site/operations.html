@@ -32,7 +32,7 @@
 <main id="main" tabindex="-1">
   <section class="doc-hero" aria-labelledby="title">
     <div class="wrap">
-      <span class="eyebrow">v0.4.0</span>
+      <span class="eyebrow">v0.4.1</span>
       <h1 id="title">Day-2 operating guide</h1>
       <p class="lede">How to run pi-harness after init: interactive sessions, contained headless runs, leftover worktrees, logs, telemetry, offline CI, and recovery for exit codes <code>10</code>–<code>15</code>.</p>
     </div>
@@ -93,7 +93,7 @@ pi-harness run --prompt "implement the change"</code></pre>
 
       <h2 id="worktrees">Worktree lifecycle</h2>
       <ol>
-        <li>The launcher generates a <code>runId</code> (<code>YYYYMMDD-HHMMSS-xxxx</code>) and creates a linked worktree with <code>git worktree add -b agent/&lt;runId&gt;</code> from <code>--base-ref</code> (default <code>HEAD</code>).</li>
+        <li>The launcher generates a <code>runId</code> (<code>YYYYMMDD-HHMMSS-xxxx</code>) and creates a linked worktree with <code>git worktree add -b agent/&lt;runId&gt;</code> from <code>--base-ref</code> (default <code>HEAD</code>). The stored worktree path is canonicalized so it matches <code>git worktree list --porcelain</code>.</li>
         <li>If the primary checkout has <code>node_modules/</code>, the worktree does not, and <code>git check-ignore</code> reports that path as ignored, the launcher symlinks <code>&lt;worktree&gt;/node_modules</code> to the primary tree (<code>junction</code> on Windows, <code>dir</code> on POSIX). Gitignore rules such as <code>node_modules/</code> match a real directory, not a symlink, so the launcher also adds a local <code>info/exclude</code> entry. That keeps <code>git status --porcelain</code> clean. Worktree removal and <code>run prune</code> unlink the symlink first so the primary install is never deleted. Repositories that track <code>node_modules</code> are left unchanged.</li>
         <li>Headless Pi runs inside that worktree with stamped containment and budget env vars. The launcher starts Pi with <code>--no-extensions</code> and <code>-e</code> for this package so a globally installed older <code>pi-harness</code> cannot register twice. There is no separate <code>--no-packages</code> flag; provider and model catalogs still load. The built-in <code>llama.cpp</code> provider is re-enabled with <code>-e builtin:llama.cpp</code>.</li>
         <li>After the session, the launcher writes the handoff report, then decides cleanup.</li>
@@ -112,7 +112,7 @@ pi-harness run --prompt "implement the change"</code></pre>
         </table>
       </div>
       <p>Run-log and handoff files under the configured run-log dir (default <code>.pi/runs</code>) do not make a worktree dirty. Uncommitted files are never auto-committed.</p>
-      <p>Push is local-only by default. <code>agent/&lt;runId&gt;</code> is pushed with <code>git push -u origin agent/&lt;runId&gt;</code> only when <code>--push-branch</code> is passed or <code>handoff.pushBranch</code> is true, and only when handoff status is ready, the Pi session exited 0, and containment did not block. Merge and publish stay blocked.</p>
+      <p>Push is local-only by default. <code>agent/&lt;runId&gt;</code> is pushed with <code>git push -u origin agent/&lt;runId&gt;</code> only when <code>--push-branch</code> is passed or <code>handoff.pushBranch</code> is true, and only when handoff status is ready, the Pi session exited 0, and neither containment nor headless approval blocked. Merge and publish stay blocked.</p>
       <div class="code" data-label="worktree cleanup">
         <div class="code-bar"><span class="code-label">worktree cleanup</span></div>
 <pre tabindex="0"><code>pi-harness run --prompt "implement the change"

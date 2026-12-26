@@ -8,7 +8,7 @@ A config-driven harness for the [Pi coding agent](https://github.com/earendil-wo
 
 pi-harness sits between Pi and your repository. You describe the project once in `harness.json`, and the harness enforces human approval for code changes, blocks writes to sensitive paths, scans for leaked credentials, runs your tests before the agent settles, and records token usage. I built it for my own work and am opening it up so others can use it and tell me what's missing.
 
-**Status:** early (v0.4.0). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js, Vite React and Rails apps. The React pack, Tailwind overlay, eval suite, and contained-run loop are newer and have not had as much regular use yet. Expect rough edges and breaking changes before 1.0.
+**Status:** early (v0.4.1). I use this in my own projects. The Node and Next.js packs are in regular use, and `init` has been run end to end on fresh Node, Next.js, Vite React and Rails apps. The React pack, Tailwind overlay, eval suite, and contained-run loop are newer and have not had as much regular use yet. Expect rough edges and breaking changes before 1.0.
 
 ## Documentation
 
@@ -157,7 +157,7 @@ Additive settings (`protectedPaths`, component `paths`, `checks`, `runLog.enable
 
 ## Contained run (`pi-harness run`)
 
-`pi-harness run` creates a linked worktree on `agent/<runId>`, stamps containment metadata, and spawns headless Pi inside that worktree. A clean exit removes the worktree directory and keeps the local branch. A dirty exit leaves the worktree on disk, prints `git status`, prints `pi-harness run prune`, and marks the handoff incomplete. Uncommitted files are never auto-committed. The launcher writes `<runLog.dir>/<runId>.handoff.json` in the directory where you invoked the command (default `.pi/runs`). Session JSONL is written inside the worktree; a clean exit removes that worktree with the logs. Push is local-only unless `--push-branch` is passed or `handoff.pushBranch` is true, and only when the handoff status is `ready`.
+`pi-harness run` creates a linked worktree on `agent/<runId>`, stamps containment metadata, and spawns headless Pi inside that worktree. When the primary checkout has a gitignored `node_modules` tree, the launcher symlinks it into the worktree so contained checks can run. A clean exit removes the worktree directory and keeps the local branch. A dirty exit leaves the worktree on disk, prints `git status`, prints `pi-harness run prune`, and marks the handoff incomplete. Uncommitted files are never auto-committed. The launcher writes `<runLog.dir>/<runId>.handoff.json` in the directory where you invoked the command (default `.pi/runs`). Session JSONL is written inside the worktree; a clean exit removes that worktree with the logs. Push is local-only unless `--push-branch` is passed or `handoff.pushBranch` is true, and only when the handoff status is `ready`.
 
 ```bash
 pi-harness run --prompt "implement the change"

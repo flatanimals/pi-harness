@@ -83,9 +83,16 @@ export function createContainedWorktree(
     };
   }
 
+  let canonical = path;
+  try {
+    canonical = realpathSync(path);
+  } catch {
+    // keep the created path if the directory cannot be resolved
+  }
+
   return {
     ok: true,
-    worktree: { path, baseRef, branch, runId },
+    worktree: { path: canonical, baseRef, branch, runId },
   };
 }
 
