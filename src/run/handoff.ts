@@ -1,0 +1,418 @@
+/**
+ * Contained-run handoff: reuse checks-gate results when the tree is unchanged,
+ * optionally run a selected eval union, and write a structured report.
+ *
+ * Dirty worktrees are never auto-committed. Push of `agent/<runId>` stays
+ * opt-in and only after a ready handoff.
+ */
+
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import type { HarnessConfigWithDefaults } from "../config/types.js";
+import { defaultEvalConfigPath, loadEvalSuite, selectCases } from "../eval/loader.js";
+import { runEvalSuite } from "../eval/runner.js";
+import type { EvalCase } from "../eval/types.js";
+import {
+  changedFilesSince,
+  computeWorktreeFingerprint,
+  getLastChecksPass,
+  runChecksSync,
+  type CheckResult,
+} from "../extensions/checks-gate.js";
+import type { BudgetRemaining, BudgetSnapshot } from "../extensions/budget-gate.js";
+import { getBudgetSnapshot } from "../extensions/budget-gate.js";
+import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
+import { worktreeIsDirty, worktreeStatusSummary } from "./worktree.js";
+
+export type HandoffStatus = "blocked-at-handoff" | "budget-exceeded" | "ready" | "dirty-worktree";
+
+export interface HandoffCheckRecord {
+  component: string;
+  checkType: CheckResult["checkType"];
+  success: boolean;
+}
+
+export interface HandoffEvalRecord {
+  id: string;
+  passed: boolean;
+  error?: string;
+}
+
+export interface HandoffReport {
+  status: HandoffStatus;
+  passed: boolean;
+  reason?: string;
+  branch: string;
+  worktreePath?: string;
+  gitStatusSummary?: string;
+  incompleteReason?: string;
+  changedFiles: string[];
+  checksRan: HandoffCheckRecord[];
+  checksFailed: HandoffCheckRecord[];
+  checksReused: boolean;
+  evalsRan: HandoffEvalRecord[];
+  evalsFailed: HandoffEvalRecord[];
+  budgetRemaining: { cost?: number; turns?: number; wallClock?: number };
+  budgetSnapshot?: {
+    resolved: BudgetSnapshot["resolved"];
+    used: BudgetSnapshot["used"];
+    remaining: BudgetRemaining;
+    exceeded: boolean;
+  };
+  commitSummary?: string;
+  diffSummary?: string;
+  fingerprint: string;
+}
+
+export interface HandoffEvalSelection {
+  requireEval: boolean;
+  evalTags: string[];
+  evalCaseIds: string[];
+}
+
+export function handoffArtifactName(runId: string): string {
+  return `${runId}.handoff.json`;
+}
+
+export function validateHandoffEvalSelection(handoff: HandoffEvalSelection): string | null {
+  if (!handoff.requireEval) return null;
+  const tags = handoff.evalTags.filter((t) => t.length > 0);
+  const ids = handoff.evalCaseIds.filter((t) => t.length > 0);
+  if (tags.length === 0 && ids.length === 0) {
+    return "handoff.requireEval is true but neither handoff.evalTags nor handoff.evalCaseIds is set";
+  }
+  return null;
+}
+
+/**
+ * Union of cases whose tags intersect `evalTags` and cases listed in `evalCaseIds`.
+ * Unknown ids are a setup error, matching `selectCases`.
+ */
+export function selectHandoffEvalCases(
+  cases: EvalCase[],
+  selection: { evalTags?: string[]; evalCaseIds?: string[] }
+): { ok: true; cases: EvalCase[] } | { ok: false; error: string } {
+  const tags = selection.evalTags ?? [];
+  const ids = selection.evalCaseIds ?? [];
+  const selected = new Map<string, EvalCase>();
+
+  if (ids.length > 0) {
+    const byId = selectCases(cases, ids);
+    if (!byId.ok) return byId;
+    for (const evalCase of byId.cases) selected.set(evalCase.id, evalCase);
+  }
+
+  if (tags.length > 0) {
+    const tagSet = new Set(tags);
+    for (const evalCase of cases) {
+      if ((evalCase.tags ?? []).some((tag) => tagSet.has(tag))) {
+        selected.set(evalCase.id, evalCase);
+      }
+    }
+  }
+
+  return { ok: true, cases: [...selected.values()] };
+}
+
+function git(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+function toCheckRecords(results: Array<Pick<CheckResult, "component" | "checkType" | "success">>): HandoffCheckRecord[] {
+  return results.map((r) => ({ component: r.component, checkType: r.checkType, success: r.success }));
+}
+
+export function readCheckResultsFromRunLog(cwd: string, logDir = ".pi/runs"): HandoffCheckRecord[] {
+  const dir = resolve(cwd, logDir);
+  if (!existsSync(dir)) return [];
+  const latest: HandoffCheckRecord[] = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".jsonl") || name.endsWith(".usage.jsonl")) continue;
+    const text = readFileSync(join(dir, name), "utf-8");
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line) as {
+          event?: string;
+          data?: { checkResults?: Array<{ component?: unknown; checkType?: unknown; success?: unknown }> };
+        };
+        if (entry.event === "end" && Array.isArray(entry.data?.checkResults)) {
+          latest.length = 0;
+          for (const row of entry.data.checkResults) {
+            if (
+              typeof row.component === "string" &&
+              (row.checkType === "test" ||
+                row.checkType === "lint" ||
+                row.checkType === "eval" ||
+                row.checkType === "typecheck") &&
+              typeof row.success === "boolean"
+            ) {
+              latest.push({ component: row.component, checkType: row.checkType, success: row.success });
+            }
+          }
+        }
+      } catch {
+        // skip malformed lines
+      }
+    }
+  }
+  return latest;
+}
+
+export function writeHandoffReport(cwd: string, runId: string, report: HandoffReport, logDir = ".pi/runs"): string {
+  const dir = resolve(cwd, logDir);
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, handoffArtifactName(runId));
+  writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`);
+  return path;
+}
+
+export function readHandoffReport(cwd: string, runId: string, logDir = ".pi/runs"): HandoffReport | null {
+  const path = join(resolve(cwd, logDir), handoffArtifactName(runId));
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf-8")) as HandoffReport;
+  } catch {
+    return null;
+  }
+}
+
+function remainingBudget(snapshot: BudgetSnapshot): HandoffReport["budgetRemaining"] {
+  const remaining: HandoffReport["budgetRemaining"] = {};
+  if (snapshot.remaining.costUsd !== undefined) remaining.cost = snapshot.remaining.costUsd;
+  if (snapshot.remaining.turns !== undefined) remaining.turns = snapshot.remaining.turns;
+  if (snapshot.remaining.wallClockMs !== undefined) remaining.wallClock = snapshot.remaining.wallClockMs;
+  return remaining;
+}
+
+function summaries(cwd: string, baseRef: string): { commitSummary: string; diffSummary: string } {
+  const log = git(cwd, ["log", "--oneline", `${baseRef}..HEAD`]);
+  const diff = git(cwd, ["diff", "--stat", baseRef]);
+  return {
+    commitSummary: (log.stdout || log.stderr).trim(),
+    diffSummary: (diff.stdout || diff.stderr).trim(),
+  };
+}
+
+export interface EvaluateHandoffOptions {
+  cwd: string;
+  repoRoot: string;
+  runId: string;
+  branch: string;
+  baseRef: string;
+  config: HarnessConfigWithDefaults;
+  budgetExceeded?: boolean;
+  budgetReason?: string;
+  budgetSnapshot?: BudgetSnapshot;
+  previous?: HandoffReport | null;
+  runEvals?: boolean;
+}
+
+function reusableChecks(
+  cwd: string,
+  fingerprint: string,
+  previous: HandoffReport | null | undefined,
+  logDir: string
+): { results: HandoffCheckRecord[]; reused: boolean } | null {
+  const last = getLastChecksPass();
+  if (last && last.fingerprint === fingerprint) {
+    return { results: toCheckRecords(last.results), reused: true };
+  }
+  if (previous && previous.fingerprint === fingerprint) {
+    return { results: previous.checksRan, reused: true };
+  }
+  const fromLog = readCheckResultsFromRunLog(cwd, logDir);
+  if (fromLog.length > 0 && previous && previous.fingerprint === fingerprint) {
+    return { results: fromLog, reused: true };
+  }
+  return null;
+}
+
+async function runSelectedEvals(
+  repoRoot: string,
+  config: HarnessConfigWithDefaults
+): Promise<{ ok: true; ran: HandoffEvalRecord[] } | { ok: false; error: string }> {
+  const configPath = defaultEvalConfigPath(repoRoot);
+  const loaded = loadEvalSuite(configPath);
+  if (!loaded.success) {
+    return { ok: false, error: loaded.error };
+  }
+  const selected = selectHandoffEvalCases(loaded.cases, {
+    evalTags: config.handoff.evalTags,
+    evalCaseIds: config.handoff.evalCaseIds,
+  });
+  if (!selected.ok) return selected;
+  if (selected.cases.length === 0) {
+    return { ok: false, error: "handoff.requireEval selected no eval cases" };
+  }
+  const summary = await runEvalSuite(selected.cases, loaded.suite);
+  return {
+    ok: true,
+    ran: summary.cases.map((c) => ({
+      id: c.id,
+      passed: c.passed,
+      ...(c.error ? { error: c.error } : {}),
+    })),
+  };
+}
+
+/**
+ * Evaluate handoff for a contained worktree. Reuses checks-gate results when
+ * the fingerprint still matches; otherwise re-runs the configured checks.
+ */
+export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<HandoffReport> {
+  const { cwd, config } = options;
+  const ignore = [config.runLog.dir];
+  const fingerprint = computeWorktreeFingerprint(cwd, ignore);
+  const dirty = worktreeIsDirty(cwd, ignore);
+  const gitStatusSummary = dirty ? worktreeStatusSummary(cwd, ignore) : "";
+  const changedFiles = changedFilesSince(cwd, options.baseRef);
+  const { commitSummary, diffSummary } = summaries(cwd, options.baseRef);
+  const snapshot = options.budgetSnapshot ?? getBudgetSnapshot();
+
+  const report: HandoffReport = {
+    status: "ready",
+    passed: true,
+    branch: options.branch,
+    worktreePath: cwd,
+    changedFiles,
+    checksRan: [],
+    checksFailed: [],
+    checksReused: false,
+    evalsRan: [],
+    evalsFailed: [],
+    budgetRemaining: remainingBudget(snapshot),
+    budgetSnapshot: {
+      resolved: snapshot.resolved,
+      used: snapshot.used,
+      remaining: snapshot.remaining,
+      exceeded: snapshot.exceeded,
+    },
+    commitSummary,
+    diffSummary,
+    fingerprint,
+  };
+
+  if (options.budgetExceeded || snapshot.exceeded) {
+    report.status = "budget-exceeded";
+    report.passed = false;
+    report.reason = options.budgetReason ?? snapshot.reason ?? "budget exceeded";
+    if (dirty) {
+      report.gitStatusSummary = gitStatusSummary;
+      report.incompleteReason = `uncommitted files are not on ${options.branch}`;
+    }
+    return report;
+  }
+
+  if (config.handoff.requireChecks) {
+    const reused = reusableChecks(cwd, fingerprint, options.previous, config.runLog.dir);
+    if (reused) {
+      report.checksRan = reused.results;
+      report.checksReused = reused.reused;
+    } else {
+      const ran = runChecksSync(cwd, config, changedFiles);
+      report.checksRan = toCheckRecords(ran);
+      report.checksReused = false;
+    }
+    report.checksFailed = report.checksRan.filter((c) => !c.success);
+  }
+
+  if (config.handoff.requireEval && options.runEvals !== false) {
+    const selectionError = validateHandoffEvalSelection(config.handoff);
+    if (selectionError) {
+      report.status = "blocked-at-handoff";
+      report.passed = false;
+      report.reason = selectionError;
+      return report;
+    }
+    if (options.previous && options.previous.fingerprint === fingerprint && options.previous.evalsRan.length > 0) {
+      report.evalsRan = options.previous.evalsRan;
+      report.evalsFailed = options.previous.evalsFailed;
+    } else {
+      const evals = await runSelectedEvals(options.repoRoot, config);
+      if (!evals.ok) {
+        report.status = "blocked-at-handoff";
+        report.passed = false;
+        report.reason = evals.error;
+        return report;
+      }
+      report.evalsRan = evals.ran;
+      report.evalsFailed = evals.ran.filter((e) => !e.passed);
+    }
+  }
+
+  if (report.checksFailed.length > 0 || report.evalsFailed.length > 0) {
+    report.status = "blocked-at-handoff";
+    report.passed = false;
+    const parts: string[] = [];
+    if (report.checksFailed.length > 0) {
+      parts.push(
+        `checks failed: ${report.checksFailed.map((c) => `${c.component} ${c.checkType}`).join(", ")}`
+      );
+    }
+    if (report.evalsFailed.length > 0) {
+      parts.push(`evals failed: ${report.evalsFailed.map((e) => e.id).join(", ")}`);
+    }
+    report.reason = parts.join("; ");
+  }
+
+  if (dirty) {
+    report.status = report.status === "ready" ? "dirty-worktree" : report.status;
+    report.passed = false;
+    report.gitStatusSummary = gitStatusSummary;
+    report.incompleteReason = `uncommitted files are not on ${options.branch}`;
+    if (!report.reason) {
+      report.reason = report.incompleteReason;
+    }
+  }
+
+  if (report.status === "ready") {
+    report.passed = true;
+    report.reason = "handoff ready";
+  }
+
+  return report;
+}
+
+export function formatHandoffReport(report: HandoffReport): string {
+  const lines = [
+    `handoff ${report.status}`,
+    `branch ${report.branch}`,
+    `passed ${report.passed}`,
+  ];
+  if (report.reason) lines.push(`reason ${report.reason}`);
+  if (report.worktreePath) lines.push(`worktree ${report.worktreePath}`);
+  if (report.incompleteReason) lines.push(report.incompleteReason);
+  if (report.gitStatusSummary) lines.push(report.gitStatusSummary);
+  lines.push(`checks reused ${report.checksReused}`);
+  lines.push(
+    `budget remaining cost=${report.budgetRemaining.cost ?? "unlimited"} turns=${report.budgetRemaining.turns ?? "unlimited"} wallClock=${report.budgetRemaining.wallClock ?? "unlimited"}`
+  );
+  return lines.join("\n");
+}
+
+export function dirtyWorktreeInstructions(worktreePath: string, branch: string, status: string): string[] {
+  const lines = [
+    `handoff incomplete: uncommitted files are not on ${branch}`,
+    `worktree left on disk: ${worktreePath}`,
+  ];
+  if (status) lines.push(status);
+  lines.push("remove leftover worktrees with: pi-harness run prune");
+  return lines;
+}
+
+/** True when the current tree still matches a recorded checks-gate fingerprint. */
+export function checksFingerprintMatches(
+  cwd: string,
+  fingerprint: string,
+  ignorePrefixes: string[] = [".pi/runs"]
+): boolean {
+  return computeWorktreeFingerprint(cwd, ignorePrefixes) === fingerprint;
+}
+
+export function listChangedFiles(cwd: string): string[] {
+  const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8" });
+  return status.status === 0 ? parsePorcelainZ(status.stdout ?? "") : [];
+}

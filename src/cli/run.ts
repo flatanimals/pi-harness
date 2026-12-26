@@ -13,7 +13,8 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { getConfig } from "../config/loader.js";
+import { findConfigPath, getDefaultConfig, loadConfig } from "../config/loader.js";
+import type { HarnessConfigWithDefaults } from "../config/types.js";
 import { checkPiOnPath, runPiSession } from "../eval/pi-runner.js";
 import { generateRunId } from "../extensions/lifecycle.js";
 import { redactSecrets } from "../secret-scan/redact.js";
@@ -24,6 +25,16 @@ import {
   type ResolvedBudget,
 } from "../run/budget.js";
 import {
+  dirtyWorktreeInstructions,
+  evaluateHandoff,
+  formatHandoffReport,
+  readHandoffReport,
+  selectHandoffEvalCases,
+  validateHandoffEvalSelection,
+  writeHandoffReport,
+  type HandoffReport,
+} from "../run/handoff.js";
+import {
   createContainedWorktree,
   pruneContainedWorktrees,
   pushContainedBranch,
@@ -32,6 +43,8 @@ import {
   worktreeStatusSummary,
 } from "../run/worktree.js";
 import { assertGitRepo } from "../eval/worktree.js";
+import { defaultEvalConfigPath, loadEvalSuite, selectCases } from "../eval/loader.js";
+import { spawnSync } from "node:child_process";
 
 /** CLI exit codes for `pi-harness run`. Distinct from EVAL_EXIT. */
 export const RUN_EXIT = {
@@ -41,6 +54,7 @@ export const RUN_EXIT = {
   checksFailed: 12,
   dirtyWorktree: 13,
   setupError: 14,
+  runnerError: 15,
 } as const;
 
 export interface RunCliOptions {
@@ -173,19 +187,20 @@ Options:
   --prompt <text>           Prompt for the headless Pi session
   --prompt-file <path>      Read the prompt from a file
   --base-ref <ref>          Git ref the worktree is created from (default: HEAD)
-  --push-branch             Push agent/<runId> after a clean session (default: local-only)
+  --push-branch             Push agent/<runId> after a successful handoff (default: local-only)
   --max-cost <usd>          Cost cap in USD (overrides harness.json; default: 5)
   --max-turns <n>           Turn cap (overrides harness.json; default: 50)
   --max-wall-clock <dur>    Wall-clock cap (ms, or 30s / 5m / 1h; default: 1800000)
   -h, --help                Show this help
 
 Exit codes:
-  0   success
-  10  blocked or Pi session failed
+  0   clean handoff
+  10  containment blocked
   11  budget exceeded (in-session trip or wall-clock process kill)
-  12  checks/eval failed (reserved for later slices)
+  12  handoff failed (checks or evals)
   13  dirty worktree left for inspection
   14  setup error
+  15  runner error
 `);
 }
 
@@ -251,6 +266,67 @@ export function readBudgetExceededReport(cwd: string, logDir = ".pi/runs"): Budg
   return null;
 }
 
+function readContainmentBlocked(cwd: string, logDir = ".pi/runs"): boolean {
+  const dir = resolve(cwd, logDir);
+  if (!existsSync(dir)) return false;
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".jsonl") || name.endsWith(".usage.jsonl")) continue;
+    const text = readFileSync(join(dir, name), "utf-8");
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line) as { event?: string };
+        if (entry.event === "containment-blocked") return true;
+      } catch {
+        // skip malformed lines
+      }
+    }
+  }
+  return false;
+}
+
+function loadRunConfig(cwd: string): { ok: true; config: HarnessConfigWithDefaults } | { ok: false; error: string } {
+  if (!findConfigPath(cwd)) return { ok: true, config: getDefaultConfig() };
+  const loaded = loadConfig(cwd);
+  if (!loaded.success) {
+    const details = (loaded.details ?? []).map((d) => `${d.path}: ${d.message}`).join("; ");
+    return { ok: false, error: details ? `${loaded.error} (${details})` : loaded.error };
+  }
+  return { ok: true, config: loaded.config };
+}
+
+function validateHandoffSetup(
+  cwd: string,
+  config: HarnessConfigWithDefaults
+): string | null {
+  const selectionError = validateHandoffEvalSelection(config.handoff);
+  if (selectionError) return selectionError;
+  if (!config.handoff.requireEval) return null;
+
+  const loaded = loadEvalSuite(defaultEvalConfigPath(cwd));
+  if (!loaded.success) return loaded.error;
+  const selected = selectHandoffEvalCases(loaded.cases, {
+    evalTags: config.handoff.evalTags,
+    evalCaseIds: config.handoff.evalCaseIds,
+  });
+  if (!selected.ok) return selected.error;
+  if (selected.cases.length === 0) return "handoff.requireEval selected no eval cases";
+  if (config.handoff.evalCaseIds.length > 0) {
+    const ids = selectCases(loaded.cases, config.handoff.evalCaseIds);
+    if (!ids.ok) return ids.error;
+  }
+  return null;
+}
+
+function exitForReport(report: HandoffReport, sessionCode: number, containmentBlocked: boolean): number {
+  if (report.status === "budget-exceeded") return RUN_EXIT.budgetExceeded;
+  if (report.status === "dirty-worktree") return RUN_EXIT.dirtyWorktree;
+  if (report.status === "blocked-at-handoff") return RUN_EXIT.checksFailed;
+  if (containmentBlocked) return RUN_EXIT.blocked;
+  if (sessionCode !== 0) return RUN_EXIT.runnerError;
+  return RUN_EXIT.success;
+}
+
 export async function runContained(args: string[], deps: RunDeps = {}): Promise<number> {
   const log = deps.log ?? ((line: string) => console.log(line));
   const error = deps.error ?? ((line: string) => console.error(line));
@@ -295,7 +371,17 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     return RUN_EXIT.setupError;
   }
 
-  const config = getConfig(cwd);
+  const loadedConfig = loadRunConfig(cwd);
+  if (!loadedConfig.ok) {
+    error(redactSecrets(loadedConfig.error));
+    return RUN_EXIT.setupError;
+  }
+  const config = loadedConfig.config;
+  const handoffSetupError = validateHandoffSetup(cwd, config);
+  if (handoffSetupError) {
+    error(redactSecrets(handoffSetupError));
+    return RUN_EXIT.setupError;
+  }
   const cliBudget: { maxCostUsd?: number; maxTurns?: number; maxWallClockMs?: number } = {};
   if (options.maxCostUsd !== undefined) cliBudget.maxCostUsd = options.maxCostUsd;
   if (options.maxTurns !== undefined) cliBudget.maxTurns = options.maxTurns;
@@ -307,6 +393,16 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     error("pi-harness run requires the `pi` binary on PATH");
     return RUN_EXIT.setupError;
   }
+
+  const resolvedBase = spawnSync("git", ["rev-parse", "--verify", options.baseRef], {
+    cwd,
+    encoding: "utf-8",
+  });
+  if (resolvedBase.status !== 0) {
+    error(`Invalid baseRef "${options.baseRef}": ${(resolvedBase.stderr || resolvedBase.stdout).trim()}`);
+    return RUN_EXIT.setupError;
+  }
+  const baseSha = resolvedBase.stdout.trim();
 
   const runId = (deps.generateRunId ?? generateRunId)();
   const created = createContainedWorktree(cwd, runId, options.baseRef);
@@ -322,7 +418,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     PI_HARNESS_CONTAINED: "1",
     PI_HARNESS_RUN_ID: runId,
     PI_HARNESS_BRANCH: worktree.branch,
-    PI_HARNESS_BASE_REF: options.baseRef,
+    PI_HARNESS_BASE_REF: baseSha,
     PI_HARNESS_PUSH_BRANCH: pushBranch ? "1" : "0",
     ...budgetEnvOverlay(budget),
   };
@@ -363,13 +459,38 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   const timedOut = session.code === 124;
   const budgetReport = readBudgetExceededReport(worktree.path, config.runLog.dir);
   const budgetHit = timedOut || budgetReport !== null;
-  const dirty = worktreeIsDirty(worktree.path);
+  const dirtyIgnore = [config.runLog.dir];
+  const dirty = worktreeIsDirty(worktree.path, dirtyIgnore);
+  const previous = readHandoffReport(worktree.path, runId, config.runLog.dir);
+  const containmentBlocked = readContainmentBlocked(worktree.path, config.runLog.dir);
+
+  const budgetReason = budgetReport
+    ? budgetReport.reason
+    : timedOut
+      ? `wall-clock budget exceeded (${budget.maxWallClockMs}ms); Pi process killed`
+      : undefined;
+  const report = await evaluateHandoff({
+    cwd: worktree.path,
+    repoRoot: cwd,
+    runId,
+    branch: worktree.branch,
+    baseRef: baseSha,
+    config,
+    budgetExceeded: budgetHit,
+    previous,
+    ...(budgetReason !== undefined ? { budgetReason } : {}),
+  });
+
+  writeHandoffReport(cwd, runId, report, config.runLog.dir);
+  const formatted = formatHandoffReport(report);
+  if (report.passed) log(formatted);
+  else error(formatted);
 
   if (dirty) {
-    const summary = worktreeStatusSummary(worktree.path);
-    error(`handoff incomplete: uncommitted files are not on ${worktree.branch}`);
-    error(`worktree left on disk: ${worktree.path}`);
-    if (summary) error(summary);
+    const summary = worktreeStatusSummary(worktree.path, dirtyIgnore);
+    for (const line of dirtyWorktreeInstructions(worktree.path, worktree.branch, summary)) {
+      error(line);
+    }
     if (budgetHit) {
       if (budgetReport) {
         error(`budget exceeded (${budgetReport.budget}): ${budgetReport.reason}`);
@@ -398,7 +519,13 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     return RUN_EXIT.budgetExceeded;
   }
 
-  if (pushBranch) {
+  const handoffReady =
+    report.status === "ready" && report.passed && session.code === 0 && !containmentBlocked;
+  if (pushBranch && handoffReady) {
+    if (!worktree.branch.startsWith("agent/") || worktree.branch !== `agent/${runId}`) {
+      error(`refusing to push unexpected branch ${worktree.branch}`);
+      return RUN_EXIT.setupError;
+    }
     const pushed = pushContainedBranch(cwd, worktree.branch);
     if (!pushed.ok) {
       error(`failed to push ${worktree.branch}: ${pushed.error}`);
@@ -409,6 +536,9 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
       return RUN_EXIT.setupError;
     }
     log(`pushed ${worktree.branch}`);
+  } else if (pushBranch && !handoffReady) {
+    error(`skipping push of ${worktree.branch}: handoff did not pass`);
+    log(`kept local branch ${worktree.branch} (pass --push-branch to push)`);
   } else {
     log(`kept local branch ${worktree.branch} (pass --push-branch to push)`);
   }
@@ -421,10 +551,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   }
   log(`removed worktree ${worktree.path}`);
 
-  if (session.code !== 0) {
-    return RUN_EXIT.blocked;
-  }
-  return RUN_EXIT.success;
+  return exitForReport(report, session.code, containmentBlocked);
 }
 
 export function run(args: string[]): void {

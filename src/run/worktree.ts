@@ -77,14 +77,43 @@ export function createContainedWorktree(
   };
 }
 
-export function worktreeIsDirty(worktreePath: string): boolean {
-  const r = git(worktreePath, ["status", "--porcelain"]);
-  return r.stdout.trim().length > 0;
+function ignoredPath(file: string, ignorePrefixes: string[]): boolean {
+  const normalized = file.replace(/^\.\//, "");
+  return ignorePrefixes.some((prefix) => {
+    const p = prefix.replace(/^\.\//, "").replace(/\/+$/, "");
+    return normalized === p || normalized.startsWith(`${p}/`);
+  });
 }
 
-export function worktreeStatusSummary(worktreePath: string): string {
-  const r = git(worktreePath, ["status", "--short"]);
-  return (r.stdout || r.stderr).trim();
+function statusLines(worktreePath: string, short: boolean): string[] {
+  const r = git(worktreePath, ["status", short ? "--short" : "--porcelain"]);
+  return (r.stdout || "")
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0);
+}
+
+function statusPath(line: string): string {
+  const path = line.length > 3 ? line.slice(3) : line;
+  const renameSep = " -> ";
+  const renameAt = path.indexOf(renameSep);
+  return renameAt === -1 ? path : path.slice(renameAt + renameSep.length);
+}
+
+/** Run-log / handoff artifacts are local and do not make a handoff incomplete. */
+export const DEFAULT_DIRTY_IGNORE = [".pi/runs"];
+
+export function worktreeIsDirty(worktreePath: string, ignorePrefixes: string[] = DEFAULT_DIRTY_IGNORE): boolean {
+  return statusLines(worktreePath, false).some((line) => !ignoredPath(statusPath(line), ignorePrefixes));
+}
+
+export function worktreeStatusSummary(
+  worktreePath: string,
+  ignorePrefixes: string[] = DEFAULT_DIRTY_IGNORE
+): string {
+  return statusLines(worktreePath, true)
+    .filter((line) => !ignoredPath(statusPath(line), ignorePrefixes))
+    .join("\n");
 }
 
 /**

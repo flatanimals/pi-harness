@@ -210,6 +210,38 @@ describe("run-log extension", () => {
     );
   });
 
+  it("records handoff and handoff-failed events", async () => {
+    const { emit, events } = setup(repo);
+    await emit("agent_start");
+    events.emit(HARNESS_EVENTS.handoff, {
+      status: "ready",
+      passed: true,
+      branch: "agent/run",
+      checksReused: true,
+      checksFailed: [],
+      evalsFailed: [],
+      budgetRemaining: { cost: 4 },
+    });
+    await emit("agent_settled", { aborted: false });
+    expect(readEntries(repo).map((e) => e.event)).toEqual(["start", "handoff", "end"]);
+
+    await emit("agent_start");
+    events.emit(HARNESS_EVENTS.handoffFailed, {
+      status: "blocked-at-handoff",
+      passed: false,
+      branch: "agent/run",
+      reason: "checks failed",
+      checksReused: false,
+      checksFailed: [{ component: "app", checkType: "test", success: false }],
+      evalsFailed: [],
+      budgetRemaining: {},
+    });
+    await emit("agent_settled", { aborted: false });
+    const failed = readEntries(repo).filter((e) => e.event === "handoff-failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.data["status"]).toBe("blocked-at-handoff");
+  });
+
   it("writes nothing when runLog is disabled", async () => {
     mkdirSync(join(repo, ".pi"), { recursive: true });
     writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ runLog: { enabled: false } }));

@@ -287,14 +287,52 @@
     },
     "handoff": {
       "type": "object",
-      "description": "Handoff policy for contained runs. Slice 1 reads pushBranch only.",
+      "description": "Handoff policy for contained runs. requireChecks defaults to true. requireEval defaults to false; when true, evalTags and/or evalCaseIds must select at least one filter. Push of agent/<runId> stays local-only unless pushBranch is true or --push-branch is passed, and only after a successful handoff.",
       "properties": {
+        "requireChecks": {
+          "type": "boolean",
+          "description": "Require checks-gate results, or a fresh check run when those results are missing or stale (default: true)"
+        },
+        "requireEval": {
+          "type": "boolean",
+          "description": "Require selected eval cases before handoff is ready (default: false). When true, evalTags and/or evalCaseIds must be set."
+        },
+        "evalCaseIds": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Eval case ids included in the handoff selection (union with evalTags)"
+        },
+        "evalTags": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Include eval cases whose tags intersect this list (union with evalCaseIds)"
+        },
         "pushBranch": {
           "type": "boolean",
-          "description": "Push agent/<runId> after a successful contained session (default: false). CLI --push-branch also enables the push."
+          "description": "Push agent/<runId> after a successful handoff (default: false). CLI --push-branch also enables the push."
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": { "requireEval": { "const": true } },
+            "required": ["requireEval"]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": ["evalTags"],
+                "properties": { "evalTags": { "type": "array", "minItems": 1 } }
+              },
+              {
+                "required": ["evalCaseIds"],
+                "properties": { "evalCaseIds": { "type": "array", "minItems": 1 } }
+              }
+            ]
+          }
+        }
+      ]
     }
   },
   "additionalProperties": false

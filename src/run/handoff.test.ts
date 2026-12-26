@@ -1,0 +1,288 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { getDefaultConfig, clearConfigCache } from "../config/loader.js";
+import { resetChecksState, getLastChecksPass, computeWorktreeFingerprint } from "../extensions/checks-gate.js";
+import { resetBudgetState } from "../extensions/budget-gate.js";
+import {
+  evaluateHandoff,
+  readHandoffReport,
+  selectHandoffEvalCases,
+  validateHandoffEvalSelection,
+  writeHandoffReport,
+} from "./handoff.js";
+import type { EvalCase } from "../eval/types.js";
+
+function git(cwd: string, ...args: string[]) {
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout;
+}
+
+function initRepo(root: string): void {
+  git(root, "init");
+  git(root, "config", "user.email", "handoff@example.com");
+  git(root, "config", "user.name", "Handoff");
+  writeFileSync(join(root, "tracked.txt"), "v1\n");
+  git(root, "add", "tracked.txt");
+  git(root, "commit", "-m", "init");
+}
+
+const sampleCases: EvalCase[] = [
+  {
+    id: "smoke-a",
+    prompt: "a",
+    tags: ["smoke", "fast"],
+    graders: [{ type: "command", command: "true" }],
+  },
+  {
+    id: "other-b",
+    prompt: "b",
+    tags: ["slow"],
+    graders: [{ type: "command", command: "true" }],
+  },
+  {
+    id: "smoke-c",
+    prompt: "c",
+    tags: ["smoke"],
+    graders: [{ type: "command", command: "true" }],
+  },
+];
+
+describe("handoff eval selection", () => {
+  it("requires evalTags or evalCaseIds when requireEval is true", () => {
+    expect(validateHandoffEvalSelection({ requireEval: false, evalTags: [], evalCaseIds: [] })).toBeNull();
+    expect(validateHandoffEvalSelection({ requireEval: true, evalTags: [], evalCaseIds: [] })).toMatch(
+      /evalTags.*evalCaseIds/
+    );
+    expect(validateHandoffEvalSelection({ requireEval: true, evalTags: ["smoke"], evalCaseIds: [] })).toBeNull();
+    expect(validateHandoffEvalSelection({ requireEval: true, evalTags: [], evalCaseIds: ["smoke-a"] })).toBeNull();
+  });
+
+  it("selects the union of matching tags and explicit case ids", () => {
+    const selected = selectHandoffEvalCases(sampleCases, {
+      evalTags: ["smoke"],
+      evalCaseIds: ["other-b"],
+    });
+    expect(selected.ok).toBe(true);
+    if (!selected.ok) return;
+    expect(selected.cases.map((c) => c.id).sort()).toEqual(["other-b", "smoke-a", "smoke-c"]);
+  });
+
+  it("fails setup for unknown evalCaseIds", () => {
+    const selected = selectHandoffEvalCases(sampleCases, { evalCaseIds: ["missing"] });
+    expect(selected.ok).toBe(false);
+    if (selected.ok) return;
+    expect(selected.error).toContain("Unknown eval case id");
+  });
+});
+
+describe("evaluateHandoff", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "handoff-"));
+    initRepo(root);
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    writeFileSync(join(root, ".pi", "harness.json"), JSON.stringify({}));
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "harness");
+    clearConfigCache();
+    resetChecksState();
+    resetBudgetState();
+  });
+
+  afterEach(() => {
+    clearConfigCache();
+    resetChecksState();
+    resetBudgetState();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("reuses checks-gate results when the working tree has not changed", async () => {
+    const config = getDefaultConfig();
+    config.components = [
+      { name: "app", paths: ["src/**"], test: { command: "echo SHOULD_NOT_RUN; exit 1" } },
+    ];
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "a.ts"), "x\n");
+
+    const first = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "reuse",
+      branch: "agent/reuse",
+      baseRef: "HEAD",
+      config: { ...config, handoff: { ...config.handoff, requireChecks: true } },
+    });
+    expect(first.checksReused).toBe(false);
+    expect(first.checksFailed.length).toBeGreaterThan(0);
+
+    const marker = join(root, "ran.txt");
+    config.components = [
+      {
+        name: "app",
+        paths: ["src/**"],
+        test: { command: `echo ran >> ${marker}; exit 1` },
+      },
+    ];
+    const second = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "reuse",
+      branch: "agent/reuse",
+      baseRef: "HEAD",
+      config,
+      previous: first,
+    });
+    expect(second.checksReused).toBe(true);
+    expect(second.fingerprint).toBe(first.fingerprint);
+    expect(() => readFileSync(marker, "utf-8")).toThrow();
+  });
+
+  it("ignores run-log artifacts when fingerprinting an un-gitignored .pi/runs dir", async () => {
+    const before = computeWorktreeFingerprint(root, [".pi/runs"]);
+    mkdirSync(join(root, ".pi", "runs"), { recursive: true });
+    writeFileSync(join(root, ".pi", "runs", "artifact.handoff.json"), "{}\n");
+    writeFileSync(join(root, ".pi", "runs", "artifact.jsonl"), "{}\n");
+    expect(computeWorktreeFingerprint(root, [".pi/runs"])).toBe(before);
+    expect(computeWorktreeFingerprint(root, [])).not.toBe(before);
+  });
+
+  it("re-runs checks when the working tree changed after the last pass", async () => {
+    const config = getDefaultConfig();
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "a.ts"), "x\n");
+    config.components = [{ name: "app", paths: ["src/**"], test: { command: "true" } }];
+
+    const first = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "stale",
+      branch: "agent/stale",
+      baseRef: "HEAD",
+      config,
+    });
+    expect(first.status).toBe("dirty-worktree");
+    expect(first.checksRan).toEqual([expect.objectContaining({ component: "app", checkType: "test", success: true })]);
+
+    writeFileSync(join(root, "src", "a.ts"), "changed\n");
+    config.components = [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }];
+    const second = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "stale",
+      branch: "agent/stale",
+      baseRef: "HEAD",
+      config,
+      previous: first,
+    });
+    expect(second.checksReused).toBe(false);
+    expect(second.checksFailed).toEqual([expect.objectContaining({ success: false })]);
+    expect(second.status).toBe("blocked-at-handoff");
+  });
+
+  it("records a dirty worktree without treating it as ready", async () => {
+    writeFileSync(join(root, "uncommitted.txt"), "dirty\n");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "dirty",
+      branch: "agent/dirty",
+      baseRef: "HEAD",
+      config: getDefaultConfig(),
+    });
+    expect(report.status).toBe("dirty-worktree");
+    expect(report.passed).toBe(false);
+    expect(report.incompleteReason).toContain("uncommitted files are not on agent/dirty");
+    expect(report.gitStatusSummary).toContain("uncommitted.txt");
+    expect(git(root, "log", "-1", "--pretty=%s").trim()).toBe("harness");
+  });
+
+  it("emits budget-exceeded without running checks", async () => {
+    const config = getDefaultConfig();
+    config.components = [{ name: "app", paths: ["**"], test: { command: "exit 1" } }];
+    writeFileSync(join(root, "src.ts"), "x\n");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "budget",
+      branch: "agent/budget",
+      baseRef: "HEAD",
+      config,
+      budgetExceeded: true,
+      budgetReason: "cost budget exceeded",
+    });
+    expect(report.status).toBe("budget-exceeded");
+    expect(report.passed).toBe(false);
+    expect(report.checksRan).toEqual([]);
+    expect(getLastChecksPass()).toBeNull();
+  });
+
+  it("writes a JSON artifact with the structured report fields", async () => {
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "artifact",
+      branch: "agent/artifact",
+      baseRef: "HEAD",
+      config: getDefaultConfig(),
+    });
+    const path = writeHandoffReport(root, "artifact", report);
+    const parsed = JSON.parse(readFileSync(path, "utf-8")) as typeof report;
+    expect(parsed.status).toBe("ready");
+    expect(parsed.branch).toBe("agent/artifact");
+    expect(parsed.worktreePath).toBe(root);
+    expect(parsed.changedFiles).toEqual([]);
+    expect(parsed.checksRan).toEqual([]);
+    expect(parsed.evalsRan).toEqual([]);
+    expect(parsed.budgetRemaining).toEqual(expect.any(Object));
+    expect(parsed).toHaveProperty("commitSummary");
+    expect(parsed).toHaveProperty("diffSummary");
+    expect(readHandoffReport(root, "artifact")?.status).toBe("ready");
+  });
+
+  it("runs the union of evalTags and evalCaseIds when requireEval is true", async () => {
+    mkdirSync(join(root, "evals", "cases"), { recursive: true });
+    writeFileSync(
+      join(root, ".pi", "evals.json"),
+      JSON.stringify({ casesDir: "evals/cases", defaultRunner: "mock" })
+    );
+    const writeCase = (id: string, tags: string[]) => {
+      writeFileSync(
+        join(root, "evals", "cases", `${id}.json`),
+        JSON.stringify({
+          id,
+          prompt: id,
+          tags,
+          runner: "mock",
+          actions: [],
+          graders: [{ type: "command", command: "true" }],
+        })
+      );
+    };
+    writeCase("tag-case", ["smoke"]);
+    writeCase("id-case", ["other"]);
+    writeCase("skip-case", ["skip"]);
+    git(root, "add", ".pi/evals.json", "evals/cases");
+    git(root, "commit", "-m", "evals");
+
+    const config = getDefaultConfig();
+    config.handoff.requireEval = true;
+    config.handoff.evalTags = ["smoke"];
+    config.handoff.evalCaseIds = ["id-case"];
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "evals",
+      branch: "agent/evals",
+      baseRef: "HEAD",
+      config,
+    });
+    expect(report.evalsRan.map((e) => e.id).sort()).toEqual(["id-case", "tag-case"]);
+    expect(report.evalsFailed).toEqual([]);
+    expect(report.status).toBe("ready");
+  });
+});

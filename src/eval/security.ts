@@ -77,6 +77,12 @@ export function applySecureHarnessOverrides(
         ...structuredClone(overrides.containment),
       };
     }
+    if (overrides.handoff !== undefined) {
+      merged.handoff = {
+        ...(merged.handoff ?? {}),
+        ...structuredClone(overrides.handoff),
+      };
+    }
   }
 
   // --- Security invariants (never bypassed by eval config / fixtures) ---
@@ -131,6 +137,12 @@ export function applySecureHarnessOverrides(
     allowedCommands: merged.containment?.allowedCommands ?? [],
     blockMerge: true,
     blockPublish: true,
+  };
+
+  merged.handoff = {
+    ...(merged.handoff ?? {}),
+    requireChecks: true,
+    pushBranch: false,
   };
 
   return merged;

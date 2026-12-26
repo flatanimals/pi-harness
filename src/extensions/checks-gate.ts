@@ -20,22 +20,81 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { redactSecrets } from "../secret-scan/redact.js";
 import { getEffectiveConfig } from "./effective-config.js";
 import { getComponentsWithChecks, matchGlob } from "../utils/component-matcher.js";
-import type { Component } from "../config/types.js";
+import type { Component, HarnessConfigWithDefaults } from "../config/types.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
 import { HARNESS_EVENTS, type CheckEvent } from "./events.js";
 import { onTaskStart } from "./lifecycle.js";
 import { rewriteLintCommand } from "../utils/strict-lint.js";
 import { isBudgetExceeded } from "./budget-gate.js";
 
-interface CheckResult {
+export interface CheckResult {
   component: string;
   checkType: "test" | "lint" | "typecheck" | "eval";
   success: boolean;
   output: string;
+}
+
+export interface LastChecksPass {
+  fingerprint: string;
+  results: CheckResult[];
+  ran: boolean;
+}
+
+let lastChecksPass: LastChecksPass | null = null;
+let checksContinueRequested = false;
+
+/** Last checks-gate pass recorded in this process, if any. */
+export function getLastChecksPass(): LastChecksPass | null {
+  return lastChecksPass
+    ? { fingerprint: lastChecksPass.fingerprint, results: [...lastChecksPass.results], ran: lastChecksPass.ran }
+    : null;
+}
+
+/** True when the most recent checks-gate settle asked the agent to continue. */
+export function checksRequestedContinue(): boolean {
+  return checksContinueRequested;
+}
+
+/** Reset recorded checks-gate state (tests and new tasks). */
+export function resetChecksState(): void {
+  lastChecksPass = null;
+  checksContinueRequested = false;
+}
+
+function recordChecksPass(fingerprint: string, results: CheckResult[], ran: boolean): void {
+  lastChecksPass = { fingerprint, results: [...results], ran };
+}
+
+function ignoredFingerprintPath(file: string, ignorePrefixes: string[]): boolean {
+  const normalized = file.replace(/^\.\//, "");
+  return ignorePrefixes.some((prefix) => {
+    const p = prefix.replace(/^\.\//, "").replace(/\/+$/, "");
+    return normalized === p || normalized.startsWith(`${p}/`);
+  });
+}
+
+/**
+ * Content fingerprint of the working tree: HEAD plus dirty-file hashes.
+ * A later commit or edit changes the fingerprint and makes a recorded pass stale.
+ * Run-log / handoff artifacts under `ignorePrefixes` are excluded so writing
+ * them does not invalidate a recorded pass.
+ */
+export function computeWorktreeFingerprint(cwd: string, ignorePrefixes: string[] = [".pi/runs"]): string {
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8" });
+  const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8" });
+  const files = (status.status === 0 ? parsePorcelainZ(status.stdout ?? "") : []).filter(
+    (file) => !ignoredFingerprintPath(file, ignorePrefixes)
+  );
+  const parts = [`head:${(head.stdout ?? "").trim()}`];
+  for (const file of [...files].sort()) {
+    parts.push(`${file}:${hashFile(resolve(cwd, file))}`);
+  }
+  return createHash("sha1").update(parts.join("\n")).digest("hex");
 }
 
 export default function checksGate(pi: ExtensionAPI): void {
@@ -46,11 +105,13 @@ export default function checksGate(pi: ExtensionAPI): void {
   // requests a continuation, which starts a new low-level run
   onTaskStart(pi, async (_event, ctx) => {
     retries = 0;
+    resetChecksState();
     baseline = await snapshotDirtyFiles(pi, ctx.cwd);
   });
 
   pi.on("agent_before_settle", async (event, ctx) => {
     const config = getEffectiveConfig(ctx);
+    checksContinueRequested = false;
 
     if (config.checks.runOn === "off") {
       return;
@@ -71,20 +132,24 @@ export default function checksGate(pi: ExtensionAPI): void {
     const codeFiles = changedDuringRun.filter((f) => !isInPlanDir(f, config.planDir));
 
     if (codeFiles.length === 0) {
+      recordChecksPass(computeWorktreeFingerprint(ctx.cwd, [config.runLog.dir]), [], false);
       return;
     }
 
     const components = getComponentsWithChecks(codeFiles, config);
 
     if (components.length === 0) {
+      recordChecksPass(computeWorktreeFingerprint(ctx.cwd, [config.runLog.dir]), [], false);
       return;
     }
 
     const failures: string[] = [];
+    const ranResults: CheckResult[] = [];
 
     for (const component of components) {
       const results = await runComponentChecks(pi, ctx.cwd, component, config.checks.defaultTimeout, config.checks.strict);
       for (const result of results) {
+        ranResults.push(result);
         const payload: CheckEvent = { component: result.component, checkType: result.checkType, success: result.success };
         pi.events.emit(HARNESS_EVENTS.check, payload);
         if (!result.success) {
@@ -93,11 +158,18 @@ export default function checksGate(pi: ExtensionAPI): void {
       }
     }
 
+    recordChecksPass(computeWorktreeFingerprint(ctx.cwd, [config.runLog.dir]), ranResults, true);
+
     if (failures.length === 0) {
       return;
     }
 
     retries++;
+    const willContinue = retries <= config.checks.maxRetries;
+    checksContinueRequested = willContinue;
+    if (!willContinue) {
+      return;
+    }
 
     return {
       entries: [
@@ -185,4 +257,65 @@ async function runComponentChecks(
   }
 
   return results;
+}
+
+/**
+ * Fallback check runner for handoff when checks-gate did not run or the tree
+ * is stale. Uses the same component mapping and commands as the settle gate.
+ */
+export function runChecksSync(
+  cwd: string,
+  config: HarnessConfigWithDefaults,
+  files: string[]
+): CheckResult[] {
+  const codeFiles = files.filter((f) => !isInPlanDir(f, config.planDir));
+  const components = getComponentsWithChecks(codeFiles, config);
+  const results: CheckResult[] = [];
+
+  for (const component of components) {
+    const checks = [
+      { type: "test" as const, cmd: component.test },
+      { type: "lint" as const, cmd: component.lint },
+      { type: "typecheck" as const, cmd: component.typecheck },
+      { type: "eval" as const, cmd: component.eval },
+    ];
+    for (const check of checks) {
+      if (!check.cmd) continue;
+      const timeout = check.cmd.timeout ?? config.checks.defaultTimeout;
+      const command =
+        config.checks.strict && check.type === "lint"
+          ? rewriteLintCommand(check.cmd.command, cwd).command
+          : check.cmd.command;
+      const ran = spawnSync("sh", ["-c", command], {
+        cwd,
+        encoding: "utf-8",
+        timeout,
+      });
+      results.push({
+        component: component.name,
+        checkType: check.type,
+        success: (ran.status ?? 1) === 0,
+        output: `${ran.stdout ?? ""}${ran.stderr ?? ""}`,
+      });
+    }
+  }
+
+  recordChecksPass(computeWorktreeFingerprint(cwd, [config.runLog.dir]), results, results.length > 0);
+  return results;
+}
+
+/** Files changed versus `baseRef`, plus dirty working-tree paths. */
+export function changedFilesSince(cwd: string, baseRef: string): string[] {
+  const names = new Set<string>();
+  const diff = spawnSync("git", ["diff", "--name-only", baseRef], { cwd, encoding: "utf-8" });
+  if (diff.status === 0) {
+    for (const line of (diff.stdout ?? "").split("\n")) {
+      if (line.trim()) names.add(line.trim());
+    }
+  }
+  const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8" });
+  if (status.status === 0) {
+    for (const file of parsePorcelainZ(status.stdout ?? "")) names.add(file);
+  }
+  return [...names];
 }

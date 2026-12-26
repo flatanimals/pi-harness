@@ -54,6 +54,18 @@ export function restrictUntrustedConfig(
     config.containment.blockPublish,
     defaults.containment.blockPublish
   );
+  // Handoff: cannot skip required checks or enable an automatic branch push
+  out.handoff.requireChecks = reset(
+    "handoff.requireChecks",
+    config.handoff.requireChecks,
+    defaults.handoff.requireChecks
+  );
+  out.handoff.pushBranch = reset(
+    "handoff.pushBranch",
+    config.handoff.pushBranch,
+    defaults.handoff.pushBranch
+  );
+
   // Protected refs may grow, never shrink below the defaults
   const protectedRefs = [...new Set([...defaults.containment.protectedRefs, ...config.containment.protectedRefs])];
   if (JSON.stringify(protectedRefs) !== JSON.stringify(config.containment.protectedRefs)) {

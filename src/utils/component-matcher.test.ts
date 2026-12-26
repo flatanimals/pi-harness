@@ -37,7 +37,7 @@ const makeConfig = (components: Component[]): HarnessConfigWithDefaults => ({
     blockPublish: true,
   },
   budget: {},
-  handoff: { pushBranch: false },
+  handoff: { requireChecks: true, requireEval: false, evalCaseIds: [], evalTags: [], pushBranch: false },
 });
 
 describe("matchGlob", () => {
