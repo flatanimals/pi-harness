@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Package runners and `env -S` no longer drop inline `--call` / `-c` /
+  `--split-string` scripts, and empty unwraps are not treated as read-only.
+  `npm exec`, `pnpm dlx`, and `yarn dlx` unwrap like `npx`.
+- CLI trust treats `harness.json` and `.pi/harness.json` as trust-requiring
+  project resources, including when `pi-harness run` or `scan` is invoked
+  from a subdirectory of the config root.
+- Git `-C` overrides are applied sequentially. `git -c core.worktree=...`
+  is a work-tree override. Contained mode compares the resolved git dir to
+  the worktree git dir and fails closed after an unresolvable `cd`.
+- Configured check commands reject command substitutions, `&&` / `||` / `;`
+  chaining, and `rg --pre` / `--pre-glob` filters.
+- Nested wrappers are unwrapped before patch-apply checks. `patch` /
+  `git apply` fail closed when `-p` is not 1 or when `--directory` /
+  `--output` cannot be proven outside protected paths.
+- Handoff eval reuse uses in-process attestation only. A non-default
+  `runLog.dir` is added to effective protected paths. Untrusted config
+  resets `containment.allowedCommands`. Headless ref-guard blocks
+  `git commit` whenever the resolved HEAD is a protected ref.
+
+
 - Secret-scan resolves the repository targeted by `git commit` / `git push`
   (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`) and fails
   closed when that target cannot be verified, instead of scanning only the

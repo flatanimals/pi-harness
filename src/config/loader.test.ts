@@ -219,6 +219,16 @@ describe("config loader", () => {
       }
     });
 
+    it("protects a non-default runLog.dir", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(join(testDir, ".pi", "harness.json"), JSON.stringify({ runLog: { dir: "var/runs" } }));
+      const result = loadConfig(testDir);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.config.protectedPaths).toEqual(expect.arrayContaining(["var/runs", "var/runs/"]));
+      }
+    });
+
     it("auto-exempts planDir from approval", () => {
       mkdirSync(join(testDir, ".pi"));
       writeFileSync(

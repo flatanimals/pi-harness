@@ -83,6 +83,11 @@ export function restrictUntrustedConfig(
     ignored.push("containment.protectedRefs");
   }
   out.containment.protectedRefs = protectedRefs;
+  out.containment.allowedCommands = reset(
+    "containment.allowedCommands",
+    config.containment.allowedCommands,
+    defaults.containment.allowedCommands
+  );
 
   // Commands from the repo would run via sh -c and skip approval
   let strippedCommands = false;

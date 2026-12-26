@@ -566,7 +566,6 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     baseRef: baseSha,
     config,
     budgetExceeded: budgetHit,
-    previous,
     budgetSnapshot,
     approvalBlocked,
     ...(budgetReason !== undefined ? { budgetReason } : {}),

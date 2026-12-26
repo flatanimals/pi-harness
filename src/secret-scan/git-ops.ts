@@ -148,12 +148,24 @@ export function analyzeGitOps(command: string): GitOpAnalysis {
 }
 
 export interface GitTargeting {
-  /** `-C` / `-C=` directory override. */
-  cwdOverride?: string;
+  /** Sequential `-C` / `-C=` directory overrides, applied in order. */
+  cwdOverrides?: string[];
   gitDir?: string;
   workTree?: string;
   envGitDir?: string;
   envWorkTree?: string;
+}
+
+function pushCwdOverride(targeting: GitTargeting, value: string): void {
+  targeting.cwdOverrides = [...(targeting.cwdOverrides ?? []), value];
+}
+
+function configWorkTree(entry: string): string | undefined {
+  const trimmed = entry.trim();
+  const match = /^(?:core\.worktree)\s*=\s*(.*)$/i.exec(trimmed);
+  if (!match) return undefined;
+  const value = match[1]!.replace(/^["']|["']$/g, "");
+  return value || undefined;
 }
 
 /**
@@ -175,7 +187,7 @@ function parseGit(args: string[]): {
     if (a === "-C" || a === "--git-dir" || a === "--work-tree") {
       const value = args[i + 1];
       if (value !== undefined) {
-        if (a === "-C") targeting.cwdOverride = value;
+        if (a === "-C") pushCwdOverride(targeting, value);
         else if (a === "--git-dir") targeting.gitDir = value;
         else targeting.workTree = value;
       }
@@ -183,7 +195,7 @@ function parseGit(args: string[]): {
       continue;
     }
     if (a.startsWith("-C") && a.length > 2) {
-      targeting.cwdOverride = a.slice(2).replace(/^=/, "");
+      pushCwdOverride(targeting, a.slice(2).replace(/^=/, ""));
       i += 1;
       continue;
     }
@@ -197,11 +209,26 @@ function parseGit(args: string[]): {
       i += 1;
       continue;
     }
+    if (a.startsWith("-c=") && a.length > 3) {
+      const entry = a.slice(3);
+      globals.push(entry);
+      const workTree = configWorkTree(entry);
+      if (workTree) targeting.workTree = workTree;
+      i += 1;
+      continue;
+    }
     if (GIT_GLOBALS_WITH_VALUE.has(a)) {
-      if (a === "-c" && args[i + 1] !== undefined) globals.push(args[i + 1]!);
+      if (a === "-c" && args[i + 1] !== undefined) {
+        globals.push(args[i + 1]!);
+        const workTree = configWorkTree(args[i + 1]!);
+        if (workTree) targeting.workTree = workTree;
+      }
       i += 2;
     } else if (/^-c./.test(a)) {
-      globals.push(a.slice(2));
+      const entry = a.slice(2);
+      globals.push(entry);
+      const workTree = configWorkTree(entry);
+      if (workTree) targeting.workTree = workTree;
       i += 1;
     } else if (a.startsWith("-")) {
       i += 1;
@@ -264,11 +291,16 @@ export function collectGitInvocations(command: string): GitInvocation[] {
 
     const { sub, globals, rest, targeting } = parseGit(args);
     if (!sub) return;
+    const mergedOverrides = [...(envTargeting.cwdOverrides ?? []), ...(targeting.cwdOverrides ?? [])];
     found.push({
       sub,
       rest,
       globals,
-      targeting: { ...envTargeting, ...targeting },
+      targeting: {
+        ...envTargeting,
+        ...targeting,
+        ...(mergedOverrides.length > 0 ? { cwdOverrides: mergedOverrides } : {}),
+      },
     });
   };
 
@@ -525,7 +557,11 @@ export function isGitWriteSubcommand(sub: string, rest: string[] = []): boolean 
 
 export function gitInvocationHasTargetOverride(targeting: GitTargeting): boolean {
   return Boolean(
-    targeting.cwdOverride || targeting.gitDir || targeting.workTree || targeting.envGitDir || targeting.envWorkTree
+    (targeting.cwdOverrides && targeting.cwdOverrides.length > 0) ||
+    targeting.gitDir ||
+    targeting.workTree ||
+    targeting.envGitDir ||
+    targeting.envWorkTree
   );
 }
 
@@ -544,9 +580,10 @@ export interface ResolvedGitRepo {
  * Returns null when the target cannot be verified (fail closed).
  */
 export function resolveGitInvocationRepo(sessionCwd: string, targeting: GitTargeting): ResolvedGitRepo | null {
-  const base = targeting.cwdOverride
-    ? resolveMaybeRelative(sessionCwd, targeting.cwdOverride)
-    : sessionCwd;
+  let base = sessionCwd;
+  for (const override of targeting.cwdOverrides ?? []) {
+    base = resolveMaybeRelative(base, override);
+  }
 
   const env: NodeJS.ProcessEnv = { ...process.env };
   const gitDir = targeting.gitDir ?? targeting.envGitDir;
@@ -554,40 +591,44 @@ export function resolveGitInvocationRepo(sessionCwd: string, targeting: GitTarge
   if (gitDir) env.GIT_DIR = resolveMaybeRelative(base, gitDir);
   if (workTree) env.GIT_WORK_TREE = resolveMaybeRelative(base, workTree);
 
-  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], {
-    cwd: base,
-    env,
-    encoding: "utf-8",
-  });
-  const gitDirRun = spawnSync("git", ["rev-parse", "--absolute-git-dir"], {
-    cwd: base,
-    env,
-    encoding: "utf-8",
-  });
-  if (gitDirRun.status !== 0) return null;
+  try {
+    const top = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd: base,
+      env,
+      encoding: "utf-8",
+    });
+    const gitDirRun = spawnSync("git", ["rev-parse", "--absolute-git-dir"], {
+      cwd: base,
+      env,
+      encoding: "utf-8",
+    });
+    if (gitDirRun.status !== 0) return null;
 
-  let resolvedWorkTree: string;
-  if (top.status === 0 && (top.stdout ?? "").trim()) {
-    resolvedWorkTree = canonicalPath((top.stdout ?? "").trim());
-  } else if (workTree) {
-    resolvedWorkTree = canonicalPath(resolveMaybeRelative(base, workTree));
-  } else {
+    let resolvedWorkTree: string;
+    if (top.status === 0 && (top.stdout ?? "").trim()) {
+      resolvedWorkTree = canonicalPath((top.stdout ?? "").trim());
+    } else if (workTree) {
+      resolvedWorkTree = canonicalPath(resolveMaybeRelative(base, workTree));
+    } else {
+      return null;
+    }
+
+    const branchRun = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: base,
+      env,
+      encoding: "utf-8",
+    });
+    const rawBranch = branchRun.status === 0 ? (branchRun.stdout ?? "").trim() : "";
+    const branch = rawBranch && rawBranch !== "HEAD" ? rawBranch : null;
+
+    return {
+      workTree: resolvedWorkTree,
+      gitDir: canonicalPath((gitDirRun.stdout ?? "").trim()),
+      branch,
+    };
+  } catch {
     return null;
   }
-
-  const branchRun = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-    cwd: base,
-    env,
-    encoding: "utf-8",
-  });
-  const rawBranch = branchRun.status === 0 ? (branchRun.stdout ?? "").trim() : "";
-  const branch = rawBranch && rawBranch !== "HEAD" ? rawBranch : null;
-
-  return {
-    workTree: resolvedWorkTree,
-    gitDir: canonicalPath((gitDirRun.stdout ?? "").trim()),
-    branch,
-  };
 }
 
 /** Previous-branch aliases (`-`, `@{-1}`) cannot be resolved to a named ref. */

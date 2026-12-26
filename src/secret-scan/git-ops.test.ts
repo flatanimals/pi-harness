@@ -1,10 +1,15 @@
 import { describe, it, expect } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import {
   analyzeCheckoutOrSwitch,
   analyzeGitOps,
   analyzePush,
   collectGitInvocations,
   refMatchesProtected,
+  resolveGitInvocationRepo,
 } from "./git-ops.js";
 import { splitCommands } from "../utils/shell.js";
 
@@ -219,12 +224,48 @@ describe("checkout / switch / push ref parsing", () => {
   });
 
   it("records -C, --git-dir, --work-tree, and GIT_DIR targeting", () => {
-    expect(collectGitInvocations("git -C /primary add tracked.txt")[0]?.targeting.cwdOverride).toBe("/primary");
+    expect(collectGitInvocations("git -C /primary add tracked.txt")[0]?.targeting.cwdOverrides).toEqual(["/primary"]);
     expect(collectGitInvocations("git --git-dir=/primary/.git --work-tree=/primary commit -m x")[0]?.targeting).toEqual(
       expect.objectContaining({ gitDir: "/primary/.git", workTree: "/primary" })
     );
     expect(collectGitInvocations("GIT_DIR=/primary/.git GIT_WORK_TREE=/primary git commit -m x")[0]?.targeting).toEqual(
       expect.objectContaining({ envGitDir: "/primary/.git", envWorkTree: "/primary" })
     );
+  });
+
+  it("records sequential -C overrides instead of keeping only the last one", () => {
+    expect(collectGitInvocations("git -C /tmp -C repo add tracked.txt")[0]?.targeting.cwdOverrides).toEqual([
+      "/tmp",
+      "repo",
+    ]);
+  });
+
+  it("parses git -c core.worktree as a work-tree override", () => {
+    expect(collectGitInvocations("git -c core.worktree=/primary add tracked.txt")[0]?.targeting.workTree).toBe(
+      "/primary"
+    );
+    expect(collectGitInvocations("git -c=core.worktree=/other commit -m x")[0]?.targeting.workTree).toBe("/other");
+    expect(collectGitInvocations("git -ccore.worktree=/nested status")[0]?.targeting.workTree).toBe("/nested");
+  });
+});
+
+describe("resolveGitInvocationRepo sequential -C", () => {
+  it("applies -C directories in order", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "git-seq-c-")));
+    const nested = join(root, "repo");
+    mkdirSync(nested);
+    spawnSync("git", ["init"], { cwd: nested });
+    spawnSync("git", ["config", "user.email", "seq@example.com"], { cwd: nested });
+    spawnSync("git", ["config", "user.name", "Seq"], { cwd: nested });
+    writeFileSync(join(nested, "tracked.txt"), "v1\n");
+    spawnSync("git", ["add", "tracked.txt"], { cwd: nested });
+    spawnSync("git", ["commit", "-m", "init"], { cwd: nested });
+    try {
+      const targeting = collectGitInvocations(`git -C ${root} -C repo rev-parse HEAD`)[0]?.targeting ?? {};
+      const resolved = resolveGitInvocationRepo(root, targeting);
+      expect(resolved?.workTree).toBe(nested);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

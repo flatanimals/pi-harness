@@ -154,6 +154,8 @@ function setupTestDir(): string {
   spawnSyncGit(testDir, ["config", "user.name", "E2E"]);
   spawnSyncGit(testDir, ["add", "src/ok.ts"]);
   spawnSyncGit(testDir, ["commit", "-m", "init"]);
+  // Headless ref-guard blocks commits on protected refs such as main/master.
+  spawnSyncGit(testDir, ["checkout", "-b", "feature/e2e"]);
 
   return testDir;
 }

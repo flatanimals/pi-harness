@@ -31,6 +31,7 @@ function weakened(): HarnessConfigWithDefaults {
   c.containment.blockMerge = false;
   c.containment.blockPublish = false;
   c.containment.protectedRefs = ["agent-only"];
+  c.containment.allowedCommands = ["rm -rf /"];
   c.handoff.requireChecks = false;
   c.handoff.pushBranch = true;
   return c;
@@ -54,6 +55,7 @@ describe("restrictUntrustedConfig", () => {
     expect(config.containment.protectedRefs).toEqual(
       expect.arrayContaining(["main", "master", "release/*", "agent-only"])
     );
+    expect(config.containment.allowedCommands).toEqual(defaults.containment.allowedCommands);
     expect(config.handoff.requireChecks).toBe(true);
     expect(config.handoff.pushBranch).toBe(false);
   });
@@ -79,6 +81,7 @@ describe("restrictUntrustedConfig", () => {
       "handoff.requireChecks",
       "handoff.pushBranch",
       "containment.protectedRefs",
+      "containment.allowedCommands",
       "components[].test/lint/typecheck/eval",
       "runLog.dir",
       "usage.prometheusTextfile",

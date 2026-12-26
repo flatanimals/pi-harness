@@ -456,10 +456,8 @@ export function unwrapCommand(name: string, args: string[]): Unwrapped | null {
     case "sudo":
     case "doas":
       return { kind: "tokens", tokens: skipOptions(args, ["-u", "-g", "-C", "-D", "-h", "-p", "-U", "-r", "-t"]) };
-    case "env": {
-      const rest = skipOptions(args, ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]);
-      return { kind: "tokens", tokens: stripEnvAssignments(rest) };
-    }
+    case "env":
+      return unwrapEnv(args);
     case "command":
       if (args.some((a) => a === "-v" || a === "-V")) return { kind: "tokens", tokens: [] };
       return { kind: "tokens", tokens: skipOptions(args, []) };
@@ -496,16 +494,61 @@ export function unwrapCommand(name: string, args: string[]): Unwrapped | null {
     case "pnpx":
     case "bunx":
       return unwrapPackageRunner(args);
+    case "npm":
+      if (args[0] === "exec" || args[0] === "x") return unwrapPackageRunner(args.slice(1));
+      return null;
+    case "pnpm":
+    case "yarn":
+      if (args[0] === "dlx") return unwrapPackageRunner(args.slice(1));
+      return null;
     default:
       return null;
   }
 }
 
+const ENV_FLAGS_WITH_VALUE = new Set(["-u", "--unset"]);
+
+/**
+ * Unwrap `env`. `-S` / `--split-string` is an inline script; `-C` / `--chdir`
+ * changes directory and cannot be proven safe here, so it is opaque.
+ */
+function unwrapEnv(args: string[]): Unwrapped {
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i]!;
+    if (a === "--") {
+      i += 1;
+      break;
+    }
+    if (a === "-S" || a === "--split-string") {
+      const value = args[i + 1];
+      if (value === undefined || value === "") return { kind: "opaque" };
+      const rest = args.slice(i + 2);
+      return { kind: "script", script: rest.length > 0 ? `${value} ${rest.join(" ")}` : value };
+    }
+    if (a.startsWith("--split-string=")) {
+      const value = a.slice("--split-string=".length);
+      if (!value) return { kind: "opaque" };
+      const rest = args.slice(i + 1);
+      return { kind: "script", script: rest.length > 0 ? `${value} ${rest.join(" ")}` : value };
+    }
+    if (a.startsWith("-S") && a.length > 2) {
+      const value = a.slice(2);
+      const rest = args.slice(i + 1);
+      return { kind: "script", script: rest.length > 0 ? `${value} ${rest.join(" ")}` : value };
+    }
+    if (a === "-C" || a === "--chdir" || a.startsWith("--chdir=") || (a.startsWith("-C") && a.length > 2)) {
+      return { kind: "opaque" };
+    }
+    if (!a.startsWith("-") || a === "-") break;
+    i += ENV_FLAGS_WITH_VALUE.has(a) ? 2 : 1;
+  }
+  return { kind: "tokens", tokens: stripEnvAssignments(args.slice(i)) };
+}
+
 const PACKAGE_RUNNER_FLAGS_WITH_VALUE = new Set([
   "-p",
   "--package",
-  "-c",
-  "--call",
   "--shell",
   "--node-options",
   "--userconfig",
@@ -513,8 +556,9 @@ const PACKAGE_RUNNER_FLAGS_WITH_VALUE = new Set([
 ]);
 
 /**
- * Unwrap `npx` / `pnpx` / `bunx` so gates see the inner command
- * (`npx -y npm publish` → `npm publish`).
+ * Unwrap `npx` / `pnpx` / `bunx` / `npm exec` / `pnpm dlx` / `yarn dlx` so
+ * gates see the inner command (`npx -y npm publish` → `npm publish`).
+ * `-c` / `--call` is an inline script and must not be dropped.
  */
 function unwrapPackageRunner(args: string[]): Unwrapped {
   let i = 0;
@@ -525,7 +569,17 @@ function unwrapPackageRunner(args: string[]): Unwrapped {
       break;
     }
     if (!a.startsWith("-") || a === "-") break;
-    if (a.startsWith("--package=") || a.startsWith("--call=")) {
+    if (a === "-c" || a === "--call") {
+      const value = args[i + 1];
+      if (value === undefined || value === "") return { kind: "opaque" };
+      return { kind: "script", script: value };
+    }
+    if (a.startsWith("--call=")) {
+      const value = a.slice("--call=".length);
+      if (!value) return { kind: "opaque" };
+      return { kind: "script", script: value };
+    }
+    if (a.startsWith("--package=")) {
       i += 1;
       continue;
     }
@@ -535,7 +589,9 @@ function unwrapPackageRunner(args: string[]): Unwrapped {
     }
     i += 1;
   }
-  return { kind: "tokens", tokens: args.slice(i) };
+  const tokens = args.slice(i);
+  if (tokens.length === 0) return { kind: "opaque" };
+  return { kind: "tokens", tokens };
 }
 
 /** Skip leading options (and the values of options listed in `withValue`). */

@@ -201,4 +201,36 @@ describe("contained git targeting", () => {
     expect(evaluateContainedBash("git add inside.txt", opts).allow).toBe(true);
     expect(evaluateContainedBash("git commit -m contained", opts).allow).toBe(true);
   });
+
+  it("fails closed on git writes after an unresolvable cd", () => {
+    const created = createContainedWorktree(root, "escape3", "HEAD");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const cwd = created.worktree.path;
+    const opts = { ...allow, cwd, worktreeRoot: cwd };
+    expect(evaluateContainedBash("cd $HOME && git add tracked.txt", opts).allow).toBe(false);
+    expect(evaluateContainedBash("cd - && git commit -m pwn", opts).allow).toBe(false);
+    expect(evaluateContainedBash("cd ~ && git add tracked.txt", opts).allow).toBe(false);
+    expect(evaluateContainedBash("cd && git add tracked.txt", opts).allow).toBe(false);
+  });
+
+  it("blocks git writes whose --git-dir is not the worktree git dir", () => {
+    const created = createContainedWorktree(root, "escape4", "HEAD");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const cwd = created.worktree.path;
+    const opts = { ...allow, cwd, worktreeRoot: cwd };
+    expect(
+      evaluateContainedBash(`git --git-dir=${root}/.git add tracked.txt`, opts).allow
+    ).toBe(false);
+  });
+
+  it("blocks git -c core.worktree targeting the primary checkout", () => {
+    const created = createContainedWorktree(root, "escape5", "HEAD");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const cwd = created.worktree.path;
+    const opts = { ...allow, cwd, worktreeRoot: cwd };
+    expect(evaluateContainedBash(`git -c core.worktree=${root} add tracked.txt`, opts).allow).toBe(false);
+  });
 });

@@ -379,6 +379,8 @@ function classify(input: string[]): SegmentAnalysis {
         return args.includes("fix") ? mutating(`${name} audit fix`) : { ...READ_ONLY };
       }
       break;
+    case "patch":
+      return mutating("mutating command: patch", extractPatchWritePaths(args));
   }
 
   const joined = [name, ...args].join(" ");
@@ -511,6 +513,9 @@ function classifyGit(args: string[]): SegmentAnalysis {
       return ro(rest[0] === "status" || rest[0] === "summary");
     case "config":
       return ro(isConfigRead(rest));
+    case "apply":
+    case "am":
+      return mutating(`mutating command: git ${sub}`, extractGitApplyWritePaths(rest));
     default:
       return mutating(`mutating command: git ${sub}`, extractPaths(rest));
   }
@@ -771,21 +776,25 @@ function collectSimpleCommands(command: string): Array<{ name: string; args: str
       if (tokens.length === 0) continue;
       const name = commandName(tokens[0]!);
       const args = tokens.slice(1);
-      const wrapped = unwrapCommand(name, args);
-      if (wrapped?.kind === "tokens") {
-        if (wrapped.tokens.length === 0) continue;
-        found.push({
-          name: commandName(wrapped.tokens[0]!),
-          args: wrapped.tokens.slice(1),
-          segment,
-        });
-        continue;
+      let currentName = name;
+      let currentArgs = args;
+      let wrapped = unwrapCommand(currentName, currentArgs);
+      while (wrapped?.kind === "tokens") {
+        if (wrapped.tokens.length === 0) {
+          currentName = "";
+          currentArgs = [];
+          break;
+        }
+        currentName = commandName(wrapped.tokens[0]!);
+        currentArgs = wrapped.tokens.slice(1);
+        wrapped = unwrapCommand(currentName, currentArgs);
       }
+      if (!currentName) continue;
       if (wrapped?.kind === "script") {
         visitScript(wrapped.script);
         continue;
       }
-      found.push({ name, args, segment });
+      found.push({ name: currentName, args: currentArgs, segment });
     }
     for (const sub of inner) visitScript(sub);
   };
@@ -793,12 +802,71 @@ function collectSimpleCommands(command: string): Array<{ name: string; args: str
   return found;
 }
 
+const PATCH_VALUE_FLAGS = ["-p", "-d", "-D", "-o", "-r", "-B", "-z", "--directory", "--output", "--reject-file"];
+const GIT_APPLY_VALUE_FLAGS = ["--directory", "-p", "--exclude", "--include", "--whitespace"];
+
+function optionValue(args: string[], names: string[]): string | undefined {
+  const values = optionValues(args, names);
+  if (values.length > 0) return values[values.length - 1];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    for (const n of names) {
+      if (!n.startsWith("--") && a.startsWith(n) && a.length > n.length && !a.startsWith("--")) {
+        return a.slice(n.length).replace(/^=/, "");
+      }
+    }
+  }
+  return undefined;
+}
+
+function extractPatchWritePaths(args: string[]): string[] {
+  return unique(
+    [
+      ...extractPaths(args),
+      ...optionValues(args, ["-o", "--output", "-d", "--directory"]),
+      ...attachedShortValues(args, ["-o", "-d"]),
+    ].map(normalizePath)
+  );
+}
+
+function extractGitApplyWritePaths(args: string[]): string[] {
+  return unique(
+    [...extractPaths(args), ...optionValues(args, ["--directory"]), ...attachedDirectoryValues(args)].map(normalizePath)
+  );
+}
+
+function attachedShortValues(args: string[], flags: string[]): string[] {
+  const values: string[] = [];
+  for (const a of args) {
+    for (const flag of flags) {
+      if (a.startsWith(flag) && a.length > flag.length && !a.startsWith("--")) {
+        values.push(a.slice(flag.length).replace(/^=/, ""));
+      }
+    }
+  }
+  return values;
+}
+
+function attachedDirectoryValues(args: string[]): string[] {
+  return args.filter((a) => a.startsWith("--directory=")).map((a) => a.slice("--directory=".length));
+}
+
+function stripLevel(args: string[]): number | null {
+  const raw = optionValue(args, ["-p"]);
+  if (raw === undefined) return null;
+  if (!/^\d+$/.test(raw)) return Number.NaN;
+  return Number(raw);
+}
+
+function overrideCannotBeProvenSafe(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  if (!value || value.startsWith("$") || value.startsWith("~") || value.includes("$")) return true;
+  return false;
+}
+
 function patchFilesFromCommand(name: string, args: string[], segment: string): string[] | null {
   if (name === "patch") {
-    const files = [
-      ...positionals(args, ["-p", "-d", "-D", "-o", "-r", "-B", "-z", "--directory", "--output", "--reject-file"]),
-      ...stdinRedirectTargets(segment),
-    ];
+    const files = [...positionals(args, PATCH_VALUE_FLAGS), ...stdinRedirectTargets(segment)];
     return files;
   }
   if (name === "git") {
@@ -806,7 +874,32 @@ function patchFilesFromCommand(name: string, args: string[], segment: string): s
     if (!sub || !PATCH_APPLY_GIT_SUBS.has(sub)) return null;
     const subIndex = args.indexOf(sub);
     const rest = subIndex >= 0 ? args.slice(subIndex + 1) : [];
-    return [...positionals(rest, ["--directory", "-p", "--exclude", "--include", "--whitespace"]), ...stdinRedirectTargets(segment)];
+    return [...positionals(rest, GIT_APPLY_VALUE_FLAGS), ...stdinRedirectTargets(segment)];
+  }
+  return null;
+}
+
+function patchOverrideState(
+  name: string,
+  args: string[]
+): { strip: number | null; directory?: string; output?: string } | null {
+  if (name === "patch") {
+    const state: { strip: number | null; directory?: string; output?: string } = { strip: stripLevel(args) };
+    const directory = optionValue(args, ["-d", "--directory"]);
+    const output = optionValue(args, ["-o", "--output"]);
+    if (directory !== undefined) state.directory = directory;
+    if (output !== undefined) state.output = output;
+    return state;
+  }
+  if (name === "git") {
+    const sub = gitSubcommand(args);
+    if (!sub || !PATCH_APPLY_GIT_SUBS.has(sub)) return null;
+    const subIndex = args.indexOf(sub);
+    const rest = subIndex >= 0 ? args.slice(subIndex + 1) : [];
+    const state: { strip: number | null; directory?: string; output?: string } = { strip: stripLevel(rest) };
+    const directory = optionValue(rest, ["--directory"]) ?? attachedDirectoryValues(rest)[0];
+    if (directory !== undefined) state.directory = directory;
+    return state;
   }
   return null;
 }
@@ -840,6 +933,25 @@ export function patchApplyBlocked(
   for (const cmd of collectSimpleCommands(command)) {
     const files = patchFilesFromCommand(cmd.name, cmd.args, cmd.segment);
     if (files === null) continue;
+    const overrides = patchOverrideState(cmd.name, cmd.args);
+    if (overrides?.strip !== null && overrides?.strip !== undefined && overrides.strip !== 1) {
+      return true;
+    }
+    if (overrideCannotBeProvenSafe(overrides?.directory) || overrideCannotBeProvenSafe(overrides?.output)) {
+      return true;
+    }
+    if (
+      overrides?.output &&
+      protectedPaths.some((pattern) => pathMatchesPattern(overrides.output!, pattern, cwd))
+    ) {
+      return true;
+    }
+    if (
+      overrides?.directory &&
+      protectedPaths.some((pattern) => pathMatchesPattern(overrides.directory!, pattern, cwd))
+    ) {
+      return true;
+    }
     if (files.length === 0) return true;
     for (const file of files) {
       const abs = file.startsWith("/") ? file : `${cwd}/${file}`;
@@ -851,7 +963,12 @@ export function patchApplyBlocked(
       }
       const targets = parsePatchTargets(contents);
       if (targets.length === 0) return true;
-      if (targets.some((target) => protectedPaths.some((pattern) => pathMatchesPattern(target, pattern, cwd)))) {
+      const resolvedTargets = overrides?.directory
+        ? targets.map((target) => (target.startsWith("/") ? target : posix.join(overrides.directory!, target)))
+        : targets;
+      if (
+        resolvedTargets.some((target) => protectedPaths.some((pattern) => pathMatchesPattern(target, pattern, cwd)))
+      ) {
         return true;
       }
     }
