@@ -27,7 +27,9 @@
 
 import { mkdirSync, appendFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { spawnChildEnv } from "../run/child-env.js";
 import { getConfigPath } from "../config/loader.js";
 import { getEffectiveConfig } from "./effective-config.js";
 import { redactSecrets } from "../secret-scan/redact.js";
@@ -248,8 +250,12 @@ export default function runLog(pi: ExtensionAPI): void {
     run = null;
 
     const config = getEffectiveConfig(ctx);
-    const gitResult = await pi.exec("git", GIT_STATUS_ARGS, { cwd: ctx.cwd });
-    const changedFiles = gitResult.code === 0 ? parsePorcelainZ(gitResult.stdout) : [];
+    const gitResult = spawnSync("git", GIT_STATUS_ARGS, {
+      cwd: ctx.cwd,
+      encoding: "utf-8",
+      env: spawnChildEnv(),
+    });
+    const changedFiles = gitResult.status === 0 ? parsePorcelainZ(gitResult.stdout ?? "") : [];
 
     const endData: Record<string, unknown> = {
       startTime: finished.startTime,
