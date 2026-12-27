@@ -452,4 +452,41 @@ describe("evaluateHandoff", () => {
     expect(report.evalsFailed.length).toBeGreaterThan(0);
     expect(report.passed).toBe(false);
   });
+
+  it("defaults omitted trusted to false when computing provenance", async () => {
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    writeFileSync(join(root, ".pi", "harness.json"), `${JSON.stringify({ planDir: "docs/plans" })}\n`);
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "config");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "trust-default",
+      branch: "agent/trust-default",
+      baseRef: "HEAD",
+      config: getDefaultConfig(),
+    });
+    expect(report.provenance.configSource).toBe("untrusted-sanitized");
+  });
+
+  it("reuses a frozen evalSuiteSha256 instead of rehashing the worktree", async () => {
+    const frozen = "a".repeat(64);
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "frozen-eval",
+      branch: "agent/frozen-eval",
+      baseRef: "HEAD",
+      config: getDefaultConfig(),
+      provenance: {
+        harnessVersion: "0.0.0",
+        baseRef: "HEAD",
+        baseCommit: git(root, "rev-parse", "HEAD").trim(),
+        configSource: "defaults",
+        effectiveConfigSha256: "b".repeat(64),
+        evalSuiteSha256: frozen,
+      },
+    });
+    expect(report.provenance.evalSuiteSha256).toBe(frozen);
+  });
 });

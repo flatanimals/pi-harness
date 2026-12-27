@@ -68,6 +68,7 @@ class MockPiAPI {
     const r = spawnSync(cmd, args, {
       cwd: opts?.cwd,
       encoding: "utf-8",
+      env: spawnChildEnv(),
     });
     return {
       code: r.status ?? 1,

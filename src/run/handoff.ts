@@ -316,7 +316,7 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
       baseRef: options.provenanceBaseRef ?? options.baseRef,
       baseCommit: resolveBaseCommit(options.repoRoot, options.baseRef),
       config: options.config,
-      trusted: options.trusted ?? true,
+      trusted: options.trusted ?? false,
     });
 
   const report: HandoffReport = {
@@ -402,7 +402,13 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
       report.evalsFailed = evals.ran.filter((e) => !e.passed);
       recordEvalsPass(fingerprint, evals.ran);
     }
-    report.provenance = withEvalSuiteHash(report.provenance, options.repoRoot, report.evalsRan.length > 0);
+    if (!options.provenance?.evalSuiteSha256) {
+      report.provenance = withEvalSuiteHash(
+        report.provenance,
+        options.repoRoot,
+        report.evalsRan.length > 0
+      );
+    }
   }
 
   if (report.checksFailed.length > 0 || report.evalsFailed.length > 0) {
@@ -488,6 +494,6 @@ export function listChangedFiles(cwd: string): string[] {
 
 function resolveBaseCommit(repoRoot: string, baseRef: string): string {
   if (/^[0-9a-f]{40,64}$/i.test(baseRef)) return baseRef;
-  const resolved = git(repoRoot, ["rev-parse", "--verify", baseRef]);
+  const resolved = git(repoRoot, ["rev-parse", "--verify", `${baseRef}^{commit}`]);
   return resolved.status === 0 ? resolved.stdout.trim() : baseRef;
 }

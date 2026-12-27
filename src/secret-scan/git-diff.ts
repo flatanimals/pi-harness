@@ -3,6 +3,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { spawnGitTargetEnv } from "../run/child-env.js";
 
 /** Repository a commit/push scan should inspect. */
 export interface GitDiffTarget {
@@ -17,9 +18,10 @@ function asTarget(cwdOrTarget: string | GitDiffTarget): GitDiffTarget {
 
 function git(args: string[], cwdOrTarget: string | GitDiffTarget): { stdout: string; status: number; stderr: string } {
   const target = asTarget(cwdOrTarget);
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  if (target.gitDir) env.GIT_DIR = target.gitDir;
-  if (target.workTree) env.GIT_WORK_TREE = target.workTree;
+  const env = spawnGitTargetEnv({
+    ...(target.gitDir ? { gitDir: target.gitDir } : {}),
+    ...(target.workTree ? { workTree: target.workTree } : {}),
+  });
   const result = spawnSync("git", args, {
     cwd: target.cwd,
     env,

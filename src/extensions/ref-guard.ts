@@ -10,6 +10,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { spawnChildEnv } from "../run/child-env.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getEffectiveConfig } from "./effective-config.js";
 import { HARNESS_EVENTS, type BlockEvent } from "./events.js";
@@ -44,6 +45,7 @@ function currentBranch(cwd: string): string | null {
   const r = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
     cwd,
     encoding: "utf-8",
+    env: spawnChildEnv(),
   });
   if (r.status !== 0) return null;
   const name = (r.stdout ?? "").trim();

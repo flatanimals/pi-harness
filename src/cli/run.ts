@@ -5,7 +5,8 @@
  * Usage:
  *   pi-harness run [--prompt <text>] [--prompt-file <path>] [--base-ref <ref>]
  *                  [--push-branch] [--max-cost <usd>] [--max-turns <n>]
- *                  [--max-wall-clock <duration>]
+ *                  [--max-wall-clock <duration>] [--env-mode allowlist|inherit]
+ *                  [--allow-env <name>]
  *   pi-harness run prune
  *
  * Exit codes are run-specific (see RUN_EXIT). They are not EVAL_EXIT.
@@ -50,11 +51,13 @@ import { defaultEvalConfigPath, loadEvalSuite, selectCases } from "../eval/loade
 import { spawnSync } from "node:child_process";
 import {
   buildChildEnv,
+  isEnvVarName,
   resolveChildEnvPolicy,
+  setActivePiChildEnv,
   setActiveRunChildEnv,
   spawnChildEnv,
 } from "../run/child-env.js";
-import { computeHandoffProvenance } from "../run/provenance.js";
+import { computeHandoffProvenance, hashEvalSuite } from "../run/provenance.js";
 
 /** CLI exit codes for `pi-harness run`. Distinct from EVAL_EXIT. */
 export const RUN_EXIT = {
@@ -194,10 +197,12 @@ export function parseRunArgs(args: string[]): RunCliOptions {
     } else if (arg === "--allow-env") {
       const value = args[++i];
       if (!value) throw new Error("--allow-env requires a variable name");
+      if (!isEnvVarName(value)) throw new Error(`--allow-env name is invalid: ${value}`);
       options.allowEnv.push(value);
     } else if (arg.startsWith("--allow-env=")) {
       const value = arg.slice("--allow-env=".length);
       if (!value) throw new Error("--allow-env requires a variable name");
+      if (!isEnvVarName(value)) throw new Error(`--allow-env name is invalid: ${value}`);
       options.allowEnv.push(value);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
@@ -457,79 +462,75 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     return RUN_EXIT.success;
   }
 
-  const repoCheck = assertGitRepo(cwd);
-  if (!repoCheck.ok) {
-    error(repoCheck.error);
-    return RUN_EXIT.setupError;
-  }
+  installRunChildEnv({ mode: "allowlist", allow: [] }, deps.env);
 
-  if (options.prune) {
-    const result = pruneContainedWorktrees(cwd);
-    if (result.removed.length === 0) {
-      log("pi-harness run prune: no leftover contained worktrees");
-    } else {
-      for (let i = 0; i < result.removed.length; i++) {
-        log(`removed worktree ${result.removed[i]} (kept branch ${result.keptBranches[i]})`);
-      }
+  try {
+    const repoCheck = assertGitRepo(cwd);
+    if (!repoCheck.ok) {
+      error(repoCheck.error);
+      return RUN_EXIT.setupError;
     }
-    return RUN_EXIT.success;
-  }
 
-  let prompt: string;
-  try {
-    prompt = resolvePrompt(options);
-  } catch (err) {
-    error(redactSecrets(err instanceof Error ? err.message : String(err)));
-    return RUN_EXIT.setupError;
-  }
+    if (options.prune) {
+      const result = pruneContainedWorktrees(cwd);
+      if (result.removed.length === 0) {
+        log("pi-harness run prune: no leftover contained worktrees");
+      } else {
+        for (let i = 0; i < result.removed.length; i++) {
+          log(`removed worktree ${result.removed[i]} (kept branch ${result.keptBranches[i]})`);
+        }
+      }
+      return RUN_EXIT.success;
+    }
 
-  const loadedConfig = loadRunConfig(cwd);
-  if (!loadedConfig.ok) {
-    error(redactSecrets(loadedConfig.error));
-    return RUN_EXIT.setupError;
-  }
-  const config = loadedConfig.config;
-  if (!loadedConfig.trusted && loadedConfig.ignored.length > 0) {
-    error(
-      `pi-harness: this project is not trusted, so harness.json settings that would weaken the gates were ignored: ${loadedConfig.ignored.join(", ")}. Trust the project to apply them.`
-    );
-  }
-  const handoffSetupError = validateHandoffSetup(cwd, config);
-  if (handoffSetupError) {
-    error(redactSecrets(handoffSetupError));
-    return RUN_EXIT.setupError;
-  }
-  const cliBudget: { maxCostUsd?: number; maxTurns?: number; maxWallClockMs?: number } = {};
-  if (options.maxCostUsd !== undefined) cliBudget.maxCostUsd = options.maxCostUsd;
-  if (options.maxTurns !== undefined) cliBudget.maxTurns = options.maxTurns;
-  if (options.maxWallClockMs !== undefined) cliBudget.maxWallClockMs = options.maxWallClockMs;
-  const budget = resolveBudget(cliBudget, config.budget);
-  const envPolicy = resolveChildEnvPolicy(config.containment.env, {
-    ...(options.envMode !== undefined ? { mode: options.envMode } : {}),
-    allow: options.allowEnv,
-  });
-  const pushBranch = options.pushBranch || config.handoff.pushBranch;
-  const governingConfig: HarnessConfigWithDefaults = {
-    ...structuredClone(config),
-    containment: { ...structuredClone(config.containment), env: envPolicy },
-    budget: {
-      ...config.budget,
-      maxCostUsd: budget.maxCostUsd,
-      maxTurns: budget.maxTurns,
-      maxWallClockMs: budget.maxWallClockMs,
-    },
-    handoff: { ...config.handoff, pushBranch },
-  };
+    let prompt: string;
+    try {
+      prompt = resolvePrompt(options);
+    } catch (err) {
+      error(redactSecrets(err instanceof Error ? err.message : String(err)));
+      return RUN_EXIT.setupError;
+    }
 
-  setActiveRunChildEnv(
-    buildChildEnv({
-      source: process.env,
-      policy: envPolicy,
-      ...(deps.env ? { overlay: deps.env } : {}),
-    })
-  );
+    const loadedConfig = loadRunConfig(cwd);
+    if (!loadedConfig.ok) {
+      error(redactSecrets(loadedConfig.error));
+      return RUN_EXIT.setupError;
+    }
+    const config = loadedConfig.config;
+    if (!loadedConfig.trusted && loadedConfig.ignored.length > 0) {
+      error(
+        `pi-harness: this project is not trusted, so harness.json settings that would weaken the gates were ignored: ${loadedConfig.ignored.join(", ")}. Trust the project to apply them.`
+      );
+    }
+    const handoffSetupError = validateHandoffSetup(cwd, config);
+    if (handoffSetupError) {
+      error(redactSecrets(handoffSetupError));
+      return RUN_EXIT.setupError;
+    }
+    const cliBudget: { maxCostUsd?: number; maxTurns?: number; maxWallClockMs?: number } = {};
+    if (options.maxCostUsd !== undefined) cliBudget.maxCostUsd = options.maxCostUsd;
+    if (options.maxTurns !== undefined) cliBudget.maxTurns = options.maxTurns;
+    if (options.maxWallClockMs !== undefined) cliBudget.maxWallClockMs = options.maxWallClockMs;
+    const budget = resolveBudget(cliBudget, config.budget);
+    const envPolicy = resolveChildEnvPolicy(config.containment.env, {
+      ...(options.envMode !== undefined ? { mode: options.envMode } : {}),
+      allow: options.allowEnv,
+    });
+    const pushBranch = options.pushBranch || config.handoff.pushBranch;
+    const governingConfig: HarnessConfigWithDefaults = {
+      ...structuredClone(config),
+      containment: { ...structuredClone(config.containment), env: envPolicy },
+      budget: {
+        ...config.budget,
+        maxCostUsd: budget.maxCostUsd,
+        maxTurns: budget.maxTurns,
+        maxWallClockMs: budget.maxWallClockMs,
+      },
+      handoff: { ...config.handoff, pushBranch },
+    };
 
-  try {
+    installRunChildEnv(envPolicy, deps.env);
+
     return await runContainedSession({
       cwd,
       prompt,
@@ -546,7 +547,30 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     });
   } finally {
     setActiveRunChildEnv(undefined);
+    setActivePiChildEnv(undefined);
   }
+}
+
+function installRunChildEnv(
+  policy: { mode: ChildEnvMode; allow: string[] },
+  overlay?: NodeJS.ProcessEnv
+): void {
+  setActiveRunChildEnv(
+    buildChildEnv({
+      source: process.env,
+      policy,
+      includeProviderKeys: false,
+      ...(overlay ? { overlay } : {}),
+    })
+  );
+  setActivePiChildEnv(
+    buildChildEnv({
+      source: process.env,
+      policy,
+      includeProviderKeys: true,
+      ...(overlay ? { overlay } : {}),
+    })
+  );
 }
 
 interface ContainedSessionArgs {
@@ -574,7 +598,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     return RUN_EXIT.setupError;
   }
 
-  const resolvedBase = spawnSync("git", ["rev-parse", "--verify", options.baseRef], {
+  const resolvedBase = spawnSync("git", ["rev-parse", "--verify", `${options.baseRef}^{commit}`], {
     cwd,
     encoding: "utf-8",
     env: spawnChildEnv(),
@@ -601,22 +625,34 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     PI_HARNESS_BRANCH: worktree.branch,
     PI_HARNESS_BASE_REF: baseSha,
     PI_HARNESS_PUSH_BRANCH: pushBranch ? "1" : "0",
+    PI_HARNESS_REPO_ROOT: cwd,
     ...budgetEnvOverlay(budget),
   };
-  const childEnv = buildChildEnv({
-    source: process.env,
-    policy: envPolicy,
-    overlay,
-  });
-  setActiveRunChildEnv(childEnv);
-
+  const evalSuiteSha256 = config.handoff.requireEval ? hashEvalSuite(cwd) : undefined;
   const provenance = computeHandoffProvenance({
     repoRoot: cwd,
     baseRef: options.baseRef,
     baseCommit: baseSha,
     config: governingConfig,
     trusted: args.trusted,
+    evalsRan: config.handoff.requireEval,
+    ...(evalSuiteSha256 ? { evalSuiteSha256 } : {}),
   });
+  overlay.PI_HARNESS_PROVENANCE = JSON.stringify(provenance);
+  const childEnv = buildChildEnv({
+    source: process.env,
+    policy: envPolicy,
+    overlay,
+    includeProviderKeys: false,
+  });
+  const piEnv = buildChildEnv({
+    source: process.env,
+    policy: envPolicy,
+    overlay,
+    includeProviderKeys: true,
+  });
+  setActiveRunChildEnv(childEnv);
+  setActivePiChildEnv(piEnv);
 
   log(`pi-harness run ${runId}`);
   log(`branch ${worktree.branch}`);
@@ -642,7 +678,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
       cwd: worktree.path,
       prompt,
       timeoutMs: budget.maxWallClockMs,
-      env: childEnv,
+      env: piEnv,
     });
   } catch (err) {
     error(redactSecrets(err instanceof Error ? err.message : String(err)));

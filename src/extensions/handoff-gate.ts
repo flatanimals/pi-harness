@@ -27,6 +27,7 @@ import {
   type HandoffReport,
 } from "../run/handoff.js";
 import { CONTAINED_BRANCH_PREFIX } from "../run/worktree.js";
+import { parseStampedProvenance } from "../run/provenance.js";
 
 let lastReport: HandoffReport | null = null;
 let approvalBlocked = false;
@@ -84,10 +85,12 @@ export default function handoffGate(pi: ExtensionAPI): void {
       (branch.startsWith(CONTAINED_BRANCH_PREFIX) ? branch.slice(CONTAINED_BRANCH_PREFIX.length) : "unknown");
     const baseRef = process.env.PI_HARNESS_BASE_REF ?? "HEAD";
     const budget = getBudgetSnapshot();
+    const repoRoot = process.env.PI_HARNESS_REPO_ROOT ?? ctx.cwd;
+    const stamped = parseStampedProvenance(process.env.PI_HARNESS_PROVENANCE);
 
     const report = await evaluateHandoff({
       cwd: ctx.cwd,
-      repoRoot: ctx.cwd,
+      repoRoot,
       runId,
       branch,
       baseRef,
@@ -99,6 +102,7 @@ export default function handoffGate(pi: ExtensionAPI): void {
       approvalBlocked,
       trusted: ctx.isProjectTrusted(),
       provenanceBaseRef: baseRef,
+      ...(stamped ? { provenance: stamped } : {}),
       // In-session settle records check reuse; evals run here when required so
       // a later push can reuse the same result.
       runEvals: config.handoff.requireEval,

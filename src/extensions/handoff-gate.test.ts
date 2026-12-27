@@ -34,7 +34,14 @@ function createBus() {
 describe("handoff-gate extension", () => {
   let primary: string;
   let repo: string;
-  const envKeys = ["PI_HARNESS_CONTAINED", "PI_HARNESS_RUN_ID", "PI_HARNESS_BRANCH", "PI_HARNESS_BASE_REF"] as const;
+  const envKeys = [
+    "PI_HARNESS_CONTAINED",
+    "PI_HARNESS_RUN_ID",
+    "PI_HARNESS_BRANCH",
+    "PI_HARNESS_BASE_REF",
+    "PI_HARNESS_REPO_ROOT",
+    "PI_HARNESS_PROVENANCE",
+  ] as const;
   const originalEnv: Record<string, string | undefined> = {};
 
   const writeHarness = (dir: string) => {
@@ -258,5 +265,30 @@ describe("handoff-gate extension", () => {
     await h.emit("agent_before_settle");
     expect(getLastHandoffReport()).toBeNull();
     expect(existsSync(join(primary, ".pi", "runs", "gateRun.handoff.json"))).toBe(false);
+  });
+
+  it("reuses stamped launcher provenance after worktree config edits", async () => {
+    const stamped = {
+      harnessVersion: "9.9.9",
+      baseRef: "HEAD",
+      baseCommit: git(primary, "rev-parse", "HEAD").trim(),
+      configSource: "trusted-repo" as const,
+      effectiveConfigSha256: "c".repeat(64),
+      evalSuiteSha256: "d".repeat(64),
+    };
+    process.env.PI_HARNESS_REPO_ROOT = primary;
+    process.env.PI_HARNESS_PROVENANCE = JSON.stringify(stamped);
+    writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ planDir: "tampered" }));
+    clearConfigCache();
+    const h = setup({ checkCode: 0 });
+    await h.emit("agent_start");
+    writeFileSync(join(repo, "src", "a.ts"), "x\n");
+    await h.emit("agent_before_settle");
+    const report = getLastHandoffReport();
+    expect(report?.provenance.harnessVersion).toBe("9.9.9");
+    expect(report?.provenance.effectiveConfigSha256).toBe("c".repeat(64));
+    expect(report?.provenance.evalSuiteSha256).toBe("d".repeat(64));
+    delete process.env.PI_HARNESS_REPO_ROOT;
+    delete process.env.PI_HARNESS_PROVENANCE;
   });
 });

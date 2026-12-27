@@ -128,6 +128,72 @@ describe("computeHandoffProvenance", () => {
     expect(withEvals.evalSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it("includes loaded case files in the eval suite digest", () => {
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    mkdirSync(join(root, "evals", "cases"), { recursive: true });
+    writeFileSync(join(root, ".pi", "evals.json"), `${JSON.stringify({ casesDir: "evals/cases" })}\n`);
+    writeFileSync(join(root, "evals", "cases", "a.json"), `${JSON.stringify({ id: "a" })}\n`);
+    const commit = git(root, "rev-parse", "HEAD").trim();
+    const before = computeHandoffProvenance({
+      repoRoot: root,
+      baseRef: "HEAD",
+      baseCommit: commit,
+      config: getDefaultConfig(),
+      trusted: true,
+      evalsRan: true,
+    });
+    writeFileSync(join(root, "evals", "cases", "a.json"), `${JSON.stringify({ id: "changed" })}\n`);
+    const after = computeHandoffProvenance({
+      repoRoot: root,
+      baseRef: "HEAD",
+      baseCommit: commit,
+      config: getDefaultConfig(),
+      trusted: true,
+      evalsRan: true,
+    });
+    expect(before.evalSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(after.evalSuiteSha256).not.toBe(before.evalSuiteSha256);
+  });
+
+  it("resolves configBlobSha from the commit tree when an untracked .pi config shadows root harness.json", () => {
+    writeFileSync(join(root, "harness.json"), `${JSON.stringify({ planDir: "docs/plans" })}\n`);
+    git(root, "add", "harness.json");
+    git(root, "commit", "-m", "root config");
+    const commit = git(root, "rev-parse", "HEAD").trim();
+    const blob = git(root, "rev-parse", `${commit}:harness.json`).trim();
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    writeFileSync(join(root, ".pi", "harness.json"), `${JSON.stringify({ planDir: "shadow" })}\n`);
+
+    const provenance = computeHandoffProvenance({
+      repoRoot: root,
+      baseRef: "HEAD",
+      baseCommit: commit,
+      config: getDefaultConfig(),
+      trusted: true,
+    });
+    expect(provenance.configPath).toBe("harness.json");
+    expect(provenance.configBlobSha).toBe(blob);
+    expect(provenance.configDirty).toBe(true);
+  });
+
+  it("records configDirty when the working-tree config bytes differ from baseCommit", () => {
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    writeFileSync(join(root, ".pi", "harness.json"), `${JSON.stringify({ planDir: "docs/plans" })}\n`);
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "config");
+    const commit = git(root, "rev-parse", "HEAD").trim();
+    writeFileSync(join(root, ".pi", "harness.json"), `${JSON.stringify({ planDir: "dirty" })}\n`);
+    const provenance = computeHandoffProvenance({
+      repoRoot: root,
+      baseRef: "HEAD",
+      baseCommit: commit,
+      config: getDefaultConfig(),
+      trusted: true,
+    });
+    expect(provenance.configDirty).toBe(true);
+    expect(provenance.configPath).toBe(".pi/harness.json");
+  });
+
   it("does not change configBlobSha when the worktree config is later edited", () => {
     mkdirSync(join(root, ".pi"), { recursive: true });
     writeFileSync(join(root, ".pi", "harness.json"), `${JSON.stringify({ planDir: "docs/plans" })}\n`);

@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { assertGitRepo } from "../eval/worktree.js";
-import { spawnChildEnv } from "./child-env.js";
+import { spawnChildEnv, spawnPushEnv } from "./child-env.js";
 
 export const CONTAINED_BRANCH_PREFIX = "agent/";
 export const CONTAINED_WORKTREE_PREFIX = "pi-harness-run-";
@@ -295,9 +295,18 @@ export function pushContainedBranch(
   repoRoot: string,
   branch: string
 ): { ok: true } | { ok: false; error: string } {
-  const push = git(repoRoot, ["push", "-u", "origin", branch]);
-  if (push.status !== 0) {
-    return { ok: false, error: push.stderr.trim() || push.stdout.trim() || "git push failed" };
+  const push = spawnSync("git", ["push", "-u", "origin", branch], {
+    cwd: repoRoot,
+    encoding: "utf-8",
+    env: spawnPushEnv(),
+  });
+  const pushResult = {
+    status: push.status ?? 1,
+    stdout: push.stdout ?? "",
+    stderr: push.stderr ?? "",
+  };
+  if (pushResult.status !== 0) {
+    return { ok: false, error: pushResult.stderr.trim() || pushResult.stdout.trim() || "git push failed" };
   }
   return { ok: true };
 }

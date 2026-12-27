@@ -79,6 +79,15 @@ describe("parseRunArgs", () => {
   it("parses prune", () => {
     expect(parseRunArgs(["prune"]).prune).toBe(true);
   });
+
+  it("rejects invalid --allow-env names", () => {
+    expect(() => parseRunArgs(["--prompt", "x", "--allow-env", "NOT VALID"])).toThrow(
+      /--allow-env name is invalid/
+    );
+    expect(() => parseRunArgs(["--prompt", "x", "--allow-env=__proto__"])).toThrow(
+      /--allow-env name is invalid/
+    );
+  });
 });
 
 describe("pi-harness run", () => {
@@ -363,6 +372,130 @@ describe("pi-harness run", () => {
       else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
       rmSync(agentDirUntrusted, { recursive: true, force: true });
     }
+  });
+
+  it("passes provider keys to Pi and withholds them from checks", async () => {
+    const originalOpenAi = process.env.OPENAI_API_KEY;
+    const originalSsh = process.env.SSH_AUTH_SOCK;
+    process.env.OPENAI_API_KEY = "sk-run-test";
+    process.env.SSH_AUTH_SOCK = "/tmp/pi-harness-test.sock";
+    try {
+      writeFileSync(
+        join(root, ".pi", "harness.json"),
+        JSON.stringify({
+          components: [
+            {
+              name: "app",
+              paths: ["src/**"],
+              test: { command: "test -z \"$OPENAI_API_KEY\" && test -z \"$SSH_AUTH_SOCK\"" },
+            },
+          ],
+        })
+      );
+      clearConfigCache();
+      let seen: NodeJS.ProcessEnv = {};
+      const code = await runContained(["--prompt", "hello"], {
+        ...io(),
+        generateRunId: () => "scopekeys",
+        runPi: async (session) => {
+          seen = session.env;
+          mkdirSync(join(session.cwd, "src"), { recursive: true });
+          writeFileSync(join(session.cwd, "src", "a.ts"), "x\n");
+          git(session.cwd, "add", "src/a.ts");
+          git(session.cwd, "commit", "-m", "change");
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      });
+      expect(code).toBe(RUN_EXIT.success);
+      expect(seen.OPENAI_API_KEY).toBe("sk-run-test");
+      expect(seen.SSH_AUTH_SOCK).toBeUndefined();
+      expect(seen.HOME).toBeTruthy();
+    } finally {
+      if (originalOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = originalOpenAi;
+      if (originalSsh === undefined) delete process.env.SSH_AUTH_SOCK;
+      else process.env.SSH_AUTH_SOCK = originalSsh;
+    }
+  });
+
+  it("scrubs GIT_DIR before the initial git repo check", async () => {
+    const originalGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(root, "missing-git-dir");
+    try {
+      const code = await runContained(["--prompt", "hello"], {
+        ...io(),
+        generateRunId: () => "scrubgitdir",
+        runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+      });
+      expect(code).toBe(RUN_EXIT.success);
+    } finally {
+      if (originalGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = originalGitDir;
+    }
+  });
+
+  it("peels an annotated tag --base-ref to the commit SHA", async () => {
+    git(root, "tag", "-a", "v-test", "-m", "annotated");
+    const commit = git(root, "rev-parse", "HEAD").trim();
+    const tagObject = git(root, "rev-parse", "v-test").trim();
+    expect(tagObject).not.toBe(commit);
+    const code = await runContained(["--prompt", "hello", "--base-ref", "v-test"], {
+      ...io(),
+      generateRunId: () => "annotated",
+      runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+    });
+    expect(code).toBe(RUN_EXIT.success);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "annotated.handoff.json"), "utf-8")) as {
+      provenance: { baseCommit: string; baseRef: string };
+    };
+    expect(artifact.provenance.baseRef).toBe("v-test");
+    expect(artifact.provenance.baseCommit).toBe(commit);
+  });
+
+  it("freezes evalSuiteSha256 from startup case files", async () => {
+    mkdirSync(join(root, "evals", "cases"), { recursive: true });
+    writeFileSync(join(root, ".pi", "evals.json"), `${JSON.stringify({ casesDir: "evals/cases" })}\n`);
+    writeFileSync(
+      join(root, "evals", "cases", "smoke.json"),
+      `${JSON.stringify({
+        id: "smoke",
+        prompt: "x",
+        tags: ["smoke"],
+        graders: [{ type: "command", command: "true" }],
+      })}\n`
+    );
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({
+        handoff: { requireEval: true, evalTags: ["smoke"] },
+      })
+    );
+    git(root, "add", ".pi/evals.json", ".pi/harness.json", "evals/cases/smoke.json");
+    git(root, "commit", "-m", "evals");
+    clearConfigCache();
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      generateRunId: () => "evalhash",
+      runPi: async (session) => {
+        writeFileSync(
+          join(session.cwd, "evals", "cases", "smoke.json"),
+          `${JSON.stringify({
+            id: "smoke",
+            prompt: "tampered",
+            tags: ["smoke"],
+            graders: [{ type: "command", command: "true" }],
+          })}\n`
+        );
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect([RUN_EXIT.success, RUN_EXIT.dirtyWorktree, RUN_EXIT.checksFailed]).toContain(code);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "evalhash.handoff.json"), "utf-8")) as {
+      provenance: { evalSuiteSha256?: string };
+    };
+    expect(artifact.provenance.evalSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
+    const { hashEvalSuite } = await import("../run/provenance.js");
+    expect(artifact.provenance.evalSuiteSha256).toBe(hashEvalSuite(root));
   });
 
   it("fails handoff when required checks fail and does not push", async () => {

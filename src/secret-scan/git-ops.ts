@@ -10,6 +10,7 @@
 
 import { spawnSync } from "node:child_process";
 import { isAbsolute, resolve } from "node:path";
+import { spawnGitTargetEnv } from "../run/child-env.js";
 import {
   commandName,
   extractSubstitutions,
@@ -585,11 +586,12 @@ export function resolveGitInvocationRepo(sessionCwd: string, targeting: GitTarge
     base = resolveMaybeRelative(base, override);
   }
 
-  const env: NodeJS.ProcessEnv = { ...process.env };
   const gitDir = targeting.gitDir ?? targeting.envGitDir;
   const workTree = targeting.workTree ?? targeting.envWorkTree;
-  if (gitDir) env.GIT_DIR = resolveMaybeRelative(base, gitDir);
-  if (workTree) env.GIT_WORK_TREE = resolveMaybeRelative(base, workTree);
+  const env = spawnGitTargetEnv({
+    ...(gitDir ? { gitDir: resolveMaybeRelative(base, gitDir) } : {}),
+    ...(workTree ? { workTree: resolveMaybeRelative(base, workTree) } : {}),
+  });
 
   try {
     const top = spawnSync("git", ["rev-parse", "--show-toplevel"], {

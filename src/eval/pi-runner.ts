@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redactSecrets } from "../secret-scan/redact.js";
-import { spawnChildEnv } from "../run/child-env.js";
+import { spawnChildEnv, spawnPiEnv } from "../run/child-env.js";
 import type { CaseRunArtifacts } from "./types.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -187,7 +187,7 @@ export async function runPiSession(options: PiRunnerOptions): Promise<{
         ? (options.env ?? {})
         : options.env
           ? { ...process.env, ...options.env }
-          : spawnChildEnv(),
+          : spawnPiEnv(),
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });

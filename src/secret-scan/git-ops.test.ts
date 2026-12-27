@@ -12,6 +12,7 @@ import {
   resolveGitInvocationRepo,
 } from "./git-ops.js";
 import { splitCommands } from "../utils/shell.js";
+import { setActiveRunChildEnv } from "../run/child-env.js";
 
 describe("analyzeGitOps", () => {
   it("detects git commit", () => {
@@ -265,6 +266,28 @@ describe("resolveGitInvocationRepo sequential -C", () => {
       const resolved = resolveGitInvocationRepo(root, targeting);
       expect(resolved?.workTree).toBe(nested);
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves the repo with a scrubbed env even when host GIT_DIR is set", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "git-scrub-")));
+    spawnSync("git", ["init"], { cwd: root });
+    spawnSync("git", ["config", "user.email", "scrub@example.com"], { cwd: root });
+    spawnSync("git", ["config", "user.name", "Scrub"], { cwd: root });
+    writeFileSync(join(root, "tracked.txt"), "v1\n");
+    spawnSync("git", ["add", "tracked.txt"], { cwd: root });
+    spawnSync("git", ["commit", "-m", "init"], { cwd: root });
+    const originalGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(root, "missing-git-dir");
+    setActiveRunChildEnv({ PATH: process.env.PATH, HOME: process.env.HOME });
+    try {
+      const resolved = resolveGitInvocationRepo(root, {});
+      expect(resolved?.workTree).toBe(root);
+    } finally {
+      setActiveRunChildEnv(undefined);
+      if (originalGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = originalGitDir;
       rmSync(root, { recursive: true, force: true });
     }
   });

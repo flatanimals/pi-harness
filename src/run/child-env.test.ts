@@ -3,14 +3,20 @@ import {
   buildChildEnv,
   DEFAULT_PROVIDER_ENV_NAMES,
   isBaselineEnvName,
+  isEnvVarName,
   resolveChildEnvPolicy,
+  setActivePiChildEnv,
   setActiveRunChildEnv,
   spawnChildEnv,
+  spawnGitTargetEnv,
+  spawnPiEnv,
+  spawnPushEnv,
 } from "./child-env.js";
 
 describe("child env allowlist", () => {
   afterEach(() => {
     setActiveRunChildEnv(undefined);
+    setActivePiChildEnv(undefined);
   });
 
   it("passes baseline system vars and drops host secrets by default", () => {
@@ -40,7 +46,7 @@ describe("child env allowlist", () => {
     expect(env.HOME).toBe("/home/agent");
     expect(env.LC_ALL).toBe("C.UTF-8");
     expect(env.XDG_RUNTIME_DIR).toBe("/tmp/runtime");
-    expect(env.OPENAI_API_KEY).toBe("sk-test");
+    expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(env.GITHUB_TOKEN).toBeUndefined();
     expect(env.GH_TOKEN).toBeUndefined();
     expect(env.NPM_TOKEN).toBeUndefined();
@@ -104,5 +110,86 @@ describe("child env allowlist", () => {
     expect(spawnChildEnv()).toEqual({ PATH: "/scrubbed" });
     setActiveRunChildEnv(undefined);
     expect(spawnChildEnv()).toBe(process.env);
+  });
+
+  it("passes provider keys only when includeProviderKeys is true", () => {
+    const source = { PATH: "/bin", OPENAI_API_KEY: "sk-test", ANTHROPIC_API_KEY: "ant-test" };
+    const tools = buildChildEnv({
+      source,
+      policy: { mode: "allowlist", allow: [] },
+    });
+    const pi = buildChildEnv({
+      source,
+      policy: { mode: "allowlist", allow: [] },
+      includeProviderKeys: true,
+    });
+    expect(tools.OPENAI_API_KEY).toBeUndefined();
+    expect(tools.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(pi.OPENAI_API_KEY).toBe("sk-test");
+    expect(pi.ANTHROPIC_API_KEY).toBe("ant-test");
+  });
+
+  it("lets operators pass a provider key to tools via allow", () => {
+    const env = buildChildEnv({
+      source: { PATH: "/bin", OPENAI_API_KEY: "sk-allowed" },
+      policy: { mode: "allowlist", allow: ["OPENAI_API_KEY"] },
+    });
+    expect(env.OPENAI_API_KEY).toBe("sk-allowed");
+  });
+
+  it("drops credentialed proxy URLs unless the name is explicitly allowed", () => {
+    const dropped = buildChildEnv({
+      source: {
+        PATH: "/bin",
+        HTTP_PROXY: "http://user:pass@proxy.example:8080",
+        HTTPS_PROXY: "http://proxy.example:8080",
+      },
+      policy: { mode: "allowlist", allow: [] },
+    });
+    expect(dropped.HTTP_PROXY).toBeUndefined();
+    expect(dropped.HTTPS_PROXY).toBe("http://proxy.example:8080");
+
+    const allowed = buildChildEnv({
+      source: { PATH: "/bin", HTTP_PROXY: "http://user:pass@proxy.example:8080" },
+      policy: { mode: "allowlist", allow: ["HTTP_PROXY"] },
+    });
+    expect(allowed.HTTP_PROXY).toBe("http://user:pass@proxy.example:8080");
+  });
+
+  it("rejects prototype-polluting env names", () => {
+    expect(isEnvVarName("__proto__")).toBe(false);
+    expect(isEnvVarName("constructor")).toBe(false);
+    expect(isEnvVarName("prototype")).toBe(false);
+    const env = buildChildEnv({
+      source: { PATH: "/bin" },
+      policy: { mode: "allowlist", allow: ["__proto__", "constructor"] },
+      overlay: { ["__proto__"]: "polluted", constructor: "nope", SAFE_OVERLAY: "ok" } as NodeJS.ProcessEnv,
+    });
+    expect(Object.prototype.hasOwnProperty.call(env, "__proto__")).toBe(false);
+    expect(env.SAFE_OVERLAY).toBe("ok");
+    expect(({} as { polluted?: string }).polluted).toBeUndefined();
+  });
+
+  it("adds SSH_AUTH_SOCK only on the push env helper", () => {
+    setActiveRunChildEnv({ PATH: "/scrubbed" });
+    expect(spawnChildEnv().SSH_AUTH_SOCK).toBeUndefined();
+    expect(spawnPushEnv({ SSH_AUTH_SOCK: "/tmp/ssh.sock" }).SSH_AUTH_SOCK).toBe("/tmp/ssh.sock");
+    expect(spawnChildEnv().SSH_AUTH_SOCK).toBeUndefined();
+  });
+
+  it("overlays GIT_DIR on the scrubbed env", () => {
+    setActiveRunChildEnv({ PATH: "/scrubbed", HOME: "/home/agent" });
+    const env = spawnGitTargetEnv({ gitDir: "/repo/.git", workTree: "/repo" });
+    expect(env.PATH).toBe("/scrubbed");
+    expect(env.GIT_DIR).toBe("/repo/.git");
+    expect(env.GIT_WORK_TREE).toBe("/repo");
+    expect(env.GITHUB_TOKEN).toBeUndefined();
+  });
+
+  it("exposes a Pi env distinct from the tool env during a run", () => {
+    setActiveRunChildEnv({ PATH: "/tools" });
+    setActivePiChildEnv({ PATH: "/pi", OPENAI_API_KEY: "sk-pi" });
+    expect(spawnChildEnv().OPENAI_API_KEY).toBeUndefined();
+    expect(spawnPiEnv().OPENAI_API_KEY).toBe("sk-pi");
   });
 });

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { getUnpushedDiff } from "./git-diff.js";
+import { setActiveRunChildEnv } from "../run/child-env.js";
 
 describe("getUnpushedDiff", () => {
   let dir: string;
@@ -20,6 +21,7 @@ describe("getUnpushedDiff", () => {
   });
 
   afterEach(() => {
+    setActiveRunChildEnv(undefined);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -51,6 +53,25 @@ describe("getUnpushedDiff", () => {
 
     const diff = getUnpushedDiff(dir);
     expect(diff).toContain("c.txt");
+  });
+
+  it("uses the scrubbed child env instead of raw process.env", () => {
+    writeFileSync(join(dir, "b.txt"), "clean\n");
+    spawnSync("git", ["add", "b.txt"], { cwd: dir });
+    spawnSync("git", ["commit", "-m", "local"], { cwd: dir });
+    const originalGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(dir, "missing-git-dir");
+    setActiveRunChildEnv({
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+    });
+    try {
+      const diff = getUnpushedDiff(dir);
+      expect(diff).toContain("b.txt");
+    } finally {
+      if (originalGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = originalGitDir;
+    }
   });
 
   it("fails closed outside a git repo", () => {
