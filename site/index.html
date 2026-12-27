@@ -213,7 +213,7 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
               <li><code>/plan</code>: research and write an implementation plan</li>
               <li><code>/build</code>: implement an approved plan, tests first</li>
               <li><code>/verify</code>: run all checks and report results</li>
-              <li><code>/review</code>: review a diff like a senior reviewer</li>
+              <li><code>/review</code>: review a diff like a senior reviewer; optional lens <code>all</code>, <code>security</code>, <code>logic</code>, <code>safety</code>, <code>tests</code>, or <code>ai-diff</code></li>
               <li><code>/ship</code>: commit and open a draft PR</li>
             </ul>
           </li>
@@ -224,6 +224,10 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
               <li><code>test-first</code>: when implementing features</li>
               <li><code>careful-refactor</code>: when refactoring existing code</li>
               <li><code>review-ai-diff</code>: when reviewing AI-generated code</li>
+              <li><code>review-security-invariants</code>: when reviewing fail-closed gates, trust boundaries, and containment</li>
+              <li><code>review-correctness-logic</code>: when reviewing correctness, state, and edge cases</li>
+              <li><code>review-safety-reliability</code>: when reviewing data integrity, resource lifecycles, and blast radius</li>
+              <li><code>review-test-honesty</code>: when reviewing test quality and verification honesty</li>
               <li><code>secret-hygiene</code>: when secret scan blocks a change</li>
             </ul>
           </li>

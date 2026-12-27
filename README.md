@@ -35,7 +35,7 @@ pi-harness provides a reusable foundation for running Pi in production codebases
 - **Eval suite**: `pi-harness eval` runs tracked cases in isolated git worktrees with weighted offline rubrics, optional advisory LLM judge, `eval capture --run`, and multi-model / parallel worktree benchmarking (mock runner for offline CI)
 - **Contained run**: `pi-harness run` starts a headless Pi session in a named `agent/<runId>` worktree, applies default cost/turn/wall-clock caps, enforces those caps in-session, fences protected refs, merge, and publish, and writes a structured handoff report before the branch is treated as ready
 - **Generic prompts**: /plan, /build, /verify, /review, /ship
-- **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff, secret-hygiene
+- **Generic skills**: plan-first, test-first, careful-refactor, review-ai-diff, review-security-invariants, review-correctness-logic, review-safety-reliability, review-test-honesty, secret-hygiene
 
 Requires Pi (`@earendil-works/pi-coding-agent`) 1.1.0 or newer.
 
@@ -203,7 +203,7 @@ Exit codes: `0` all selected cases passed (or capture succeeded), `1` grading fa
 | `/plan <task>` | Research and write an implementation plan |
 | `/build [plan]` | Implement an approved plan, tests first |
 | `/verify` | Run all checks and report results |
-| `/review [base]` | Review diff like a senior reviewer |
+| `/review [base] [lens]` | Review diff like a senior reviewer (read-only; lens `all`/`security`/`logic`/`safety`/`tests`/`ai-diff`) |
 | `/ship [branch]` | Commit and open a draft PR |
 
 ## Skills
@@ -214,6 +214,10 @@ Exit codes: `0` all selected cases passed (or capture succeeded), `1` grading fa
 | `test-first` | When implementing features |
 | `careful-refactor` | When refactoring existing code |
 | `review-ai-diff` | When reviewing AI-generated code |
+| `review-security-invariants` | When reviewing fail-closed gates, trust boundaries, and containment |
+| `review-correctness-logic` | When reviewing correctness, state, and edge cases |
+| `review-safety-reliability` | When reviewing data integrity, resource lifecycles, and blast radius |
+| `review-test-honesty` | When reviewing test quality and verification honesty |
 | `secret-hygiene` | When secret-scan blocks a change |
 
 ## Extending for your codebase

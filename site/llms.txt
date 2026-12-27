@@ -55,3 +55,8 @@ Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `ch
 - Headless ref-guard blocks protected-ref push/switch, merge, and publish. Interactive sessions unaffected.
 - Eval fixtures may set `approval.mode: "off"`; they cannot disable secret-scan, strip default protected paths, or turn off ref-guard. Isolated eval worktrees always use the builtin secret scanner.
 - Findings and logs are secret-redacted. Pre-commit hook never invokes bare `npx pi-harness`. Agents cannot set `PI_HARNESS_SKIP_SCAN` on git commands.
+
+## Prompts and skills
+
+- `/plan`, `/build`, `/verify`, `/review [base] [lens]`, `/ship`. `/review` is read-only. Default lens `all` runs `review-ai-diff` plus `review-security-invariants`, `review-correctness-logic`, `review-safety-reliability`, and `review-test-honesty`. A specific lens (`security`, `logic`, `safety`, `tests`, `ai-diff`) focuses on that skill.
+- Skills: `plan-first`, `test-first`, `careful-refactor`, `review-ai-diff`, `review-security-invariants`, `review-correctness-logic`, `review-safety-reliability`, `review-test-honesty`, `secret-hygiene`.
