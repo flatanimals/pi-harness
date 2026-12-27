@@ -28,6 +28,7 @@ import { spawnChildEnv, spawnPushEnv } from "./child-env.js";
 
 export const CONTAINED_BRANCH_PREFIX = "agent/";
 export const CONTAINED_WORKTREE_PREFIX = "pi-harness-run-";
+export const VERIFICATION_WORKTREE_PREFIX = "pi-harness-verify-";
 
 export interface ContainedWorktreeHandle {
   path: string;
@@ -45,10 +46,10 @@ function git(cwd: string, args: string[]): { status: number; stdout: string; std
   };
 }
 
-function uniqueWorktreeDir(): string {
+function uniqueWorktreeDir(prefix = CONTAINED_WORKTREE_PREFIX): string {
   const stamp = Date.now().toString(36);
   const rand = randomBytes(4).toString("hex");
-  return mkdtempSync(join(tmpdir(), `${CONTAINED_WORKTREE_PREFIX}${stamp}-${rand}-`));
+  return mkdtempSync(join(tmpdir(), `${prefix}${stamp}-${rand}-`));
 }
 
 export function containedBranchName(runId: string): string {
@@ -94,6 +95,69 @@ export function createContainedWorktree(
   return {
     ok: true,
     worktree: { path: canonical, baseRef, branch, runId },
+  };
+}
+
+export interface VerificationWorktreeHandle {
+  path: string;
+  commit: string;
+  cleanup: () => void;
+}
+
+/**
+ * Ephemeral detached worktree for post-run reference tests. Always call
+ * `cleanup()` in `finally`. The agent branch is never checked out here.
+ */
+export function createDetachedVerificationWorktree(
+  repoRoot: string,
+  commit: string
+): { ok: true; worktree: VerificationWorktreeHandle } | { ok: false; error: string } {
+  const repoCheck = assertGitRepo(repoRoot);
+  if (!repoCheck.ok) return repoCheck;
+
+  const rev = git(repoRoot, ["rev-parse", "--verify", `${commit}^{commit}`]);
+  if (rev.status !== 0) {
+    return { ok: false, error: `Invalid verification commit "${commit}": ${rev.stderr.trim() || rev.stdout.trim()}` };
+  }
+  const resolved = rev.stdout.trim();
+  const path = uniqueWorktreeDir(VERIFICATION_WORKTREE_PREFIX);
+  let cleaned = false;
+
+  const cleanup = (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    unlinkWorktreeNodeModulesSymlink(path);
+    const remove = git(repoRoot, ["worktree", "remove", "--force", path]);
+    if (remove.status !== 0 && existsSync(path)) {
+      unlinkWorktreeNodeModulesSymlink(path);
+      try {
+        rmSync(path, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+      git(repoRoot, ["worktree", "prune"]);
+    }
+  };
+
+  const add = git(repoRoot, ["worktree", "add", "--detach", path, resolved]);
+  if (add.status !== 0) {
+    cleanup();
+    return {
+      ok: false,
+      error: `Failed to create verification worktree: ${add.stderr.trim() || add.stdout.trim()}`,
+    };
+  }
+
+  let canonical = path;
+  try {
+    canonical = realpathSync(path);
+  } catch {
+    // keep the created path if the directory cannot be resolved
+  }
+
+  return {
+    ok: true,
+    worktree: { path: canonical, commit: resolved, cleanup },
   };
 }
 

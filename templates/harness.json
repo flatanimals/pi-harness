@@ -51,5 +51,10 @@
       "mode": "allowlist",
       "allow": []
     }
+  },
+  "handoff": {
+    "requireChecks": true,
+    "requireEval": false,
+    "pushBranch": false
   }
 }

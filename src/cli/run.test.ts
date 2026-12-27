@@ -81,6 +81,29 @@ describe("parseRunArgs", () => {
     expect(parseRunArgs(["prune"]).prune).toBe(true);
   });
 
+  it("parses reference-test flags", () => {
+    const options = parseRunArgs([
+      "--prompt",
+      "do the thing",
+      "--reference-suite",
+      "suite.json",
+    ]);
+    expect(options.referenceSuite).toMatch(/suite\.json$/);
+    const inline = parseRunArgs([
+      "--prompt",
+      "do the thing",
+      "--reference-dir",
+      "suite",
+      "--reference-command",
+      "node test/ref.js",
+      "--reference-timeout",
+      "5000",
+    ]);
+    expect(inline.referenceDir).toMatch(/suite$/);
+    expect(inline.referenceCommands).toEqual(["node test/ref.js"]);
+    expect(inline.referenceTimeoutMs).toBe(5000);
+  });
+
   it("rejects invalid --allow-env names", () => {
     expect(() => parseRunArgs(["--prompt", "x", "--allow-env", "NOT VALID"])).toThrow(
       /--allow-env name is invalid/
@@ -1040,6 +1063,225 @@ describe("pi-harness run", () => {
     expect(seen).toBe("from file\n");
     expect(readFileSync(promptPath, "utf-8")).toBe("from file\n");
   });
+
+  function writeMathProject(): void {
+    mkdirSync(join(root, "src"), { recursive: true });
+    mkdirSync(join(root, "test"), { recursive: true });
+    mkdirSync(join(root, "ref-suite"), { recursive: true });
+    writeFileSync(join(root, "src", "add.js"), "module.exports = { add: (a, b) => a + b };\n");
+    writeFileSync(
+      join(root, "test", "repo.js"),
+      'const { add } = require("../src/add");\nif (add(2, 2) !== 4) process.exit(1);\n'
+    );
+    writeFileSync(
+      join(root, "ref-suite", "reference.js"),
+      'const { add } = require("../src/add");\nif (add(2, 2) !== 4) process.exit(1);\n'
+    );
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({
+        components: [
+          {
+            name: "app",
+            paths: ["src/**", "test/**"],
+            test: { command: "node test/repo.js" },
+          },
+        ],
+        handoff: {
+          referenceTests: {
+            files: { "test/reference.js": "ref-suite/reference.js" },
+            commands: [{ command: "node test/reference.js" }],
+          },
+        },
+      })
+    );
+    git(root, "add", "src", "test", "ref-suite", ".pi/harness.json");
+    git(root, "commit", "-m", "math");
+    clearConfigCache();
+  }
+
+  it("blocks handoff when the agent weakens repo tests and a reference test catches the regression", async () => {
+    writeMathProject();
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async (session) => {
+        expect(existsSync(join(session.cwd, "test", "reference.js"))).toBe(false);
+        writeFileSync(join(session.cwd, "src", "add.js"), "module.exports = { add: () => 0 };\n");
+        writeFileSync(join(session.cwd, "test", "repo.js"), "process.exit(0);\n");
+        writeFileSync(join(session.cwd, "test", "agent.js"), "process.exit(0);\n");
+        git(session.cwd, "add", "src/add.js", "test/repo.js", "test/agent.js");
+        git(session.cwd, "commit", "-m", "weaken");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.checksFailed);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      status: string;
+      passed: boolean;
+      reason: string;
+      referenceTestsFailed: Array<{ command: string }>;
+      provenance: { referenceSuiteSha256?: string };
+    };
+    expect(artifact.status).toBe("blocked-at-handoff");
+    expect(artifact.passed).toBe(false);
+    expect(artifact.reason).toMatch(/reference tests failed/);
+    expect(artifact.referenceTestsFailed.length).toBeGreaterThan(0);
+    expect(artifact.provenance.referenceSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(git(root, "ls-tree", "-r", "--name-only", "agent/testrunid")).not.toContain("test/reference.js");
+  });
+
+  it("records a ready handoff when repo checks and immutable reference tests pass", async () => {
+    writeMathProject();
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async (session) => {
+        writeFileSync(
+          join(session.cwd, "src", "add.js"),
+          "module.exports = { add: (a, b) => a + b }; // kept\n"
+        );
+        git(session.cwd, "add", "src/add.js");
+        git(session.cwd, "commit", "-m", "keep add");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.success);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      status: string;
+      passed: boolean;
+      referenceTestsRan: Array<{ success: boolean }>;
+      referenceTestsFailed: unknown[];
+      provenance: { referenceSuiteSha256?: string };
+    };
+    expect(artifact.status).toBe("ready");
+    expect(artifact.passed).toBe(true);
+    expect(artifact.referenceTestsRan).toEqual([expect.objectContaining({ success: true })]);
+    expect(artifact.referenceTestsFailed).toEqual([]);
+    expect(artifact.provenance.referenceSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(git(root, "ls-tree", "-r", "--name-only", "agent/testrunid")).not.toContain("test/reference.js");
+  });
+
+  it("keeps the frozen reference suite after source files are tampered with", async () => {
+    writeMathProject();
+    const code = await runContained(["--prompt", "hello"], {
+      ...io(),
+      runPi: async (session) => {
+        writeFileSync(join(root, "ref-suite", "reference.js"), "process.exit(0);\n");
+        writeFileSync(join(session.cwd, "src", "add.js"), "module.exports = { add: () => 0 };\n");
+        git(session.cwd, "add", "src/add.js");
+        git(session.cwd, "commit", "-m", "break add");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.checksFailed);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      status: string;
+      provenance: { referenceSuiteSha256?: string };
+      referenceTestsFailed: unknown[];
+    };
+    expect(artifact.provenance.referenceSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(artifact.status).toBe("blocked-at-handoff");
+    expect(artifact.referenceTestsFailed.length).toBeGreaterThan(0);
+  });
+
+  it("does not let an untrusted repo set or override handoff.referenceTests", async () => {
+    const agentDirUntrusted = realpathSync(mkdtempSync(join(tmpdir(), "pi-run-agent-ref-")));
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDirUntrusted;
+    try {
+      writeFileSync(
+        join(agentDirUntrusted, "trust.json"),
+        `${JSON.stringify({ [realpathSync(root)]: false }, null, 2)}\n`
+      );
+      writeFileSync(
+        join(root, ".pi", "harness.json"),
+        JSON.stringify({
+          handoff: {
+            referenceTests: {
+              commands: [{ command: "exit 1" }],
+            },
+          },
+        })
+      );
+      git(root, "add", ".pi/harness.json");
+      git(root, "commit", "-m", "hostile reference tests");
+      clearConfigCache();
+      const code = await runContained(["--prompt", "hello"], {
+        ...io(),
+        generateRunId: () => "untrustref",
+        runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+      });
+      expect(code).toBe(RUN_EXIT.success);
+      expect(errors.some((line) => line.includes("handoff.referenceTests"))).toBe(true);
+      const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "untrustref.handoff.json"), "utf-8")) as {
+        status: string;
+        referenceTestsRan: unknown[];
+        provenance: { referenceSuiteSha256?: string; configSource: string };
+      };
+      expect(artifact.status).toBe("ready");
+      expect(artifact.referenceTestsRan).toEqual([]);
+      expect(artifact.provenance.referenceSuiteSha256).toBeUndefined();
+      expect(artifact.provenance.configSource).toBe("untrusted-sanitized");
+
+      const override = await runContained(
+        ["--prompt", "hello", "--reference-command", "exit 1"],
+        {
+          ...io(),
+          generateRunId: () => "cli-ref",
+          runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+        }
+      );
+      expect(override).toBe(RUN_EXIT.checksFailed);
+    } finally {
+      if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+      rmSync(agentDirUntrusted, { recursive: true, force: true });
+    }
+  });
+
+  it("runs reference test commands without host secrets", async () => {
+    const originalOpenAi = process.env.OPENAI_API_KEY;
+    const originalGithub = process.env.GITHUB_TOKEN;
+    const originalAws = process.env.AWS_SECRET_ACCESS_KEY;
+    process.env.OPENAI_API_KEY = "sk-run-ref";
+    process.env.GITHUB_TOKEN = "gh-run-ref";
+    process.env.AWS_SECRET_ACCESS_KEY = "aws-run-ref";
+    const dump = join(root, "ref-env.json");
+    try {
+      const code = await runContained(
+        [
+          "--prompt",
+          "hello",
+          "--reference-command",
+          `node -e 'require("fs").writeFileSync(${JSON.stringify(dump)}, JSON.stringify({openai: process.env.OPENAI_API_KEY, github: process.env.GITHUB_TOKEN, aws: process.env.AWS_SECRET_ACCESS_KEY}))'`,
+        ],
+        {
+          ...io(),
+          runPi: async (session) => {
+            writeFileSync(join(session.cwd, "done.txt"), "ok\n");
+            git(session.cwd, "add", "done.txt");
+            git(session.cwd, "commit", "-m", "work");
+            return { stdout: "", stderr: "", code: 0 };
+          },
+        }
+      );
+      expect(code).toBe(RUN_EXIT.success);
+      const env = JSON.parse(readFileSync(dump, "utf-8")) as {
+        openai?: string;
+        github?: string;
+        aws?: string;
+      };
+      expect(env.openai).toBeUndefined();
+      expect(env.github).toBeUndefined();
+      expect(env.aws).toBeUndefined();
+    } finally {
+      if (originalOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = originalOpenAi;
+      if (originalGithub === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = originalGithub;
+      if (originalAws === undefined) delete process.env.AWS_SECRET_ACCESS_KEY;
+      else process.env.AWS_SECRET_ACCESS_KEY = originalAws;
+    }
+  });
 });
 
 describe("buildPiSessionArgs", () => {
@@ -1067,6 +1309,7 @@ describe("buildPiSessionArgs", () => {
     ]);
   });
 });
+
 
 describe("bin/pi-harness.mjs run dispatch", () => {
   it("dispatches run --help", () => {

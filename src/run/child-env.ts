@@ -252,9 +252,13 @@ export function ensureInSessionChildEnv(source: NodeJS.ProcessEnv = process.env)
 /**
  * Environment for checks, eval graders, git, and secret-scan children.
  * Outside `pi-harness run` this is `process.env`.
+ * `includeProviderKeys` defaults to false; reference tests pass it explicitly.
  */
-export function spawnChildEnv(): NodeJS.ProcessEnv {
+export function spawnChildEnv(options?: { includeProviderKeys?: boolean }): NodeJS.ProcessEnv {
   ensureInSessionChildEnv();
+  if (options?.includeProviderKeys === true) {
+    return activePiChildEnv ?? activeRunChildEnv ?? process.env;
+  }
   return activeRunChildEnv ?? process.env;
 }
 

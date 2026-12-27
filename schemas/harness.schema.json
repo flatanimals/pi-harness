@@ -333,6 +333,38 @@
         "pushBranch": {
           "type": "boolean",
           "description": "Push agent/<runId> after a successful handoff (default: false). CLI --push-branch also enables the push."
+        },
+        "referenceTests": {
+          "type": "object",
+          "description": "Launcher-owned immutable reference tests. Frozen at pi-harness run startup and executed after the agent exits in an ephemeral verification worktree. Untrusted projects cannot set or override this object. CLI --reference-suite / --reference-dir / --reference-command override trusted config.",
+          "properties": {
+            "dir": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Directory of overlay files. Relative paths under this directory are copied into the verification tree."
+            },
+            "files": {
+              "type": "object",
+              "description": "Map of verification-tree destination path to source file path.",
+              "additionalProperties": { "type": "string", "minLength": 1 }
+            },
+            "commands": {
+              "type": "array",
+              "minItems": 1,
+              "description": "Commands executed in the verification tree after overlay.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "command": { "type": "string", "minLength": 1, "description": "Command to run via sh -c" },
+                  "timeout": { "type": "integer", "minimum": 1000, "description": "Timeout in milliseconds" }
+                },
+                "required": ["command"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["commands"],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,

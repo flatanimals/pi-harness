@@ -169,7 +169,7 @@ pi-harness run --prompt "implement the change"</code></pre>
           <text class="f-warn" x="450" y="874">11</text>
           <text class="f-sub" x="478" y="874">budget exceeded · remove clean tree</text>
           <text class="f-warn" x="450" y="898">12</text>
-          <text class="f-sub" x="478" y="898">handoff failed (checks or evals)</text>
+          <text class="f-sub" x="478" y="898">handoff failed (checks, evals, or reference tests)</text>
           <text class="f-warn" x="450" y="922">14</text>
           <text class="f-sub" x="478" y="922">setup error, including push failure</text>
           <text class="f-warn" x="450" y="946">15</text>
@@ -222,10 +222,11 @@ git log agent/&lt;runId&gt;</code></pre>
             <tr><td><code>changedFiles</code></td><td>Files changed since the base ref.</td></tr>
             <tr><td><code>checksRan</code>, <code>checksFailed</code>, <code>checksReused</code></td><td>Checks-gate results. Reused when the worktree fingerprint still matches the last pass.</td></tr>
             <tr><td><code>evalsRan</code>, <code>evalsFailed</code></td><td>Filled only when <code>handoff.requireEval</code> is true.</td></tr>
+            <tr><td><code>referenceTestsRan</code>, <code>referenceTestsFailed</code></td><td>Launcher-executed immutable reference tests. Filled when a reference suite is configured and the run was not halted by budget or approval.</td></tr>
             <tr><td><code>budgetRemaining</code>, <code>budgetSnapshot</code></td><td>Remaining cost / turns / wall-clock, plus resolved, used, remaining, and exceeded.</td></tr>
             <tr><td><code>commitSummary</code>, <code>diffSummary</code></td><td><code>git log --oneline base..HEAD</code> and <code>git diff --stat base</code>.</td></tr>
             <tr><td><code>fingerprint</code></td><td>Worktree fingerprint used to reuse checks.</td></tr>
-            <tr><td><code>provenance</code></td><td>Launcher-computed startup record: <code>harnessVersion</code>, <code>baseRef</code>, <code>baseCommit</code>, <code>configSource</code> (<code>defaults</code>, <code>trusted-repo</code>, or <code>untrusted-sanitized</code>), optional <code>configPath</code>, optional <code>configBlobSha</code>, optional <code>configDirty</code>, <code>effectiveConfigSha256</code>, and optional <code>evalSuiteSha256</code> covering <code>.pi/evals.json</code> and loaded case files when handoff evals ran. Frozen at launcher startup. Not read back from worktree files.</td></tr>
+            <tr><td><code>provenance</code></td><td>Launcher-computed startup record: <code>harnessVersion</code>, <code>baseRef</code>, <code>baseCommit</code>, <code>configSource</code> (<code>defaults</code>, <code>trusted-repo</code>, or <code>untrusted-sanitized</code>), optional <code>configPath</code>, optional <code>configBlobSha</code>, optional <code>configDirty</code>, <code>effectiveConfigSha256</code>, and optional <code>evalSuiteSha256</code> covering <code>.pi/evals.json</code> and loaded case files when handoff evals ran, and optional <code>referenceSuiteSha256</code> covering the frozen reference suite. Frozen at launcher startup. Not read back from worktree files.</td></tr>
           </tbody>
         </table>
       </div>

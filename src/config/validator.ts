@@ -48,6 +48,7 @@ export function validateConfig(data: unknown): ValidationResult {
     const errors = [
       ...checkDuplicateComponentNames(data as Record<string, unknown>),
       ...checkHandoffEvalSelection(data as Record<string, unknown>),
+      ...checkHandoffReferenceTests(data as Record<string, unknown>),
       ...checkPlanDir(data as Record<string, unknown>),
     ];
     return { valid: errors.length === 0, errors };
@@ -55,6 +56,7 @@ export function validateConfig(data: unknown): ValidationResult {
 
   const extraErrors = [
     ...checkHandoffEvalSelection(data as Record<string, unknown>),
+    ...checkHandoffReferenceTests(data as Record<string, unknown>),
     ...checkPlanDir(data as Record<string, unknown>),
   ];
   const schemaErrors = isRequireEvalSchemaFailure(validate.errors)
@@ -142,6 +144,36 @@ function isRequireEvalSchemaFailure(errors: ErrorObject[] | null | undefined): b
     const path = err.instancePath ?? "";
     return path === "/handoff" || path.startsWith("/handoff/");
   });
+}
+
+function overlayDestError(dest: string): string | null {
+  const raw = dest.trim();
+  if (!raw) return "overlay path is empty";
+  if (raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw)) return `overlay path must be relative: ${dest}`;
+  const parts = raw.replace(/\\/g, "/").replace(/^\.\//, "").split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    return `overlay path escapes the verification tree: ${dest}`;
+  }
+  if (parts.some((part) => part === ".git")) return `overlay path must not target .git: ${dest}`;
+  return null;
+}
+
+/** Reject unsafe overlay destinations in handoff.referenceTests.files. */
+export function checkHandoffReferenceTests(config: Record<string, unknown>): ValidationError[] {
+  const handoff = config["handoff"];
+  if (typeof handoff !== "object" || handoff === null || Array.isArray(handoff)) return [];
+  const referenceTests = (handoff as Record<string, unknown>)["referenceTests"];
+  if (typeof referenceTests !== "object" || referenceTests === null || Array.isArray(referenceTests)) {
+    return [];
+  }
+  const files = (referenceTests as Record<string, unknown>)["files"];
+  if (typeof files !== "object" || files === null || Array.isArray(files)) return [];
+  const errors: ValidationError[] = [];
+  for (const dest of Object.keys(files as Record<string, unknown>)) {
+    const message = overlayDestError(dest);
+    if (message) errors.push({ path: `handoff.referenceTests.files.${dest}`, message });
+  }
+  return errors;
 }
 
 /** `requireEval: true` needs at least one tag or case id. Empty arrays do not count. */

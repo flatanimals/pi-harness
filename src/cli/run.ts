@@ -6,7 +6,9 @@
  *   pi-harness run [--prompt <text>] [--prompt-file <path>] [--base-ref <ref>]
  *                  [--push-branch] [--max-cost <usd>] [--max-turns <n>]
  *                  [--max-wall-clock <duration>] [--env-mode allowlist|inherit]
- *                  [--allow-env <name>]
+ *                  [--allow-env <name>] [--reference-suite <manifest.json>]
+ *                  [--reference-dir <dir>] [--reference-command <cmd>]
+ *                  [--reference-timeout <ms>]
  *   pi-harness run prune
  *
  * Exit codes are run-specific (see RUN_EXIT). They are not EVAL_EXIT.
@@ -59,6 +61,7 @@ import {
   spawnChildEnv,
 } from "../run/child-env.js";
 import { computeHandoffProvenance, hashEvalSuite } from "../run/provenance.js";
+import { freezeReferenceSuite, type FrozenReferenceSuite } from "../run/reference-tests.js";
 
 /** CLI exit codes for `pi-harness run`. Distinct from EVAL_EXIT. */
 export const RUN_EXIT = {
@@ -83,6 +86,10 @@ export interface RunCliOptions {
   maxWallClockMs?: number;
   envMode?: ChildEnvMode;
   allowEnv: string[];
+  referenceSuite?: string;
+  referenceDir?: string;
+  referenceCommands: string[];
+  referenceTimeoutMs?: number;
 }
 
 export interface PiSessionResult {
@@ -132,6 +139,7 @@ export function parseRunArgs(args: string[]): RunCliOptions {
     baseRef: "HEAD",
     pushBranch: false,
     allowEnv: [],
+    referenceCommands: [],
   };
 
   if (args[0] === "prune") {
@@ -205,6 +213,35 @@ export function parseRunArgs(args: string[]): RunCliOptions {
       if (!value) throw new Error("--allow-env requires a variable name");
       if (!isEnvVarName(value)) throw new Error(`--allow-env name is invalid: ${value}`);
       options.allowEnv.push(value);
+    } else if (arg === "--reference-suite") {
+      const value = args[++i];
+      if (!value) throw new Error("--reference-suite requires a path");
+      options.referenceSuite = resolve(value);
+    } else if (arg.startsWith("--reference-suite=")) {
+      options.referenceSuite = resolve(arg.slice("--reference-suite=".length));
+    } else if (arg === "--reference-dir") {
+      const value = args[++i];
+      if (!value) throw new Error("--reference-dir requires a path");
+      options.referenceDir = resolve(value);
+    } else if (arg.startsWith("--reference-dir=")) {
+      options.referenceDir = resolve(arg.slice("--reference-dir=".length));
+    } else if (arg === "--reference-command") {
+      const value = args[++i];
+      if (!value) throw new Error("--reference-command requires a command");
+      options.referenceCommands.push(value);
+    } else if (arg.startsWith("--reference-command=")) {
+      const value = arg.slice("--reference-command=".length);
+      if (!value) throw new Error("--reference-command requires a command");
+      options.referenceCommands.push(value);
+    } else if (arg === "--reference-timeout") {
+      const value = args[++i];
+      if (!value) throw new Error("--reference-timeout requires milliseconds");
+      options.referenceTimeoutMs = parsePositiveInt("--reference-timeout", value);
+    } else if (arg.startsWith("--reference-timeout=")) {
+      options.referenceTimeoutMs = parsePositiveInt(
+        "--reference-timeout",
+        arg.slice("--reference-timeout=".length)
+      );
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -232,13 +269,17 @@ Options:
   --max-wall-clock <dur>    Wall-clock cap (ms, or 30s / 5m / 1h; default: 1800000)
   --env-mode <mode>         Child env policy: allowlist (default) or inherit
   --allow-env <name>        Extra host env var to pass in allowlist mode (repeatable)
+  --reference-suite <path>  Immutable reference-suite manifest (overrides harness.json)
+  --reference-dir <path>    Overlay directory for reference tests
+  --reference-command <cmd> Reference test command (repeatable)
+  --reference-timeout <ms>  Timeout for --reference-command entries
   -h, --help                Show this help
 
 Exit codes:
   0   clean handoff
   10  containment or headless approval blocked
   11  budget exceeded (in-session trip or wall-clock process kill)
-  12  handoff failed (checks or evals)
+  12  handoff failed (checks, evals, or reference tests)
   13  dirty worktree left for inspection
   14  setup error
   15  runner error
@@ -572,6 +613,26 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
       handoff: { ...config.handoff, pushBranch },
     };
 
+    const frozenReference = freezeReferenceSuite({
+      repoRoot: cwd,
+      ...(config.handoff.referenceTests ? { config: config.handoff.referenceTests } : {}),
+      cli: {
+        ...(options.referenceSuite ? { suitePath: options.referenceSuite } : {}),
+        ...(options.referenceDir ? { dir: options.referenceDir } : {}),
+        commands: options.referenceCommands,
+        ...(options.referenceTimeoutMs !== undefined ? { timeoutMs: options.referenceTimeoutMs } : {}),
+      },
+    });
+    if (!frozenReference.ok) {
+      error(redactSecrets(frozenReference.error));
+      return RUN_EXIT.setupError;
+    }
+    if (frozenReference.definition) {
+      governingConfig.handoff.referenceTests = structuredClone(frozenReference.definition);
+    } else {
+      delete governingConfig.handoff.referenceTests;
+    }
+
     installRunChildEnv(envPolicy, deps.env);
 
     return await runContainedSession({
@@ -585,6 +646,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
       pushBranch,
       trusted: loadedConfig.trusted,
       baseSha,
+      referenceSuite: frozenReference.suite,
       deps,
       log,
       error,
@@ -628,14 +690,27 @@ interface ContainedSessionArgs {
   pushBranch: boolean;
   trusted: boolean;
   baseSha: string;
+  referenceSuite: FrozenReferenceSuite | null;
   deps: RunDeps;
   log: (line: string) => void;
   error: (line: string) => void;
 }
 
 async function runContainedSession(args: ContainedSessionArgs): Promise<number> {
-  const { cwd, prompt, options, config, governingConfig, envPolicy, budget, pushBranch, deps, log, error } =
-    args;
+  const {
+    cwd,
+    prompt,
+    options,
+    config,
+    governingConfig,
+    envPolicy,
+    budget,
+    pushBranch,
+    referenceSuite,
+    deps,
+    log,
+    error,
+  } = args;
   const baseSha = args.baseSha;
 
   const piAvailable = (deps.checkPiOnPath ?? checkPiOnPath)();
@@ -674,6 +749,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     trusted: args.trusted,
     evalsRan: config.handoff.requireEval,
     ...(evalSuiteSha256 ? { evalSuiteSha256 } : {}),
+    ...(referenceSuite ? { referenceSuiteSha256: referenceSuite.sha256 } : {}),
   });
   overlay.PI_HARNESS_PROVENANCE = JSON.stringify(provenance);
   const childEnv = buildChildEnv({
@@ -754,6 +830,8 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     provenance,
     trusted: args.trusted,
     provenanceBaseRef: options.baseRef,
+    ...(referenceSuite ? { referenceSuite } : {}),
+    runReferenceTests: Boolean(referenceSuite) && !budgetHit && !approvalBlocked,
     ...(budgetReason !== undefined ? { budgetReason } : {}),
   });
 

@@ -251,6 +251,7 @@
             <tr><td><code>evalCaseIds</code></td><td>string[]</td><td><code>[]</code></td><td>Case ids in the handoff selection (union with tags).</td></tr>
             <tr><td><code>evalTags</code></td><td>string[]</td><td><code>[]</code></td><td>Include cases whose tags intersect this list.</td></tr>
             <tr><td><code>pushBranch</code></td><td>boolean</td><td><code>false</code></td><td>Push <code>agent/&lt;runId&gt;</code> after a successful handoff. CLI <code>--push-branch</code> also enables it. <code>true</code> is ignored in untrusted projects.</td></tr>
+            <tr><td><code>referenceTests</code></td><td>object</td><td>—</td><td>Launcher-owned immutable tests. Optional <code>dir</code> and/or <code>files</code> overlay plus required <code>commands</code>. Frozen at <code>pi-harness run</code> startup. CLI <code>--reference-suite</code> / <code>--reference-dir</code> / <code>--reference-command</code> override trusted config. Untrusted projects cannot set or override this object.</td></tr>
           </tbody>
         </table>
       </div>
@@ -341,6 +342,7 @@
             <tr><td><code>handoff.pushBranch: true</code></td><td>Ignored. Forced back to <code>false</code>.</td></tr>
             <tr><td><code>budget</code></td><td>Reset to defaults. Cannot raise or disable caps.</td></tr>
             <tr><td><code>handoff.requireEval: true</code></td><td>Forced back to <code>false</code>.</td></tr>
+            <tr><td><code>handoff.referenceTests</code></td><td>Stripped. Untrusted repos cannot set, widen, or override operator reference tests.</td></tr>
           </tbody>
         </table>
       </div>

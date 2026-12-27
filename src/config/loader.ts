@@ -283,6 +283,9 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
       evalCaseIds: userConfig.handoff?.evalCaseIds ?? [...DEFAULT_CONFIG.handoff.evalCaseIds],
       evalTags: userConfig.handoff?.evalTags ?? [...DEFAULT_CONFIG.handoff.evalTags],
       pushBranch: userConfig.handoff?.pushBranch ?? DEFAULT_CONFIG.handoff.pushBranch,
+      ...(userConfig.handoff?.referenceTests
+        ? { referenceTests: structuredClone(userConfig.handoff.referenceTests) }
+        : {}),
     },
   };
 }

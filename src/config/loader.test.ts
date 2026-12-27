@@ -107,6 +107,7 @@ describe("config loader", () => {
         expect(result.config.handoff.requireEval).toBe(false);
         expect(result.config.handoff.evalCaseIds).toEqual([]);
         expect(result.config.handoff.evalTags).toEqual([]);
+        expect(result.config.handoff.referenceTests).toBeUndefined();
         expect(result.config.budget).toEqual({});
       }
     });

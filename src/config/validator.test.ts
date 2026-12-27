@@ -262,6 +262,47 @@ describe("validateConfig", () => {
       );
     });
 
+    it("accepts handoff.referenceTests with commands", () => {
+      expect(
+        validateConfig({
+          handoff: {
+            referenceTests: {
+              files: { "test/reference.js": "ref-suite/reference.js" },
+              commands: [{ command: "node test/reference.js", timeout: 5000 }],
+            },
+          },
+        }).valid
+      ).toBe(true);
+    });
+
+    it("rejects referenceTests without commands", () => {
+      const result = validateConfig({ handoff: { referenceTests: { dir: "suite" } } });
+      expect(result.valid).toBe(false);
+    });
+
+    it("rejects reference overlay path traversal and .git targets", () => {
+      expect(
+        validateConfig({
+          handoff: {
+            referenceTests: {
+              files: { "../escape.js": "suite/escape.js" },
+              commands: [{ command: "true" }],
+            },
+          },
+        }).valid
+      ).toBe(false);
+      expect(
+        validateConfig({
+          handoff: {
+            referenceTests: {
+              files: { ".git/config": "suite/config" },
+              commands: [{ command: "true" }],
+            },
+          },
+        }).valid
+      ).toBe(false);
+    });
+
     it("rejects requireEval with empty evalTags and evalCaseIds", () => {
       const result = validateConfig({ handoff: { requireEval: true, evalTags: [], evalCaseIds: [] } });
       expect(result.valid).toBe(false);

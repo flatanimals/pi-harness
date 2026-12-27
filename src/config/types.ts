@@ -100,6 +100,15 @@ export interface BudgetConfig {
   maxToolRetries?: number;
 }
 
+/** Launcher-owned reference tests. Frozen at startup; never trusted from the worktree. */
+export interface ReferenceTestsConfig {
+  /** Directory of overlay files. Relative paths are preserved in the verification tree. */
+  dir?: string;
+  /** Map of verification-tree destination path to source file path. */
+  files?: Record<string, string>;
+  commands: CheckCommand[];
+}
+
 /** Contained-run handoff policy. `requireEval` stays off unless tags or case ids are set. */
 export interface HandoffConfig {
   /** Default true. */
@@ -109,6 +118,8 @@ export interface HandoffConfig {
   evalCaseIds?: string[];
   evalTags?: string[];
   pushBranch?: boolean;
+  /** Immutable post-run tests. Untrusted repos cannot set or override this. */
+  referenceTests?: ReferenceTestsConfig;
 }
 
 export interface HarnessConfig {
@@ -180,5 +191,6 @@ export interface HarnessConfigWithDefaults {
     evalCaseIds: string[];
     evalTags: string[];
     pushBranch: boolean;
+    referenceTests?: ReferenceTestsConfig;
   };
 }

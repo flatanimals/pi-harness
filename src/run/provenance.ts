@@ -28,6 +28,7 @@ export interface HandoffProvenance {
   configDirty?: boolean;
   effectiveConfigSha256: string;
   evalSuiteSha256?: string;
+  referenceSuiteSha256?: string;
 }
 
 export interface ComputeProvenanceOptions {
@@ -40,6 +41,8 @@ export interface ComputeProvenanceOptions {
   evalsRan?: boolean;
   /** Frozen eval-suite digest computed at launcher startup. */
   evalSuiteSha256?: string;
+  /** Frozen reference-suite digest computed at launcher startup. */
+  referenceSuiteSha256?: string;
 }
 
 const CONFIG_CANDIDATES = [".pi/harness.json", "harness.json"] as const;
@@ -243,6 +246,7 @@ export function computeHandoffProvenance(options: ComputeProvenanceOptions): Han
     const evalHash = hashEvalSuite(options.repoRoot);
     if (evalHash) provenance.evalSuiteSha256 = evalHash;
   }
+  if (options.referenceSuiteSha256) provenance.referenceSuiteSha256 = options.referenceSuiteSha256;
   return provenance;
 }
 
@@ -297,6 +301,9 @@ export function parseStampedProvenance(raw: string | undefined): HandoffProvenan
     if (typeof parsed.configBlobSha === "string") provenance.configBlobSha = parsed.configBlobSha;
     if (parsed.configDirty === true) provenance.configDirty = true;
     if (typeof parsed.evalSuiteSha256 === "string") provenance.evalSuiteSha256 = parsed.evalSuiteSha256;
+    if (typeof parsed.referenceSuiteSha256 === "string") {
+      provenance.referenceSuiteSha256 = parsed.referenceSuiteSha256;
+    }
     return provenance;
   } catch {
     return undefined;
