@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { spawnChildEnv } from "../run/child-env.js";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { clearConfigCache } from "../config/loader.js";
 import { HARNESS_EVENTS, type BlockEvent, type CheckEvent } from "../extensions/events.js";
@@ -277,7 +278,7 @@ function applyBash(cwd: string, command: string, timeoutMs: number): void {
     cwd,
     encoding: "utf-8",
     timeout: timeoutMs,
-    env: process.env,
+    env: spawnChildEnv(),
   });
   if (r.error) throw r.error;
   if ((r.status ?? 1) !== 0) {

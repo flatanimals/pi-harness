@@ -8,6 +8,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redactSecrets } from "../secret-scan/redact.js";
+import { spawnChildEnv } from "../run/child-env.js";
 import type { CaseRunArtifacts } from "./types.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -22,6 +23,11 @@ export interface PiRunnerOptions {
   model?: string;
   /** Overlay merged onto `process.env` for the spawned Pi process. */
   env?: NodeJS.ProcessEnv;
+  /**
+   * When true, `env` is the complete child environment and is not merged with
+   * `process.env`. Used by `pi-harness run` after allowlist scrubbing.
+   */
+  envComplete?: boolean;
   /** Grace period after SIGTERM before SIGKILL. Default 2000ms. */
   killGraceMs?: number;
   /** Override the spawned binary (tests). Defaults to `pi`. */
@@ -123,7 +129,7 @@ function artifactsFromLogs(
 
 /** True when a `pi` binary is on PATH. */
 export function checkPiOnPath(): boolean {
-  const r = spawnSync("sh", ["-c", "command -v pi"], { encoding: "utf-8" });
+  const r = spawnSync("sh", ["-c", "command -v pi"], { encoding: "utf-8", env: spawnChildEnv() });
   return r.status === 0 && (r.stdout?.trim().length ?? 0) > 0;
 }
 
@@ -177,7 +183,11 @@ export async function runPiSession(options: PiRunnerOptions): Promise<{
   const result = await new Promise<{ stdout: string; stderr: string; code: number }>((resolvePromise) => {
     const proc = spawn(command, args, {
       cwd: options.cwd,
-      env: options.env ? { ...process.env, ...options.env } : process.env,
+      env: options.envComplete
+        ? (options.env ?? {})
+        : options.env
+          ? { ...process.env, ...options.env }
+          : spawnChildEnv(),
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });

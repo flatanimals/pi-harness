@@ -66,6 +66,18 @@ export interface RefGuardConfig {
   enabled?: boolean;
 }
 
+export type ChildEnvMode = "allowlist" | "inherit";
+
+/**
+ * Child-process environment policy for `pi-harness run`.
+ * Default `mode` is fail-closed `"allowlist"`. `"inherit"` copies the host env.
+ */
+export interface ChildEnvConfig {
+  mode?: ChildEnvMode;
+  /** Extra host env names passed when `mode` is `"allowlist"`. */
+  allow?: string[];
+}
+
 export interface ContainmentConfig {
   /** Default ["main", "master", "release/*"]. */
   protectedRefs?: string[];
@@ -75,6 +87,8 @@ export interface ContainmentConfig {
   blockMerge?: boolean;
   /** Default true. */
   blockPublish?: boolean;
+  /** Child-process env policy for `pi-harness run`. Default allowlist. */
+  env?: ChildEnvConfig;
 }
 
 /** Hard budget caps. Interactive sessions may omit fields (unlimited). */
@@ -149,6 +163,10 @@ export interface HarnessConfigWithDefaults {
     allowedCommands: string[];
     blockMerge: boolean;
     blockPublish: boolean;
+    env: {
+      mode: ChildEnvMode;
+      allow: string[];
+    };
   };
   budget: {
     maxCostUsd?: number;

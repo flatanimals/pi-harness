@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { assertGitRepo } from "../eval/worktree.js";
+import { spawnChildEnv } from "./child-env.js";
 
 export const CONTAINED_BRANCH_PREFIX = "agent/";
 export const CONTAINED_WORKTREE_PREFIX = "pi-harness-run-";
@@ -36,7 +37,7 @@ export interface ContainedWorktreeHandle {
 }
 
 function git(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? "",

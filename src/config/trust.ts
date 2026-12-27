@@ -88,6 +88,8 @@ export function restrictUntrustedConfig(
     config.containment.allowedCommands,
     defaults.containment.allowedCommands
   );
+  // Untrusted repos cannot inherit the host env or widen the child allowlist
+  out.containment.env = reset("containment.env", config.containment.env, defaults.containment.env);
 
   // Commands from the repo would run via sh -c and skip approval
   let strippedCommands = false;

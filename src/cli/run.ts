@@ -15,7 +15,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { findConfigPath, getDefaultConfig, loadConfig } from "../config/loader.js";
 import { loadCliConfig } from "../config/cli-trust.js";
-import type { HarnessConfigWithDefaults } from "../config/types.js";
+import type { ChildEnvMode, HarnessConfigWithDefaults } from "../config/types.js";
 import { checkPiOnPath, runPiSession } from "../eval/pi-runner.js";
 import { generateRunId } from "../extensions/lifecycle.js";
 import { redactSecrets } from "../secret-scan/redact.js";
@@ -48,6 +48,13 @@ import type { BudgetSnapshot } from "../extensions/budget-gate.js";
 import { assertGitRepo } from "../eval/worktree.js";
 import { defaultEvalConfigPath, loadEvalSuite, selectCases } from "../eval/loader.js";
 import { spawnSync } from "node:child_process";
+import {
+  buildChildEnv,
+  resolveChildEnvPolicy,
+  setActiveRunChildEnv,
+  spawnChildEnv,
+} from "../run/child-env.js";
+import { computeHandoffProvenance } from "../run/provenance.js";
 
 /** CLI exit codes for `pi-harness run`. Distinct from EVAL_EXIT. */
 export const RUN_EXIT = {
@@ -70,6 +77,8 @@ export interface RunCliOptions {
   maxCostUsd?: number;
   maxTurns?: number;
   maxWallClockMs?: number;
+  envMode?: ChildEnvMode;
+  allowEnv: string[];
 }
 
 export interface PiSessionResult {
@@ -118,6 +127,7 @@ export function parseRunArgs(args: string[]): RunCliOptions {
     help: false,
     baseRef: "HEAD",
     pushBranch: false,
+    allowEnv: [],
   };
 
   if (args[0] === "prune") {
@@ -169,6 +179,26 @@ export function parseRunArgs(args: string[]): RunCliOptions {
       options.maxWallClockMs = parseWallClockDuration(value);
     } else if (arg.startsWith("--max-wall-clock=")) {
       options.maxWallClockMs = parseWallClockDuration(arg.slice("--max-wall-clock=".length));
+    } else if (arg === "--env-mode") {
+      const value = args[++i];
+      if (value !== "allowlist" && value !== "inherit") {
+        throw new Error('--env-mode must be "allowlist" or "inherit"');
+      }
+      options.envMode = value;
+    } else if (arg.startsWith("--env-mode=")) {
+      const value = arg.slice("--env-mode=".length);
+      if (value !== "allowlist" && value !== "inherit") {
+        throw new Error('--env-mode must be "allowlist" or "inherit"');
+      }
+      options.envMode = value;
+    } else if (arg === "--allow-env") {
+      const value = args[++i];
+      if (!value) throw new Error("--allow-env requires a variable name");
+      options.allowEnv.push(value);
+    } else if (arg.startsWith("--allow-env=")) {
+      const value = arg.slice("--allow-env=".length);
+      if (!value) throw new Error("--allow-env requires a variable name");
+      options.allowEnv.push(value);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -194,6 +224,8 @@ Options:
   --max-cost <usd>          Cost cap in USD (overrides harness.json; default: 5)
   --max-turns <n>           Turn cap (overrides harness.json; default: 50)
   --max-wall-clock <dur>    Wall-clock cap (ms, or 30s / 5m / 1h; default: 1800000)
+  --env-mode <mode>         Child env policy: allowlist (default) or inherit
+  --allow-env <name>        Extra host env var to pass in allowlist mode (repeatable)
   -h, --help                Show this help
 
 Exit codes:
@@ -472,6 +504,69 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   if (options.maxTurns !== undefined) cliBudget.maxTurns = options.maxTurns;
   if (options.maxWallClockMs !== undefined) cliBudget.maxWallClockMs = options.maxWallClockMs;
   const budget = resolveBudget(cliBudget, config.budget);
+  const envPolicy = resolveChildEnvPolicy(config.containment.env, {
+    ...(options.envMode !== undefined ? { mode: options.envMode } : {}),
+    allow: options.allowEnv,
+  });
+  const pushBranch = options.pushBranch || config.handoff.pushBranch;
+  const governingConfig: HarnessConfigWithDefaults = {
+    ...structuredClone(config),
+    containment: { ...structuredClone(config.containment), env: envPolicy },
+    budget: {
+      ...config.budget,
+      maxCostUsd: budget.maxCostUsd,
+      maxTurns: budget.maxTurns,
+      maxWallClockMs: budget.maxWallClockMs,
+    },
+    handoff: { ...config.handoff, pushBranch },
+  };
+
+  setActiveRunChildEnv(
+    buildChildEnv({
+      source: process.env,
+      policy: envPolicy,
+      ...(deps.env ? { overlay: deps.env } : {}),
+    })
+  );
+
+  try {
+    return await runContainedSession({
+      cwd,
+      prompt,
+      options,
+      config,
+      governingConfig,
+      envPolicy,
+      budget,
+      pushBranch,
+      trusted: loadedConfig.trusted,
+      deps,
+      log,
+      error,
+    });
+  } finally {
+    setActiveRunChildEnv(undefined);
+  }
+}
+
+interface ContainedSessionArgs {
+  cwd: string;
+  prompt: string;
+  options: RunCliOptions;
+  config: HarnessConfigWithDefaults;
+  governingConfig: HarnessConfigWithDefaults;
+  envPolicy: { mode: ChildEnvMode; allow: string[] };
+  budget: ResolvedBudget;
+  pushBranch: boolean;
+  trusted: boolean;
+  deps: RunDeps;
+  log: (line: string) => void;
+  error: (line: string) => void;
+}
+
+async function runContainedSession(args: ContainedSessionArgs): Promise<number> {
+  const { cwd, prompt, options, config, governingConfig, envPolicy, budget, pushBranch, deps, log, error } =
+    args;
 
   const piAvailable = (deps.checkPiOnPath ?? checkPiOnPath)();
   if (!deps.runPi && !piAvailable) {
@@ -482,6 +577,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
   const resolvedBase = spawnSync("git", ["rev-parse", "--verify", options.baseRef], {
     cwd,
     encoding: "utf-8",
+    env: spawnChildEnv(),
   });
   if (resolvedBase.status !== 0) {
     error(`Invalid baseRef "${options.baseRef}": ${(resolvedBase.stderr || resolvedBase.stdout).trim()}`);
@@ -498,7 +594,6 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
 
   const { worktree } = created;
   bootstrapWorktreeNodeModules(cwd, worktree.path);
-  const pushBranch = options.pushBranch || config.handoff.pushBranch;
   const overlay: NodeJS.ProcessEnv = {
     ...(deps.env ?? {}),
     PI_HARNESS_CONTAINED: "1",
@@ -508,6 +603,20 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     PI_HARNESS_PUSH_BRANCH: pushBranch ? "1" : "0",
     ...budgetEnvOverlay(budget),
   };
+  const childEnv = buildChildEnv({
+    source: process.env,
+    policy: envPolicy,
+    overlay,
+  });
+  setActiveRunChildEnv(childEnv);
+
+  const provenance = computeHandoffProvenance({
+    repoRoot: cwd,
+    baseRef: options.baseRef,
+    baseCommit: baseSha,
+    config: governingConfig,
+    trusted: args.trusted,
+  });
 
   log(`pi-harness run ${runId}`);
   log(`branch ${worktree.branch}`);
@@ -522,6 +631,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
         prompt: session.prompt,
         timeoutMs: session.timeoutMs,
         env: session.env,
+        envComplete: true,
       });
       return { stdout: result.stdout, stderr: result.stderr, code: result.code };
     });
@@ -532,7 +642,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
       cwd: worktree.path,
       prompt,
       timeoutMs: budget.maxWallClockMs,
-      env: overlay,
+      env: childEnv,
     });
   } catch (err) {
     error(redactSecrets(err instanceof Error ? err.message : String(err)));
@@ -568,6 +678,9 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
     budgetExceeded: budgetHit,
     budgetSnapshot,
     approvalBlocked,
+    provenance,
+    trusted: args.trusted,
+    provenanceBaseRef: options.baseRef,
     ...(budgetReason !== undefined ? { budgetReason } : {}),
   });
 

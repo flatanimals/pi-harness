@@ -32,6 +32,7 @@ import { HARNESS_EVENTS, type CheckEvent } from "./events.js";
 import { onTaskStart } from "./lifecycle.js";
 import { rewriteLintCommand } from "../utils/strict-lint.js";
 import { isBudgetExceeded } from "./budget-gate.js";
+import { spawnChildEnv } from "../run/child-env.js";
 
 export interface CheckResult {
   component: string;
@@ -86,8 +87,8 @@ function ignoredFingerprintPath(file: string, ignorePrefixes: string[]): boolean
  * them does not invalidate a recorded pass.
  */
 export function computeWorktreeFingerprint(cwd: string, ignorePrefixes: string[] = [".pi/runs"]): string {
-  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8" });
-  const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8" });
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8", env: spawnChildEnv() });
+  const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   const files = (status.status === 0 ? parsePorcelainZ(status.stdout ?? "") : []).filter(
     (file) => !ignoredFingerprintPath(file, ignorePrefixes)
   );
@@ -293,6 +294,7 @@ export function runChecksSync(
         cwd,
         encoding: "utf-8",
         timeout,
+        env: spawnChildEnv(),
       });
       results.push({
         component: component.name,
@@ -310,13 +312,17 @@ export function runChecksSync(
 /** Files changed versus `baseRef`, plus dirty working-tree paths. */
 export function changedFilesSince(cwd: string, baseRef: string): string[] {
   const names = new Set<string>();
-  const diff = spawnSync("git", ["diff", "--name-only", baseRef], { cwd, encoding: "utf-8" });
+  const diff = spawnSync("git", ["diff", "--name-only", baseRef], {
+    cwd,
+    encoding: "utf-8",
+    env: spawnChildEnv(),
+  });
   if (diff.status === 0) {
     for (const line of (diff.stdout ?? "").split("\n")) {
       if (line.trim()) names.add(line.trim());
     }
   }
-  const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8" });
+  const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   if (status.status === 0) {
     for (const file of parsePorcelainZ(status.stdout ?? "")) names.add(file);
   }

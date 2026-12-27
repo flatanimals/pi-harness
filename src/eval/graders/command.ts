@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { redactSecrets } from "../../secret-scan/redact.js";
+import { spawnChildEnv } from "../../run/child-env.js";
 import type { CommandGrader, GraderResult } from "../types.js";
 
 export interface CommandGraderContext {
@@ -14,7 +15,7 @@ async function runShell(
   return new Promise((resolve) => {
     const proc = spawn("sh", ["-c", command], {
       cwd,
-      env: process.env,
+      env: spawnChildEnv(),
       stdio: ["ignore", "pipe", "pipe"],
     });
 

@@ -8,12 +8,14 @@ import { resetChecksState, getLastChecksPass, computeWorktreeFingerprint } from 
 import { resetBudgetState } from "../extensions/budget-gate.js";
 import {
   evaluateHandoff,
+  formatHandoffReport,
   readHandoffReport,
   resetHandoffEvalState,
   selectHandoffEvalCases,
   validateHandoffEvalSelection,
   writeHandoffReport,
 } from "./handoff.js";
+import { hashEffectiveConfig, readHarnessVersion } from "./provenance.js";
 import type { EvalCase } from "../eval/types.js";
 
 function git(cwd: string, ...args: string[]) {
@@ -264,6 +266,7 @@ describe("evaluateHandoff", () => {
     expect(second.checksReused).toBe(false);
     expect(second.checksFailed).toEqual([expect.objectContaining({ success: false })]);
     expect(second.status).toBe("blocked-at-handoff");
+    expect(second.provenance.baseCommit).toMatch(/^[0-9a-f]{40,64}$/);
   });
 
   it("records a dirty worktree without treating it as ready", async () => {
@@ -280,6 +283,7 @@ describe("evaluateHandoff", () => {
     expect(report.passed).toBe(false);
     expect(report.incompleteReason).toContain("uncommitted files are not on agent/dirty");
     expect(report.gitStatusSummary).toContain("uncommitted.txt");
+    expect(report.provenance.effectiveConfigSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(git(root, "log", "-1", "--pretty=%s").trim()).toBe("harness");
   });
 
@@ -315,6 +319,7 @@ describe("evaluateHandoff", () => {
     expect(report.status).toBe("budget-exceeded");
     expect(report.passed).toBe(false);
     expect(report.checksRan).toEqual([]);
+    expect(report.provenance.harnessVersion).toBe(readHarnessVersion());
     expect(getLastChecksPass()).toBeNull();
   });
 
@@ -338,7 +343,13 @@ describe("evaluateHandoff", () => {
     expect(parsed.budgetRemaining).toEqual(expect.any(Object));
     expect(parsed).toHaveProperty("commitSummary");
     expect(parsed).toHaveProperty("diffSummary");
+    expect(parsed.provenance.harnessVersion).toBe(readHarnessVersion());
+    expect(parsed.provenance.baseCommit).toMatch(/^[0-9a-f]{40,64}$/);
+    expect(parsed.provenance.effectiveConfigSha256).toBe(hashEffectiveConfig(getDefaultConfig()));
+    expect(parsed.provenance.evalSuiteSha256).toBeUndefined();
     expect(readHandoffReport(root, "artifact")?.status).toBe("ready");
+    expect(formatHandoffReport(report)).toContain("provenance harnessVersion=");
+    expect(formatHandoffReport(report)).toContain(report.provenance.baseCommit.slice(0, 12));
   });
 
   it("runs the union of evalTags and evalCaseIds when requireEval is true", async () => {
@@ -381,6 +392,7 @@ describe("evaluateHandoff", () => {
     expect(report.evalsRan.map((e) => e.id).sort()).toEqual(["id-case", "tag-case"]);
     expect(report.evalsFailed).toEqual([]);
     expect(report.status).toBe("ready");
+    expect(report.provenance.evalSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("does not reuse forged worktree eval results from previous handoff JSON", async () => {
@@ -419,6 +431,13 @@ describe("evaluateHandoff", () => {
       evalsFailed: [],
       budgetRemaining: {},
       fingerprint,
+      provenance: {
+        harnessVersion: "0.0.0",
+        baseRef: "HEAD",
+        baseCommit: "0".repeat(40),
+        configSource: "defaults" as const,
+        effectiveConfigSha256: "0".repeat(64),
+      },
     };
     const report = await evaluateHandoff({
       cwd: root,

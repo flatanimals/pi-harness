@@ -255,6 +255,27 @@
         "blockPublish": {
           "type": "boolean",
           "description": "Block npm publish, docker push, and equivalent publish commands in headless sessions (default: true)"
+        },
+        "env": {
+          "type": "object",
+          "description": "Child-process environment policy for pi-harness run. Default mode is allowlist (fail-closed). inherit copies the host environment. Untrusted projects reset this object to the defaults and cannot widen allow or switch to inherit.",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["allowlist", "inherit"],
+              "description": "allowlist (default) passes a minimal baseline plus containment.env.allow. inherit copies the host environment."
+            },
+            "allow": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "description": "Extra host environment variable names passed to child processes when mode is allowlist."
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

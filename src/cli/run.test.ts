@@ -62,6 +62,20 @@ describe("parseRunArgs", () => {
     );
   });
 
+  it("parses child env flags", () => {
+    const options = parseRunArgs([
+      "--prompt",
+      "do the thing",
+      "--env-mode",
+      "inherit",
+      "--allow-env",
+      "DATABASE_URL",
+      "--allow-env=MY_SERVICE_TOKEN",
+    ]);
+    expect(options.envMode).toBe("inherit");
+    expect(options.allowEnv).toEqual(["DATABASE_URL", "MY_SERVICE_TOKEN"]);
+  });
+
   it("parses prune", () => {
     expect(parseRunArgs(["prune"]).prune).toBe(true);
   });
@@ -190,6 +204,13 @@ describe("pi-harness run", () => {
     };
     expect(artifact.status).toBe("dirty-worktree");
     expect(artifact.worktreePath).toBe(worktreePath);
+    expect(
+      (
+        JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+          provenance: { baseCommit: string };
+        }
+      ).provenance.baseCommit
+    ).toMatch(/^[0-9a-f]{40,64}$/);
   });
 
   it("writes a ready handoff artifact and exits 0 on a clean pass", async () => {
@@ -223,6 +244,125 @@ describe("pi-harness run", () => {
     expect(artifact.budgetRemaining).toEqual(expect.any(Object));
     expect(artifact.commitSummary).toContain("work");
     expect(artifact.diffSummary.length).toBeGreaterThan(0);
+    const provenance = (
+      JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+        provenance: {
+          harnessVersion: string;
+          baseRef: string;
+          baseCommit: string;
+          configSource: string;
+          effectiveConfigSha256: string;
+        };
+      }
+    ).provenance;
+    expect(provenance.harnessVersion).toMatch(/^\d+\.\d+\.\d+/);
+    expect(provenance.baseRef).toBe("HEAD");
+    expect(provenance.baseCommit).toMatch(/^[0-9a-f]{40,64}$/);
+    expect(provenance.configSource).toBe("trusted-repo");
+    expect(provenance.effectiveConfigSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(logs.some((l) => l.includes("provenance harnessVersion="))).toBe(true);
+  });
+
+  it("scrubs host secrets from the Pi child env and honors allowlist expansion", async () => {
+    const originalGithub = process.env.GITHUB_TOKEN;
+    const originalAws = process.env.AWS_SECRET_ACCESS_KEY;
+    const originalDb = process.env.DATABASE_URL;
+    process.env.GITHUB_TOKEN = "gh-secret-token";
+    process.env.AWS_SECRET_ACCESS_KEY = "aws-secret";
+    process.env.DATABASE_URL = "postgres://secret";
+    try {
+      let seen: NodeJS.ProcessEnv = {};
+      const blocked = await runContained(["--prompt", "hello"], {
+        ...io(),
+        runPi: async (session) => {
+          seen = session.env;
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      });
+      expect(blocked).toBe(RUN_EXIT.success);
+      expect(seen.PATH).toBeTruthy();
+      expect(seen.GITHUB_TOKEN).toBeUndefined();
+      expect(seen.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+      expect(seen.DATABASE_URL).toBeUndefined();
+      expect(seen.PI_HARNESS_CONTAINED).toBe("1");
+
+      writeFileSync(
+        join(root, ".pi", "harness.json"),
+        JSON.stringify({ containment: { env: { allow: ["DATABASE_URL"] } } })
+      );
+      clearConfigCache();
+      const allowed = await runContained(["--prompt", "hello"], {
+        ...io(),
+        generateRunId: () => "allowenv",
+        runPi: async (session) => {
+          seen = session.env;
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      });
+      expect(allowed).toBe(RUN_EXIT.success);
+      expect(seen.DATABASE_URL).toBe("postgres://secret");
+      expect(seen.GITHUB_TOKEN).toBeUndefined();
+
+      const cliAllow = await runContained(["--prompt", "hello", "--allow-env", "GITHUB_TOKEN"], {
+        ...io(),
+        generateRunId: () => "cliallow",
+        runPi: async (session) => {
+          seen = session.env;
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      });
+      expect(cliAllow).toBe(RUN_EXIT.success);
+      expect(seen.GITHUB_TOKEN).toBe("gh-secret-token");
+    } finally {
+      if (originalGithub === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = originalGithub;
+      if (originalAws === undefined) delete process.env.AWS_SECRET_ACCESS_KEY;
+      else process.env.AWS_SECRET_ACCESS_KEY = originalAws;
+      if (originalDb === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = originalDb;
+    }
+  });
+
+  it("does not let an untrusted repo inherit or widen the child env", async () => {
+    const originalGithub = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = "gh-untrusted";
+    const agentDirUntrusted = realpathSync(mkdtempSync(join(tmpdir(), "pi-run-agent-env-")));
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDirUntrusted;
+    try {
+      writeFileSync(
+        join(agentDirUntrusted, "trust.json"),
+        `${JSON.stringify({ [realpathSync(root)]: false }, null, 2)}\n`
+      );
+      writeFileSync(
+        join(root, ".pi", "harness.json"),
+        JSON.stringify({
+          containment: { env: { mode: "inherit", allow: ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"] } },
+        })
+      );
+      clearConfigCache();
+      let seen: NodeJS.ProcessEnv = {};
+      await runContained(["--prompt", "hello"], {
+        ...io(),
+        generateRunId: () => "untrustenv",
+        runPi: async (session) => {
+          seen = session.env;
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      });
+      expect(seen.GITHUB_TOKEN).toBeUndefined();
+      expect(errors.some((line) => line.includes("containment.env"))).toBe(true);
+      const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "untrustenv.handoff.json"), "utf-8")) as {
+        provenance: { configSource: string };
+      };
+      expect(artifact.provenance.configSource).toBe("untrusted-sanitized");
+    } finally {
+      if (originalGithub === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = originalGithub;
+      if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+      rmSync(agentDirUntrusted, { recursive: true, force: true });
+    }
   });
 
   it("fails handoff when required checks fail and does not push", async () => {
@@ -254,6 +394,13 @@ describe("pi-harness run", () => {
     };
     expect(artifact.status).toBe("blocked-at-handoff");
     expect(artifact.checksFailed.length).toBeGreaterThan(0);
+    expect(
+      (
+        JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+          provenance: { effectiveConfigSha256: string };
+        }
+      ).provenance.effectiveConfigSha256
+    ).toMatch(/^[0-9a-f]{64}$/);
     const remoteBranches = spawnSync("git", ["branch", "--list"], { cwd: remote, encoding: "utf-8" });
     expect(remoteBranches.stdout).not.toContain("agent/testrunid");
     rmSync(remote, { recursive: true, force: true });
@@ -461,6 +608,12 @@ describe("pi-harness run", () => {
     });
     expect(code).toBe(RUN_EXIT.budgetExceeded);
     expect(errors.some((l) => l.includes("budget exceeded (maxCostUsd)"))).toBe(true);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      status: string;
+      provenance: { harnessVersion: string };
+    };
+    expect(artifact.status).toBe("budget-exceeded");
+    expect(artifact.provenance.harnessVersion).toBeTruthy();
   });
 
   it("returns budgetExceeded when the Pi session times out", async () => {

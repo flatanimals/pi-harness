@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { spawnChildEnv } from "../run/child-env.js";
 
 export interface WorktreeHandle {
   /** Absolute path to the detached worktree. */
@@ -20,7 +21,7 @@ export interface WorktreeHandle {
 }
 
 function git(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? "",

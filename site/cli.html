@@ -267,6 +267,8 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
             <tr><td><code>--max-cost</code> <code>&lt;usd&gt;</code></td><td>launcher <code>5</code></td><td>Cost cap in USD. Must be a positive number. Overrides <code>harness.json</code>.</td></tr>
             <tr><td><code>--max-turns</code> <code>&lt;n&gt;</code></td><td>launcher <code>50</code></td><td>Turn cap. Must be a positive integer. Overrides <code>harness.json</code>.</td></tr>
             <tr><td><code>--max-wall-clock</code> <code>&lt;dur&gt;</code></td><td>launcher <code>1800000</code></td><td>Wall-clock cap: integer milliseconds, or <code>30s</code> / <code>5m</code> / <code>1h</code>. Overrides <code>harness.json</code>.</td></tr>
+            <tr><td><code>--env-mode</code> <code>&lt;mode&gt;</code></td><td><code>allowlist</code></td><td>Child env policy: <code>allowlist</code> or <code>inherit</code>. Overrides trusted <code>containment.env.mode</code>.</td></tr>
+            <tr><td><code>--allow-env</code> <code>&lt;name&gt;</code></td><td>—</td><td>Extra host env var passed in allowlist mode. Repeatable.</td></tr>
             <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
           </tbody>
         </table>

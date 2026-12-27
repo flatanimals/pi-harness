@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { redactSecrets } from "../../secret-scan/redact.js";
+import { spawnChildEnv } from "../../run/child-env.js";
 import type { GitDiffGrader, GraderResult } from "../types.js";
 
 export interface GitDiffGraderContext {
@@ -15,14 +16,14 @@ function collectDiffText(cwd: string, grader: GitDiffGrader): { ok: true; text: 
   if (grader.staged) args.push("--cached");
   if (grader.path) args.push("--", grader.path);
 
-  const diff = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  const diff = spawnSync("git", args, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   if (diff.error) {
     return { ok: false, error: `git diff failed: ${diff.error.message}` };
   }
 
   const statusArgs = ["status", "--porcelain", "-u"];
   if (grader.path) statusArgs.push("--", grader.path);
-  const status = spawnSync("git", statusArgs, { cwd, encoding: "utf-8" });
+  const status = spawnSync("git", statusArgs, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   if (status.error) {
     return { ok: false, error: `git status failed: ${status.error.message}` };
   }

@@ -97,6 +97,8 @@ export default function handoffGate(pi: ExtensionAPI): void {
       budgetSnapshot: budget,
       previous: lastReport ?? readHandoffReport(ctx.cwd, runId, config.runLog.dir),
       approvalBlocked,
+      trusted: ctx.isProjectTrusted(),
+      provenanceBaseRef: baseRef,
       // In-session settle records check reuse; evals run here when required so
       // a later push can reuse the same result.
       runEvals: config.handoff.requireEval,

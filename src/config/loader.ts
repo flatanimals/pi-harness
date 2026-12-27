@@ -70,6 +70,10 @@ const DEFAULT_CONFIG: HarnessConfigWithDefaults = {
     allowedCommands: [],
     blockMerge: true,
     blockPublish: true,
+    env: {
+      mode: "allowlist",
+      allow: [],
+    },
   },
   budget: {},
   handoff: {
@@ -261,6 +265,10 @@ function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {
       allowedCommands: userConfig.containment?.allowedCommands ?? [...DEFAULT_CONFIG.containment.allowedCommands],
       blockMerge: userConfig.containment?.blockMerge ?? DEFAULT_CONFIG.containment.blockMerge,
       blockPublish: userConfig.containment?.blockPublish ?? DEFAULT_CONFIG.containment.blockPublish,
+      env: {
+        mode: userConfig.containment?.env?.mode ?? DEFAULT_CONFIG.containment.env.mode,
+        allow: userConfig.containment?.env?.allow ?? [...DEFAULT_CONFIG.containment.env.allow],
+      },
     },
     budget,
     handoff: {
