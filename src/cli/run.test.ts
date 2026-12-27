@@ -102,6 +102,16 @@ describe("parseRunArgs", () => {
     expect(inline.referenceDir).toMatch(/suite$/);
     expect(inline.referenceCommands).toEqual(["node test/ref.js"]);
     expect(inline.referenceTimeoutMs).toBe(5000);
+    const suiteTimeout = parseRunArgs([
+      "--prompt",
+      "do the thing",
+      "--reference-suite",
+      "suite.json",
+      "--reference-timeout",
+      "4000",
+    ]);
+    expect(suiteTimeout.referenceSuite).toMatch(/suite\.json$/);
+    expect(suiteTimeout.referenceTimeoutMs).toBe(4000);
   });
 
   it("rejects invalid --allow-env names", () => {
@@ -1236,6 +1246,35 @@ describe("pi-harness run", () => {
       else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
       rmSync(agentDirUntrusted, { recursive: true, force: true });
     }
+  });
+
+  it("applies --reference-timeout to suite commands that omit timeout", async () => {
+    const suitePath = join(root, "suite.json");
+    writeFileSync(
+      suitePath,
+      JSON.stringify({
+        commands: [{ command: "true" }],
+      })
+    );
+    const code = await runContained(
+      ["--prompt", "hello", "--reference-suite", suitePath, "--reference-timeout", "4000"],
+      {
+        ...io(),
+        runPi: async (session) => {
+          writeFileSync(join(session.cwd, "done.txt"), "ok\n");
+          git(session.cwd, "add", "done.txt");
+          git(session.cwd, "commit", "-m", "work");
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      }
+    );
+    expect(code).toBe(RUN_EXIT.success);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
+      status: string;
+      provenance: { referenceSuiteSha256?: string };
+    };
+    expect(artifact.status).toBe("ready");
+    expect(artifact.provenance.referenceSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("runs reference test commands without host secrets", async () => {

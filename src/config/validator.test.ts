@@ -303,6 +303,36 @@ describe("validateConfig", () => {
       ).toBe(false);
     });
 
+    it("rejects NUL overlay destinations and prototype keys", () => {
+      expect(
+        validateConfig({
+          handoff: {
+            referenceTests: {
+              files: { "ref\0.js": "suite/ref.js" },
+              commands: [{ command: "true" }],
+            },
+          },
+        }).valid
+      ).toBe(false);
+      expect(
+        validateConfig(
+          JSON.parse(
+            '{"handoff":{"referenceTests":{"files":{"__proto__":"suite/ref.js"},"commands":[{"command":"true"}]}}}'
+          )
+        ).valid
+      ).toBe(false);
+      expect(
+        validateConfig({
+          handoff: {
+            referenceTests: {
+              files: { constructor: "suite/ref.js" },
+              commands: [{ command: "true" }],
+            },
+          },
+        }).valid
+      ).toBe(false);
+    });
+
     it("rejects requireEval with empty evalTags and evalCaseIds", () => {
       const result = validateConfig({ handoff: { requireEval: true, evalTags: [], evalCaseIds: [] } });
       expect(result.valid).toBe(false);

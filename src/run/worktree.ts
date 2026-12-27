@@ -37,13 +37,25 @@ export interface ContainedWorktreeHandle {
   runId: string;
 }
 
-function git(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf-8", env: spawnChildEnv() });
+function git(
+  cwd: string,
+  args: string[],
+  options?: { includeProviderKeys?: boolean }
+): { status: number; stdout: string; stderr: string } {
+  const r = spawnSync("git", args, {
+    cwd,
+    encoding: "utf-8",
+    env: spawnChildEnv({ includeProviderKeys: options?.includeProviderKeys ?? false }),
+  });
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? "",
     stderr: r.stderr ?? "",
   };
+}
+
+function verificationGit(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
+  return git(cwd, args, { includeProviderKeys: false });
 }
 
 function uniqueWorktreeDir(prefix = CONTAINED_WORKTREE_PREFIX): string {
@@ -115,7 +127,7 @@ export function createDetachedVerificationWorktree(
   const repoCheck = assertGitRepo(repoRoot);
   if (!repoCheck.ok) return repoCheck;
 
-  const rev = git(repoRoot, ["rev-parse", "--verify", `${commit}^{commit}`]);
+  const rev = verificationGit(repoRoot, ["rev-parse", "--verify", `${commit}^{commit}`]);
   if (rev.status !== 0) {
     return { ok: false, error: `Invalid verification commit "${commit}": ${rev.stderr.trim() || rev.stdout.trim()}` };
   }
@@ -127,7 +139,7 @@ export function createDetachedVerificationWorktree(
     if (cleaned) return;
     cleaned = true;
     unlinkWorktreeNodeModulesSymlink(path);
-    const remove = git(repoRoot, ["worktree", "remove", "--force", path]);
+    const remove = verificationGit(repoRoot, ["worktree", "remove", "--force", path]);
     if (remove.status !== 0 && existsSync(path)) {
       unlinkWorktreeNodeModulesSymlink(path);
       try {
@@ -135,11 +147,11 @@ export function createDetachedVerificationWorktree(
       } catch {
         // ignore
       }
-      git(repoRoot, ["worktree", "prune"]);
+      verificationGit(repoRoot, ["worktree", "prune"]);
     }
   };
 
-  const add = git(repoRoot, ["worktree", "add", "--detach", path, resolved]);
+  const add = verificationGit(repoRoot, ["worktree", "add", "--detach", path, resolved]);
   if (add.status !== 0) {
     cleanup();
     return {
@@ -181,7 +193,7 @@ export function bootstrapWorktreeNodeModules(repoRoot: string, worktreePath: str
   }
   if (existsSync(linked)) return false;
 
-  const ignored = git(repoRoot, ["check-ignore", "-q", "node_modules"]);
+  const ignored = git(repoRoot, ["check-ignore", "-q", "node_modules"], { includeProviderKeys: false });
   if (ignored.status !== 0) return false;
 
   let target = primary;
@@ -200,7 +212,7 @@ export function bootstrapWorktreeNodeModules(repoRoot: string, worktreePath: str
 }
 
 function excludeNodeModulesSymlink(worktreePath: string): void {
-  const common = git(worktreePath, ["rev-parse", "--git-common-dir"]);
+  const common = git(worktreePath, ["rev-parse", "--git-common-dir"], { includeProviderKeys: false });
   if (common.status !== 0 || !common.stdout.trim()) return;
   const resolved = common.stdout.trim();
   const dir = resolved.startsWith("/") ? resolved : join(worktreePath, resolved);

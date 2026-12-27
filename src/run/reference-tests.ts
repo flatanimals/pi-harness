@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import type { CheckCommand, ReferenceTestsConfig } from "../config/types.js";
 import { isPathInsideRoot } from "../utils/path-matcher.js";
 import { canonicalJson } from "./provenance.js";
@@ -53,6 +53,8 @@ export interface ReferenceTestRunResult {
 export interface ResolveReferenceSuiteOptions {
   repoRoot: string;
   config?: ReferenceTestsConfig;
+  /** Effective default timeout hashed into commands that omit `timeout`. */
+  defaultTimeoutMs?: number;
   cli?: {
     suitePath?: string;
     dir?: string;
@@ -62,6 +64,9 @@ export interface ResolveReferenceSuiteOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 300_000;
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+const PROTOTYPE_DEST_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const REAP_GRACE_MS = 2_000;
 
 function posixRel(path: string): string {
   return path.split(sep).join("/");
@@ -73,11 +78,20 @@ function gitComponent(path: string): boolean {
     .some((part) => part === ".git");
 }
 
+function prototypeDestKey(path: string): boolean {
+  return posixRel(path)
+    .split("/")
+    .some((part) => PROTOTYPE_DEST_KEYS.has(part));
+}
+
 /**
  * Overlay destinations must be relative, stay inside the verification tree,
- * and never target `.git`.
+ * never target `.git`, and never contain NUL/control bytes or prototype keys.
  */
 export function validateOverlayDest(dest: string): string | null {
+  if (CONTROL_CHARS.test(dest)) {
+    return "overlay path must not contain NUL or control characters";
+  }
   const raw = dest.trim();
   if (!raw) return "overlay path is empty";
   if (isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw)) {
@@ -94,10 +108,32 @@ export function validateOverlayDest(dest: string): string | null {
   if (gitComponent(normalized)) {
     return `overlay path must not target .git: ${dest}`;
   }
+  if (prototypeDestKey(normalized)) {
+    return `overlay path must not use a prototype key: ${dest}`;
+  }
+  return null;
+}
+
+function symlinkTraversalError(absPath: string, label: string): string | null {
+  const resolved = resolve(absPath);
+  const parts = resolved.split(sep).filter((part) => part.length > 0);
+  let current = resolved.startsWith(sep) ? sep : "";
+  for (const part of parts) {
+    current = current === sep ? `${sep}${part}` : current ? join(current, part) : part;
+    try {
+      if (lstatSync(current).isSymbolicLink()) {
+        return `reference source must not traverse a symlink: ${label}`;
+      }
+    } catch {
+      // Missing components are reported when the file is read.
+    }
+  }
   return null;
 }
 
 function readRegularFile(absPath: string, label: string): { ok: true; bytes: Buffer } | { ok: false; error: string } {
+  const traversal = symlinkTraversalError(absPath, label);
+  if (traversal) return { ok: false, error: traversal };
   if (!existsSync(absPath)) return { ok: false, error: `reference file not found: ${label}` };
   let stat;
   try {
@@ -188,7 +224,10 @@ function loadManifest(path: string): { ok: true; config: ReferenceTestsConfig; b
       return { ok: false, error: "reference suite files must be an object map" };
     }
     const files: Record<string, string> = {};
-    for (const [dest, source] of Object.entries(record.files as Record<string, unknown>)) {
+    for (const dest of Object.keys(record.files as Record<string, unknown>)) {
+      const source = (record.files as Record<string, unknown>)[dest];
+      const destError = validateOverlayDest(dest);
+      if (destError) return { ok: false, error: destError };
       if (typeof source !== "string" || source.length === 0) {
         return { ok: false, error: `reference suite files["${dest}"] must be a non-empty string` };
       }
@@ -237,7 +276,8 @@ export function hashFrozenReferenceSuite(files: FrozenReferenceFile[], commands:
 
 function freezeDefinition(
   definition: ReferenceTestsConfig,
-  pathBase: string
+  pathBase: string,
+  defaultTimeoutMs: number
 ): { ok: true; suite: FrozenReferenceSuite } | { ok: false; error: string } {
   if (!definition.commands || definition.commands.length === 0) {
     return { ok: false, error: "reference tests require at least one command" };
@@ -259,7 +299,11 @@ function freezeDefinition(
     if (walkError) return { ok: false, error: walkError };
   }
   if (definition.files) {
-    for (const [dest, source] of Object.entries(definition.files)) {
+    for (const dest of Object.keys(definition.files)) {
+      const source = definition.files[dest];
+      if (typeof source !== "string") {
+        return { ok: false, error: `reference suite files["${dest}"] must be a non-empty string` };
+      }
       const destError = validateOverlayDest(dest);
       if (destError) return { ok: false, error: destError };
       const normalized = posixRel(dest).replace(/^\.\//, "");
@@ -275,7 +319,7 @@ function freezeDefinition(
     .sort((a, b) => (a.dest < b.dest ? -1 : a.dest > b.dest ? 1 : 0));
   const commands = definition.commands.map((cmd) => ({
     command: cmd.command,
-    ...(cmd.timeout !== undefined ? { timeout: cmd.timeout } : {}),
+    timeout: cmd.timeout ?? defaultTimeoutMs,
   }));
   return {
     ok: true,
@@ -285,6 +329,10 @@ function freezeDefinition(
       sha256: hashFrozenReferenceSuite(frozenFiles, commands),
     },
   };
+}
+
+function resolvedDefaultTimeout(options: ResolveReferenceSuiteOptions): number {
+  return options.cli?.timeoutMs ?? options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
 }
 
 /**
@@ -298,7 +346,7 @@ export function freezeReferenceSuite(
   | { ok: false; error: string } {
   const cli = options.cli;
   const cliSuite = Boolean(cli?.suitePath);
-  const cliInline = Boolean(cli?.dir) || (cli?.commands.length ?? 0) > 0 || cli?.timeoutMs !== undefined;
+  const cliInline = Boolean(cli?.dir) || (cli?.commands.length ?? 0) > 0;
   if (cliSuite && cliInline) {
     return { ok: false, error: "Pass either --reference-suite or --reference-dir/--reference-command, not both" };
   }
@@ -309,10 +357,12 @@ export function freezeReferenceSuite(
     return { ok: false, error: "--reference-timeout requires --reference-command or --reference-suite" };
   }
 
+  const defaultTimeoutMs = resolvedDefaultTimeout(options);
+
   if (cli?.suitePath) {
     const loaded = loadManifest(cli.suitePath);
     if (!loaded.ok) return loaded;
-    const frozen = freezeDefinition(loaded.config, loaded.baseDir);
+    const frozen = freezeDefinition(loaded.config, loaded.baseDir, defaultTimeoutMs);
     if (!frozen.ok) return frozen;
     return { ok: true, suite: frozen.suite, definition: loaded.config };
   }
@@ -327,13 +377,13 @@ export function freezeReferenceSuite(
     }
     const definition: ReferenceTestsConfig = { commands };
     if (cli.dir) definition.dir = cli.dir;
-    const frozen = freezeDefinition(definition, options.repoRoot);
+    const frozen = freezeDefinition(definition, options.repoRoot, defaultTimeoutMs);
     if (!frozen.ok) return frozen;
     return { ok: true, suite: frozen.suite, definition };
   }
 
   if (!options.config) return { ok: true, suite: null, definition: null };
-  const frozen = freezeDefinition(options.config, options.repoRoot);
+  const frozen = freezeDefinition(options.config, options.repoRoot, defaultTimeoutMs);
   if (!frozen.ok) return frozen;
   return { ok: true, suite: frozen.suite, definition: options.config };
 }
@@ -353,7 +403,14 @@ function overlayFrozenFiles(
     if (!isPathInsideRoot(parent, worktreePath, worktreePath)) {
       return { ok: false, error: `overlay parent escapes the verification tree: ${file.dest}` };
     }
-    mkdirSync(parent, { recursive: true });
+    try {
+      mkdirSync(parent, { recursive: true });
+    } catch (err) {
+      return {
+        ok: false,
+        error: `failed to create overlay directory for ${file.dest}: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
     if (!isPathInsideRoot(parent, worktreePath, worktreePath)) {
       return { ok: false, error: `overlay parent escapes the verification tree: ${file.dest}` };
     }
@@ -370,7 +427,14 @@ function overlayFrozenFiles(
     } catch {
       // Destination does not exist yet.
     }
-    writeFileSync(abs, file.bytes);
+    try {
+      writeFileSync(abs, file.bytes);
+    } catch (err) {
+      return {
+        ok: false,
+        error: `failed to write overlay ${file.dest}: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
     if (!isPathInsideRoot(abs, worktreePath, worktreePath)) {
       return { ok: false, error: `overlay path escapes the verification tree: ${file.dest}` };
     }
@@ -378,31 +442,120 @@ function overlayFrozenFiles(
   return { ok: true };
 }
 
-function commandError(ran: ReturnType<typeof spawnSync>): string | undefined {
-  if (ran.error) return ran.error.message;
-  if ((ran.status ?? 1) === 0) return undefined;
-  const output = `${ran.stdout ?? ""}${ran.stderr ?? ""}`.trim();
-  return output ? output.slice(0, 500) : `exit ${ran.status ?? 1}`;
+function killProcessGroup(child: ChildProcess): void {
+  if (process.platform !== "win32" && child.pid) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+      return;
+    } catch {
+      // Fall through to a direct SIGKILL of the child.
+    }
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // already exited
+  }
+}
+
+function runReferenceCommand(
+  command: string,
+  cwd: string,
+  timeoutMs: number
+): Promise<ReferenceTestRecord> {
+  return new Promise((resolvePromise) => {
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+    let reapTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const child = spawn("sh", ["-c", command], {
+      cwd,
+      detached: process.platform !== "win32",
+      env: spawnChildEnv({ includeProviderKeys: false }),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const finish = (record: ReferenceTestRecord) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (reapTimer) clearTimeout(reapTimer);
+      resolvePromise(record);
+    };
+
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      killProcessGroup(child);
+      reapTimer = setTimeout(() => {
+        finish({
+          command,
+          success: false,
+          error: `timed out after ${timeoutMs}ms`,
+        });
+      }, REAP_GRACE_MS);
+    }, timeoutMs);
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf-8");
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf-8");
+    });
+
+    child.on("error", (err) => {
+      killProcessGroup(child);
+      if (timedOut) {
+        finish({ command, success: false, error: `timed out after ${timeoutMs}ms` });
+        return;
+      }
+      finish({ command, success: false, error: err.message });
+    });
+
+    child.on("close", (code, signal) => {
+      killProcessGroup(child);
+      if (timedOut) {
+        finish({ command, success: false, error: `timed out after ${timeoutMs}ms` });
+        return;
+      }
+      if (signal) {
+        finish({ command, success: false, error: `terminated by ${signal}` });
+        return;
+      }
+      if ((code ?? 1) === 0) {
+        finish({ command, success: true });
+        return;
+      }
+      const output = `${stdout}${stderr}`.trim();
+      finish({
+        command,
+        success: false,
+        error: output ? output.slice(0, 500) : `exit ${code ?? 1}`,
+      });
+    });
+  });
+}
+
+function failedRun(command: string, error: string): ReferenceTestRunResult {
+  const failed: ReferenceTestRecord = { command, success: false, error };
+  return { ran: [failed], failed: [failed] };
 }
 
 /**
  * Run frozen reference tests against `commit` in an ephemeral detached
  * worktree. The agent's worktree and branch are never modified.
  */
-export function runFrozenReferenceTests(options: {
+export async function runFrozenReferenceTests(options: {
   repoRoot: string;
   commit: string;
   suite: FrozenReferenceSuite;
   defaultTimeoutMs?: number;
-}): ReferenceTestRunResult {
+}): Promise<ReferenceTestRunResult> {
   const created = createDetachedVerificationWorktree(options.repoRoot, options.commit);
   if (!created.ok) {
-    const failed: ReferenceTestRecord = {
-      command: "(verification worktree)",
-      success: false,
-      error: created.error,
-    };
-    return { ran: [failed], failed: [failed] };
+    return failedRun("(verification worktree)", created.error);
   }
 
   const { worktree } = created;
@@ -410,31 +563,20 @@ export function runFrozenReferenceTests(options: {
     bootstrapWorktreeNodeModules(options.repoRoot, worktree.path);
     const overlay = overlayFrozenFiles(worktree.path, options.suite.files);
     if (!overlay.ok) {
-      const failed: ReferenceTestRecord = {
-        command: "(overlay)",
-        success: false,
-        error: overlay.error,
-      };
-      return { ran: [failed], failed: [failed] };
+      return failedRun("(overlay)", overlay.error);
     }
 
     const ran: ReferenceTestRecord[] = [];
     const defaultTimeout = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     for (const cmd of options.suite.commands) {
-      const result = spawnSync("sh", ["-c", cmd.command], {
-        cwd: worktree.path,
-        encoding: "utf-8",
-        timeout: cmd.timeout ?? defaultTimeout,
-        env: spawnChildEnv({ includeProviderKeys: false }),
-      });
-      const error = commandError(result);
-      ran.push({
-        command: cmd.command,
-        success: error === undefined,
-        ...(error !== undefined ? { error } : {}),
-      });
+      ran.push(await runReferenceCommand(cmd.command, worktree.path, cmd.timeout ?? defaultTimeout));
     }
     return { ran, failed: ran.filter((row) => !row.success) };
+  } catch (err) {
+    return failedRun(
+      "(overlay)",
+      err instanceof Error ? err.message : String(err)
+    );
   } finally {
     worktree.cleanup();
   }
@@ -450,4 +592,3 @@ export function agentHeadCommit(worktreePath: string): string | null {
   const sha = (result.stdout ?? "").trim();
   return /^[0-9a-f]{40,64}$/i.test(sha) ? sha : null;
 }
-

@@ -146,7 +146,13 @@ function isRequireEvalSchemaFailure(errors: ErrorObject[] | null | undefined): b
   });
 }
 
+const OVERLAY_CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+const OVERLAY_PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function overlayDestError(dest: string): string | null {
+  if (OVERLAY_CONTROL_CHARS.test(dest)) {
+    return "overlay path must not contain NUL or control characters";
+  }
   const raw = dest.trim();
   if (!raw) return "overlay path is empty";
   if (raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw)) return `overlay path must be relative: ${dest}`;
@@ -155,6 +161,9 @@ function overlayDestError(dest: string): string | null {
     return `overlay path escapes the verification tree: ${dest}`;
   }
   if (parts.some((part) => part === ".git")) return `overlay path must not target .git: ${dest}`;
+  if (parts.some((part) => OVERLAY_PROTOTYPE_KEYS.has(part))) {
+    return `overlay path must not use a prototype key: ${dest}`;
+  }
   return null;
 }
 

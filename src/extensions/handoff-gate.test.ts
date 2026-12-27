@@ -41,6 +41,7 @@ describe("handoff-gate extension", () => {
     "PI_HARNESS_BASE_REF",
     "PI_HARNESS_REPO_ROOT",
     "PI_HARNESS_PROVENANCE",
+    "PI_HARNESS_REFERENCE_TESTS",
   ] as const;
   const originalEnv: Record<string, string | undefined> = {};
 
@@ -298,5 +299,35 @@ describe("handoff-gate extension", () => {
     expect(report?.provenance.evalSuiteSha256).toBe("d".repeat(64));
     delete process.env.PI_HARNESS_REPO_ROOT;
     delete process.env.PI_HARNESS_PROVENANCE;
+  });
+
+  it("blocks in-session git push when a reference suite is configured even if repo checks pass", async () => {
+    git(repo, "add", ".pi/harness.json");
+    git(repo, "commit", "-m", "harness");
+    process.env.PI_HARNESS_PROVENANCE = JSON.stringify({
+      harnessVersion: "9.9.9",
+      baseRef: "HEAD",
+      baseCommit: git(primary, "rev-parse", "HEAD").trim(),
+      configSource: "trusted-repo",
+      effectiveConfigSha256: "c".repeat(64),
+      referenceSuiteSha256: "e".repeat(64),
+    });
+    const h = setup({ checkCode: 0 });
+    await h.emit("agent_start");
+    await h.emit("agent_before_settle");
+
+    const report = getLastHandoffReport();
+    expect(report?.status).not.toBe("ready");
+    expect(report?.passed).toBe(false);
+    expect(report?.reason).toMatch(/reference tests/);
+
+    const blocked = await h.emit("tool_call", {
+      toolName: "bash",
+      toolCallId: "push-ref",
+      input: { command: "git push origin agent/gateRun" },
+    });
+    expect(blocked).toEqual(
+      expect.objectContaining({ block: true, reason: expect.stringContaining("handoff-gate") })
+    );
   });
 });

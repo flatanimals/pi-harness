@@ -435,14 +435,24 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
       report.reason = "reference tests could not resolve the agent HEAD commit";
       return report;
     }
-    const reference = runFrozenReferenceTests({
-      repoRoot: options.repoRoot,
-      commit: head,
-      suite: options.referenceSuite,
-      defaultTimeoutMs: config.checks.defaultTimeout,
-    });
-    report.referenceTestsRan = reference.ran;
-    report.referenceTestsFailed = reference.failed;
+    try {
+      const reference = await runFrozenReferenceTests({
+        repoRoot: options.repoRoot,
+        commit: head,
+        suite: options.referenceSuite,
+        defaultTimeoutMs: config.checks.defaultTimeout,
+      });
+      report.referenceTestsRan = reference.ran;
+      report.referenceTestsFailed = reference.failed;
+    } catch (err) {
+      const failed = {
+        command: "(reference tests)",
+        success: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      report.referenceTestsRan = [failed];
+      report.referenceTestsFailed = [failed];
+    }
   }
 
   if (

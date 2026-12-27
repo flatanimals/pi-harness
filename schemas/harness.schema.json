@@ -346,6 +346,12 @@
             "files": {
               "type": "object",
               "description": "Map of verification-tree destination path to source file path.",
+              "propertyNames": {
+                "allOf": [
+                  { "not": { "enum": ["__proto__", "constructor", "prototype"] } },
+                  { "not": { "pattern": "[\\u0000-\\u001F\\u007F]" } }
+                ]
+              },
               "additionalProperties": { "type": "string", "minLength": 1 }
             },
             "commands": {

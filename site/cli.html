@@ -272,7 +272,7 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
             <tr><td><code>--reference-suite</code> <code>&lt;path&gt;</code></td><td>—</td><td>Immutable reference-suite manifest. Overrides trusted <code>handoff.referenceTests</code>.</td></tr>
             <tr><td><code>--reference-dir</code> <code>&lt;path&gt;</code></td><td>—</td><td>Overlay directory for reference tests. Requires <code>--reference-command</code>.</td></tr>
             <tr><td><code>--reference-command</code> <code>&lt;cmd&gt;</code></td><td>—</td><td>Reference test command. Repeatable. Overrides trusted config when any reference CLI flag is set.</td></tr>
-            <tr><td><code>--reference-timeout</code> <code>&lt;ms&gt;</code></td><td>checks default</td><td>Timeout for <code>--reference-command</code> entries.</td></tr>
+            <tr><td><code>--reference-timeout</code> <code>&lt;ms&gt;</code></td><td>checks default</td><td>Default timeout for <code>--reference-command</code> entries and for <code>--reference-suite</code> commands that omit <code>timeout</code>.</td></tr>
             <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
           </tbody>
         </table>

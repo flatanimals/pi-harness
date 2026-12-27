@@ -272,7 +272,7 @@ Options:
   --reference-suite <path>  Immutable reference-suite manifest (overrides harness.json)
   --reference-dir <path>    Overlay directory for reference tests
   --reference-command <cmd> Reference test command (repeatable)
-  --reference-timeout <ms>  Timeout for --reference-command entries
+  --reference-timeout <ms>  Default timeout for reference commands that omit timeout
   -h, --help                Show this help
 
 Exit codes:
@@ -615,6 +615,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
 
     const frozenReference = freezeReferenceSuite({
       repoRoot: cwd,
+      defaultTimeoutMs: options.referenceTimeoutMs ?? config.checks.defaultTimeout,
       ...(config.handoff.referenceTests ? { config: config.handoff.referenceTests } : {}),
       cli: {
         ...(options.referenceSuite ? { suitePath: options.referenceSuite } : {}),
@@ -738,6 +739,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     PI_HARNESS_REPO_ROOT: cwd,
     PI_HARNESS_ENV_MODE: envPolicy.mode,
     PI_HARNESS_ENV_ALLOW: JSON.stringify(envPolicy.allow),
+    ...(referenceSuite ? { PI_HARNESS_REFERENCE_TESTS: "1" } : {}),
     ...budgetEnvOverlay(budget),
   };
   const evalSuiteSha256 = config.handoff.requireEval ? hashEvalSuite(cwd) : undefined;
