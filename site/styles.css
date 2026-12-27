@@ -600,32 +600,55 @@ h3 {
   background: var(--surface);
 }
 
+.flow-hint {
+  display: none;
+  margin: 0 0 0.6rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.flow-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.flow-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.flow-scroll svg,
 .flow svg {
   display: block;
   width: 100%;
-  max-width: 100%;
+  max-width: 54rem;
   height: auto;
-}
-
-@media (max-width: 48rem) {
-  .flow,
-  .diagram {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .flow svg,
-  .diagram svg {
-    min-width: 36rem;
-    width: 36rem;
-    max-width: none;
-  }
+  margin-inline: auto;
 }
 
 .flow figcaption {
   margin-top: 0.75rem;
   color: var(--muted);
   font-size: 0.9rem;
+}
+
+@media (max-width: 48rem) {
+  .flow-hint {
+    display: block;
+  }
+
+  .flow-scroll {
+    padding-inline-end: 1.25rem;
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 1.25rem), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 1.25rem), transparent 100%);
+  }
+
+  .flow-scroll svg {
+    min-width: 36rem;
+    width: 36rem;
+    max-width: none;
+    margin-inline: 0;
+  }
 }
 
 .f-box {
@@ -1302,6 +1325,16 @@ h3 {
   .doc-body h2,
   .doc-body h3 {
     scroll-margin-top: 9.5rem;
+  }
+}
+
+@media (max-width: 23rem) {
+  .docs-nav ul {
+    gap: 0.1rem 0.45rem;
+  }
+
+  .docs-nav a {
+    font-size: 0.82rem;
   }
 }
 

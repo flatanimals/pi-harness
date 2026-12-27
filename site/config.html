@@ -253,7 +253,9 @@
 
       <h2 id="trust">Untrusted-project trust policy</h2>
       <p>When Pi reports the project as untrusted, <code>restrictUntrustedConfig</code> lets <code>harness.json</code> add protections and not remove them. One warning lists the ignored settings. Trust the project to apply everything. Session gates freeze the resulting config for the rest of the run.</p>
-      <figure class="flow" tabindex="0" aria-label="Trust policy decision flowchart">
+      <figure class="flow">
+        <p class="flow-hint">Scroll sideways to view the full diagram →</p>
+        <div class="flow-scroll" tabindex="0" role="region" aria-label="Scrollable diagram: Trust policy decision flow">
         <svg viewBox="0 0 760 624" role="img" aria-labelledby="trust-title trust-desc" xmlns="http://www.w3.org/2000/svg">
           <title id="trust-title">Trust policy decision flow</title>
           <desc id="trust-desc">harness.json is loaded, then the project is classified as trusted or untrusted. Trusted projects keep the loaded config. Untrusted projects keep additive protectedPaths, component paths, and a protectedRefs union, and reset weakening settings. Both branches freeze a session snapshot.</desc>
@@ -276,10 +278,9 @@
           <polygon class="f-head" points="640,238 634,228 646,228"/>
           <text class="f-warn" x="548" y="140">no</text>
 
-          <rect class="f-box-ok" x="24" y="240" width="192" height="88" rx="8"/>
-          <text class="f-text" x="120" y="274" text-anchor="middle">keep loaded</text>
-          <text class="f-text" x="120" y="294" text-anchor="middle">config</text>
-          <text class="f-sub" x="120" y="314" text-anchor="middle">all trusted keys apply</text>
+          <rect class="f-box-ok" x="16" y="240" width="208" height="88" rx="8"/>
+          <text class="f-text" x="120" y="278" text-anchor="middle">keep loaded config</text>
+          <text class="f-sub" x="120" y="304" text-anchor="middle">all trusted keys apply</text>
 
           <rect class="f-box-ok" x="400" y="240" width="336" height="120" rx="8"/>
           <text class="f-ok" x="568" y="262" text-anchor="middle">preserved / unioned</text>
@@ -309,6 +310,7 @@
           <text class="f-strong" x="380" y="578" text-anchor="middle">frozen session snapshot</text>
           <text class="f-sub" x="380" y="596" text-anchor="middle">session_start, or first gate read</text>
         </svg>
+        </div>
         <figcaption>Untrusted <code>harness.json</code> may add protections and cannot weaken gates. <code>src/config/trust.ts</code> resets <code>containment.allowedCommands</code> to the default empty list. The snapshot in <code>src/extensions/effective-config.ts</code> stays frozen until the next session.</figcaption>
       </figure>
       <div class="table-wrap">

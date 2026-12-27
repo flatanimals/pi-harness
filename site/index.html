@@ -243,7 +243,9 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
       <span class="eyebrow">Architecture</span>
       <h2 id="pipeline-title">Gate and session pipeline</h2>
       <p class="lede">Pi loads <code>src/extensions/index.ts</code> once per process. Registration order is the <code>tool_call</code> order: the first <code>{ block: true }</code> wins, so hard blocks run before approval. Settle handlers run in the same registration order.</p>
-      <figure class="flow" tabindex="0" aria-label="Gate and session pipeline flowchart">
+      <figure class="flow">
+        <p class="flow-hint">Scroll sideways to view the full diagram →</p>
+        <div class="flow-scroll" tabindex="0" role="region" aria-label="Scrollable diagram: Gate and session pipeline">
         <svg viewBox="0 0 720 1088" role="img" aria-labelledby="pipe-title pipe-desc" xmlns="http://www.w3.org/2000/svg">
           <title id="pipe-title">Gate and session pipeline</title>
           <desc id="pipe-desc">session_start loads harness.json, applies the trust policy, and freezes a snapshot. tool_call gates then run in registration order: protected-paths, secret-scan, headless ref-guard, budget-gate, approval-gate. After the tool runs, turn_end records usage-meter. On settle, checks-gate retries up to maxRetries, the budget settle fence can refuse continuation, and contained sessions run handoff-gate.</desc>
@@ -302,9 +304,9 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
           <text class="f-text" x="360" y="816" text-anchor="middle">agent_before_settle · checks-gate</text>
           <text class="f-sub" x="360" y="834" text-anchor="middle">run test / lint / typecheck / eval</text>
           <text class="f-sub" x="360" y="850" text-anchor="middle">fail → continue while retries ≤ maxRetries (default 2)</text>
-          <path class="f-arrow-muted" d="M540 828 H628 V816 H548"/>
-          <polygon class="f-head-muted" points="540,816 550,810 550,822"/>
-          <text class="f-label" x="636" y="826">retry</text>
+          <path class="f-arrow-muted" d="M540 828 H656 V776 H500 V782"/>
+          <polygon class="f-head-muted" points="500,792 494,782 506,782"/>
+          <text class="f-label" x="548" y="770">retry on fail</text>
           <path class="f-arrow" d="M360 864 V886"/>
           <polygon class="f-head" points="360,894 354,884 366,884"/>
 
@@ -319,6 +321,7 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
           <text class="f-sub" x="360" y="1024" text-anchor="middle">after checks-gate, contained sessions only</text>
           <text class="f-sub" x="360" y="1040" text-anchor="middle">writes worktree handoff JSON for inspection</text>
         </svg>
+        </div>
         <figcaption>Registration order from <code>src/extensions/index.ts</code>: config snapshot, <code>protected-paths</code>, <code>secret-scan</code>, <code>ref-guard</code>, <code>budget-gate</code>, <code>approval-gate</code>, <code>checks-gate</code>, <code>handoff-gate</code>, budget settle fence, run-log, usage-meter. Hard blocks run before approval so a blocked change never spends the task’s one-time approval.</figcaption>
       </figure>
       <p class="note">Trust decisions: <a href="config.html#trust">untrusted-project policy</a>. Contained launcher lifecycle: <a href="operations.html#worktrees">worktree lifecycle</a>. External callers: <a href="agents.html">caller-agent guide</a>.</p>
