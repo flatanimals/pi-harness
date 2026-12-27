@@ -136,24 +136,14 @@ export function loadConfig(startDir: string): LoadConfigResult {
   return loadConfigFromPath(configPath);
 }
 
-export function loadConfigFromPath(configPath: string): LoadConfigResult {
-  let raw: string;
-  try {
-    raw = readFileSync(configPath, "utf-8");
-  } catch (err) {
-    return {
-      success: false,
-      error: `Failed to read ${configPath}: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
-
+export function loadConfigFromRaw(raw: string, label: string): LoadConfigResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
     return {
       success: false,
-      error: `Invalid JSON in ${configPath}: ${err instanceof Error ? err.message : String(err)}`,
+      error: `Invalid JSON in ${label}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 
@@ -172,8 +162,24 @@ export function loadConfigFromPath(configPath: string): LoadConfigResult {
   return {
     success: true,
     config,
-    configPath: resolve(configPath),
+    configPath: label,
   };
+}
+
+export function loadConfigFromPath(configPath: string): LoadConfigResult {
+  let raw: string;
+  try {
+    raw = readFileSync(configPath, "utf-8");
+  } catch (err) {
+    return {
+      success: false,
+      error: `Failed to read ${configPath}: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
+  const loaded = loadConfigFromRaw(raw, configPath);
+  if (!loaded.success) return loaded;
+  return { ...loaded, configPath: resolve(configPath) };
 }
 
 function applyDefaults(userConfig: HarnessConfig): HarnessConfigWithDefaults {

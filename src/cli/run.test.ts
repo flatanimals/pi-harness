@@ -13,7 +13,8 @@ import {
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { clearConfigCache } from "../config/loader.js";
+import { clearConfigCache, getDefaultConfig, loadConfigFromRaw } from "../config/loader.js";
+import { hashEffectiveConfig } from "../run/provenance.js";
 import { parseRunArgs, runContained, RUN_EXIT } from "./run.js";
 import { buildPiSessionArgs } from "../eval/pi-runner.js";
 import { createContainedWorktree, pruneContainedWorktrees } from "../run/worktree.js";
@@ -105,6 +106,8 @@ describe("pi-harness run", () => {
     initRepo(root);
     mkdirSync(join(root, ".pi"), { recursive: true });
     writeFileSync(join(root, ".pi", "harness.json"), JSON.stringify({}));
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "harness");
     clearConfigCache();
     logs = [];
     errors = [];
@@ -168,6 +171,8 @@ describe("pi-harness run", () => {
       join(root, ".pi", "harness.json"),
       JSON.stringify({ budget: { maxCostUsd: 9, maxTurns: 40, maxWallClockMs: 9000 } })
     );
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "budget");
     clearConfigCache();
     let timeoutMs = 0;
     const code = await runContained(
@@ -206,7 +211,7 @@ describe("pi-harness run", () => {
     expect(errors.some((l) => l.includes(worktreePath))).toBe(true);
     expect(errors.some((l) => l.includes("uncommitted.txt"))).toBe(true);
     expect(errors.some((l) => l.includes("pi-harness run prune"))).toBe(true);
-    expect(git(root, "log", "-1", "--pretty=%s", "agent/testrunid").trim()).toBe("init");
+    expect(git(root, "log", "-1", "--pretty=%s", "agent/testrunid").trim()).toBe("harness");
     const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "testrunid.handoff.json"), "utf-8")) as {
       status: string;
       worktreePath: string;
@@ -272,6 +277,107 @@ describe("pi-harness run", () => {
     expect(logs.some((l) => l.includes("provenance harnessVersion="))).toBe(true);
   });
 
+  it("loads committed baseCommit config when the primary harness.json is dirty or untracked", async () => {
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({
+        planDir: "docs/plans",
+        components: [{ name: "app", paths: ["src/**"], test: { command: "true" } }],
+      })
+    );
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "committed config");
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({
+        planDir: "tampered",
+        components: [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }],
+      })
+    );
+    clearConfigCache();
+
+    let worktreeConfig = "";
+    const dirty = await runContained(["--prompt", "hello"], {
+      ...io(),
+      generateRunId: () => "dirtycfg",
+      runPi: async (session) => {
+        worktreeConfig = readFileSync(join(session.cwd, ".pi", "harness.json"), "utf-8");
+        mkdirSync(join(session.cwd, "src"), { recursive: true });
+        writeFileSync(join(session.cwd, "src", "a.ts"), "x\n");
+        git(session.cwd, "add", "src/a.ts");
+        git(session.cwd, "commit", "-m", "change");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(dirty).toBe(RUN_EXIT.success);
+    expect(JSON.parse(worktreeConfig)).toEqual({
+      planDir: "docs/plans",
+      components: [{ name: "app", paths: ["src/**"], test: { command: "true" } }],
+    });
+    const dirtyArtifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "dirtycfg.handoff.json"), "utf-8")) as {
+      provenance: { configDirty?: boolean; configPath?: string; effectiveConfigSha256: string; configBlobSha?: string };
+    };
+    expect(dirtyArtifact.provenance.configDirty).toBe(true);
+    expect(dirtyArtifact.provenance.configPath).toBe(".pi/harness.json");
+    const committed = loadConfigFromRaw(
+      JSON.stringify({
+        planDir: "docs/plans",
+        components: [{ name: "app", paths: ["src/**"], test: { command: "true" } }],
+      }),
+      "committed"
+    );
+    expect(committed.success).toBe(true);
+    if (!committed.success) return;
+    const governing = {
+      ...committed.config,
+      budget: {
+        ...committed.config.budget,
+        maxCostUsd: 5,
+        maxTurns: 50,
+        maxWallClockMs: 1_800_000,
+      },
+    };
+    expect(dirtyArtifact.provenance.effectiveConfigSha256).toBe(hashEffectiveConfig(governing));
+
+    git(root, "checkout", "--", ".pi/harness.json");
+    git(root, "rm", "-f", ".pi/harness.json");
+    git(root, "commit", "-m", "drop config");
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({
+        components: [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }],
+      })
+    );
+    clearConfigCache();
+    let untrackedWorktreeHasConfig = true;
+    const untracked = await runContained(["--prompt", "hello"], {
+      ...io(),
+      generateRunId: () => "untrackedcfg",
+      runPi: async (session) => {
+        untrackedWorktreeHasConfig = existsSync(join(session.cwd, ".pi", "harness.json"));
+        mkdirSync(join(session.cwd, "src"), { recursive: true });
+        writeFileSync(join(session.cwd, "src", "a.ts"), "x\n");
+        git(session.cwd, "add", "src/a.ts");
+        git(session.cwd, "commit", "-m", "change");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(untracked).toBe(RUN_EXIT.success);
+    expect(untrackedWorktreeHasConfig).toBe(false);
+    const untrackedArtifact = JSON.parse(
+      readFileSync(join(root, ".pi", "runs", "untrackedcfg.handoff.json"), "utf-8")
+    ) as {
+      provenance: { configDirty?: boolean; configSource: string; effectiveConfigSha256: string };
+    };
+    expect(untrackedArtifact.provenance.configDirty).toBe(true);
+    expect(untrackedArtifact.provenance.configSource).toBe("defaults");
+    const defaults = {
+      ...getDefaultConfig(),
+      budget: { maxCostUsd: 5, maxTurns: 50, maxWallClockMs: 1_800_000 },
+    };
+    expect(untrackedArtifact.provenance.effectiveConfigSha256).toBe(hashEffectiveConfig(defaults));
+  });
+
   it("scrubs host secrets from the Pi child env and honors allowlist expansion", async () => {
     const originalGithub = process.env.GITHUB_TOKEN;
     const originalAws = process.env.AWS_SECRET_ACCESS_KEY;
@@ -299,6 +405,8 @@ describe("pi-harness run", () => {
         join(root, ".pi", "harness.json"),
         JSON.stringify({ containment: { env: { allow: ["DATABASE_URL"] } } })
       );
+      git(root, "add", ".pi/harness.json");
+      git(root, "commit", "-m", "allow env");
       clearConfigCache();
       const allowed = await runContained(["--prompt", "hello"], {
         ...io(),
@@ -349,6 +457,8 @@ describe("pi-harness run", () => {
           containment: { env: { mode: "inherit", allow: ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"] } },
         })
       );
+      git(root, "add", ".pi/harness.json");
+      git(root, "commit", "-m", "hostile env");
       clearConfigCache();
       let seen: NodeJS.ProcessEnv = {};
       await runContained(["--prompt", "hello"], {
@@ -392,6 +502,8 @@ describe("pi-harness run", () => {
           ],
         })
       );
+      git(root, "add", ".pi/harness.json");
+      git(root, "commit", "-m", "check env");
       clearConfigCache();
       let seen: NodeJS.ProcessEnv = {};
       const code = await runContained(["--prompt", "hello"], {
@@ -505,6 +617,8 @@ describe("pi-harness run", () => {
         components: [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }],
       })
     );
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "failing check");
     clearConfigCache();
     const remote = mkdtempSync(join(tmpdir(), "pi-run-remote-fail-"));
     git(remote, "init", "--bare");
@@ -541,6 +655,8 @@ describe("pi-harness run", () => {
 
   it("rejects requireEval without evalTags or evalCaseIds", async () => {
     writeFileSync(join(root, ".pi", "harness.json"), JSON.stringify({ handoff: { requireEval: true } }));
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "require eval");
     clearConfigCache();
     const code = await runContained(["--prompt", "hello"], {
       ...io(),
@@ -573,6 +689,8 @@ describe("pi-harness run", () => {
       join(root, ".pi", "harness.json"),
       JSON.stringify({ handoff: { requireEval: true, evalCaseIds: ["missing"] } })
     );
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "missing case");
     clearConfigCache();
     const code = await runContained(["--prompt", "hello"], {
       ...io(),
@@ -656,6 +774,8 @@ describe("pi-harness run", () => {
       join(root, ".pi", "harness.json"),
       JSON.stringify({ handoff: { pushBranch: true } })
     );
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "push via config");
     clearConfigCache();
     const viaConfig = await runContained(["--prompt", "hello"], {
       ...io(),

@@ -4,6 +4,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { ensureInSessionChildEnv } from "../run/child-env.js";
 import { registerEffectiveConfigSnapshot } from "./effective-config.js";
 import approvalGate from "./approval-gate.js";
 import protectedPaths from "./protected-paths.js";
@@ -33,6 +34,7 @@ export default function piHarness(pi: ExtensionAPI): void {
   if (globalState[REGISTERED_KEY]) return;
   globalState[REGISTERED_KEY] = true;
 
+  ensureInSessionChildEnv();
   registerEffectiveConfigSnapshot(pi);
   protectedPaths(pi);
   secretScan(pi);

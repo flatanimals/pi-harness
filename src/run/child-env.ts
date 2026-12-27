@@ -206,11 +206,55 @@ export function getActiveRunChildEnv(): NodeJS.ProcessEnv | undefined {
   return activeRunChildEnv;
 }
 
+function parseStampedAllowlist(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((name): name is string => typeof name === "string" && isEnvVarName(name));
+  } catch {
+    return [];
+  }
+}
+
+function harnessOverlay(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const overlay: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    if (key.startsWith("PI_HARNESS_")) assignEnv(overlay, key, value);
+  }
+  return overlay;
+}
+
+/**
+ * Inside a spawned Pi process the launcher module state is gone. Rebuild the
+ * tool env from the stamped policy so provider keys stay in the Pi session.
+ */
+export function ensureInSessionChildEnv(source: NodeJS.ProcessEnv = process.env): void {
+  if (activeRunChildEnv) return;
+  if (source.PI_HARNESS_CONTAINED !== "1") return;
+  const mode = source.PI_HARNESS_ENV_MODE === "inherit" ? "inherit" : "allowlist";
+  const policy = { mode, allow: parseStampedAllowlist(source.PI_HARNESS_ENV_ALLOW) } as const;
+  activeRunChildEnv = buildChildEnv({
+    source,
+    policy,
+    includeProviderKeys: false,
+    overlay: harnessOverlay(source),
+  });
+  activePiChildEnv = buildChildEnv({
+    source,
+    policy,
+    includeProviderKeys: true,
+    overlay: harnessOverlay(source),
+  });
+}
+
 /**
  * Environment for checks, eval graders, git, and secret-scan children.
  * Outside `pi-harness run` this is `process.env`.
  */
 export function spawnChildEnv(): NodeJS.ProcessEnv {
+  ensureInSessionChildEnv();
   return activeRunChildEnv ?? process.env;
 }
 

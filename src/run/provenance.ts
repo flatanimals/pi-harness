@@ -80,8 +80,9 @@ export function readHarnessVersion(): string {
   }
 }
 
-export function resolveConfigSource(repoRoot: string, trusted: boolean): ConfigSource {
-  if (!findConfigPath(repoRoot)) return "defaults";
+export function resolveConfigSource(repoRoot: string, trusted: boolean, baseCommit?: string): ConfigSource {
+  const present = baseCommit ? Boolean(commitConfigPath(repoRoot, baseCommit)) : Boolean(findConfigPath(repoRoot));
+  if (!present) return "defaults";
   return trusted ? "trusted-repo" : "untrusted-sanitized";
 }
 
@@ -201,10 +202,12 @@ export function hashEvalSuite(repoRoot: string): string | undefined {
   const files = [suitePath, ...listCaseFiles(casesDirFromSuite(repoRoot, suitePath))];
   const entries = files
     .map((abs) => {
-      const rel = relative(resolve(repoRoot), resolve(abs)).replace(/\\/g, "/");
-      return { rel, bytes: readFileSync(abs) };
+      const resolved = resolve(abs);
+      const rel = relative(resolve(repoRoot), resolved).replace(/\\/g, "/");
+      const key = !rel || rel.startsWith("..") ? resolved.replace(/\\/g, "/") : rel;
+      return { rel: key, bytes: readFileSync(abs) };
     })
-    .filter((entry) => entry.rel && !entry.rel.startsWith(".."))
+    .filter((entry) => entry.rel.length > 0)
     .sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   if (entries.length === 0) return undefined;
   const hash = createHash("sha256");
@@ -227,7 +230,7 @@ export function computeHandoffProvenance(options: ComputeProvenanceOptions): Han
     harnessVersion: readHarnessVersion(),
     baseRef: options.baseRef,
     baseCommit: options.baseCommit,
-    configSource: resolveConfigSource(options.repoRoot, options.trusted),
+    configSource: resolveConfigSource(options.repoRoot, options.trusted, options.baseCommit),
     effectiveConfigSha256: hashEffectiveConfig(options.config),
   };
   const blob = resolveConfigBlobAtCommit(options.repoRoot, options.baseCommit);

@@ -3,6 +3,7 @@ import {
   buildChildEnv,
   DEFAULT_PROVIDER_ENV_NAMES,
   isBaselineEnvName,
+  ensureInSessionChildEnv,
   isEnvVarName,
   resolveChildEnvPolicy,
   setActivePiChildEnv,
@@ -191,5 +192,19 @@ describe("child env allowlist", () => {
     setActivePiChildEnv({ PATH: "/pi", OPENAI_API_KEY: "sk-pi" });
     expect(spawnChildEnv().OPENAI_API_KEY).toBeUndefined();
     expect(spawnPiEnv().OPENAI_API_KEY).toBe("sk-pi");
+  });
+
+  it("rebuilds the in-session tool env from stamped policy and strips provider keys", () => {
+    ensureInSessionChildEnv({
+      PATH: "/usr/bin",
+      HOME: "/home/agent",
+      OPENAI_API_KEY: "sk-in-session",
+      PI_HARNESS_CONTAINED: "1",
+      PI_HARNESS_ENV_MODE: "allowlist",
+      PI_HARNESS_ENV_ALLOW: "[]",
+    });
+    expect(spawnChildEnv().OPENAI_API_KEY).toBeUndefined();
+    expect(spawnChildEnv().PATH).toBe("/usr/bin");
+    expect(spawnPiEnv().OPENAI_API_KEY).toBe("sk-in-session");
   });
 });

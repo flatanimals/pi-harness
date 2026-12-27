@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { clearConfigCache } from "../config/loader.js";
-import checksGate, { resetChecksState } from "./checks-gate.js";
+import checksGate, { getLastChecksPass, resetChecksState } from "./checks-gate.js";
 import budgetGate, { resetBudgetState } from "./budget-gate.js";
 import handoffGate, { getLastHandoffReport, resetHandoffState } from "./handoff-gate.js";
 import runLog from "./run-log.js";
@@ -50,12 +50,11 @@ describe("handoff-gate extension", () => {
     writeFileSync(
       join(dir, ".pi", "harness.json"),
       JSON.stringify({
-        components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" } }],
+        components: [{ name: "app", paths: ["src/**"], test: { command: "true" } }],
         checks: { maxRetries: 1, runOn: "settle" },
         runLog: { enabled: true, dir: ".pi/runs" },
       })
     );
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "node -e \"process.exit(0)\"" } }));
   };
 
   beforeEach(() => {
@@ -100,6 +99,16 @@ describe("handoff-gate extension", () => {
     const handlers = new Map<string, Handler[]>();
     const events = createBus();
     const cwd = options.cwd ?? repo;
+    if (options.checkCode) {
+      writeFileSync(
+        join(cwd, ".pi", "harness.json"),
+        JSON.stringify({
+          ...(JSON.parse(readFileSync(join(cwd, ".pi", "harness.json"), "utf-8")) as Record<string, unknown>),
+          components: [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }],
+        })
+      );
+      clearConfigCache();
+    }
     const exec = vi.fn(async (cmd: string, args: string[]) => {
       if (cmd === "git") {
         const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
@@ -146,8 +155,7 @@ describe("handoff-gate extension", () => {
     writeFileSync(join(repo, "src", "a.ts"), "x\n");
     await h.emit("agent_before_settle");
 
-    const checkCalls = h.exec.mock.calls.filter((c) => c[0] === "sh");
-    expect(checkCalls.length).toBeGreaterThan(0);
+    expect(getLastChecksPass()?.ran).toBe(true);
     const report = getLastHandoffReport();
     expect(report?.checksReused).toBe(true);
     expect(report?.status).toBe("dirty-worktree");
@@ -182,7 +190,7 @@ describe("handoff-gate extension", () => {
   });
 
   it("blocks git push when a ready handoff is stale after later file edits", async () => {
-    git(repo, "add", ".pi/harness.json", "package.json");
+    git(repo, "add", ".pi/harness.json");
     git(repo, "commit", "-m", "harness");
     const h = setup({ checkCode: 0 });
     await h.emit("agent_start");
@@ -241,7 +249,7 @@ describe("handoff-gate extension", () => {
       join(repo, ".pi", "harness.json"),
       JSON.stringify({
         budget: { maxTurns: 1 },
-        components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" } }],
+        components: [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }],
         checks: { maxRetries: 2, runOn: "settle" },
       })
     );

@@ -91,6 +91,15 @@ describe("eval loader", () => {
     expect(loaded.error).toContain("Duplicate");
   });
 
+  it("rejects casesDir outside the project root", () => {
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    writeFileSync(join(root, ".pi", "evals.json"), JSON.stringify({ casesDir: "../outside-cases" }));
+    const loaded = loadEvalSuite(join(root, ".pi", "evals.json"));
+    expect(loaded.success).toBe(false);
+    if (loaded.success) return;
+    expect(loaded.error).toContain("casesDir must stay inside the project root");
+  });
+
   it("rejects invalid suite schema", () => {
     const config = join(root, "bad.json");
     writeFileSync(config, JSON.stringify({ defaultRunner: "nope" }));

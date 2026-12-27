@@ -8,6 +8,7 @@ import {
   canonicalJson,
   computeHandoffProvenance,
   hashEffectiveConfig,
+  hashEvalSuite,
   readHarnessVersion,
 } from "./provenance.js";
 
@@ -100,8 +101,9 @@ describe("computeHandoffProvenance", () => {
       config: getDefaultConfig(),
       trusted: false,
     });
-    expect(provenance.configSource).toBe("untrusted-sanitized");
+    expect(provenance.configSource).toBe("defaults");
     expect(provenance.configBlobSha).toBeUndefined();
+    expect(provenance.configDirty).toBe(true);
   });
 
   it("hashes the eval suite file only when evals ran", () => {
@@ -153,6 +155,22 @@ describe("computeHandoffProvenance", () => {
     });
     expect(before.evalSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(after.evalSuiteSha256).not.toBe(before.evalSuiteSha256);
+  });
+
+  it("includes every hashed case file even when casesDir resolves outside repoRoot", () => {
+    const outside = mkdtempSync(join(tmpdir(), "prov-cases-"));
+    try {
+      mkdirSync(join(root, ".pi"), { recursive: true });
+      writeFileSync(join(outside, "escaped.json"), `${JSON.stringify({ id: "escaped" })}\n`);
+      writeFileSync(join(root, ".pi", "evals.json"), `${JSON.stringify({ casesDir: outside })}\n`);
+      const before = hashEvalSuite(root);
+      writeFileSync(join(outside, "escaped.json"), `${JSON.stringify({ id: "tampered" })}\n`);
+      const after = hashEvalSuite(root);
+      expect(before).toMatch(/^[0-9a-f]{64}$/);
+      expect(after).not.toBe(before);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("resolves configBlobSha from the commit tree when an untracked .pi config shadows root harness.json", () => {

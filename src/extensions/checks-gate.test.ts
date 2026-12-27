@@ -1,10 +1,26 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { clearConfigCache } from "../config/loader.js";
-import checksGate from "./checks-gate.js";
+import checksGate, { getLastChecksPass, resetChecksState } from "./checks-gate.js";
 import budgetGate, { resetBudgetState } from "./budget-gate.js";
+import { setActivePiChildEnv, setActiveRunChildEnv } from "../run/child-env.js";
+
+function git(cwd: string, ...args: string[]) {
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+}
+
+function initRepo(repo: string): void {
+  git(repo, "init");
+  git(repo, "config", "user.email", "checks@example.com");
+  git(repo, "config", "user.name", "Checks");
+  writeFileSync(join(repo, "tracked.txt"), "v1\n");
+  git(repo, "add", "tracked.txt", ".pi/harness.json");
+  git(repo, "commit", "-m", "init");
+}
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
@@ -40,7 +56,15 @@ function setup(repo: string): Harness {
     setDirty: (files) => {
       dirty = files;
     },
-    setCheckResult: (command, code, output = "") => checkResults.set(command, { code, output }),
+    setCheckResult: (command, code) => {
+      const marker = command.includes("eval")
+        ? ".fail-eval"
+        : command.includes("lint")
+          ? ".fail-lint"
+          : ".fail-test";
+      if (code === 0) rmSync(join(repo, marker), { force: true });
+      else writeFileSync(join(repo, marker), "fail\n");
+    },
     exec,
     events,
     ctx,
@@ -61,10 +85,13 @@ describe("checks-gate extension", () => {
     writeFileSync(
       join(repo, ".pi", "harness.json"),
       JSON.stringify({
-        components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" }, lint: { command: "npm run lint" } }],
+        components: [
+          { name: "app", paths: ["src/**"], test: { command: "test ! -f .fail-test" }, lint: { command: "test ! -f .fail-lint" } },
+        ],
         checks: { maxRetries: 2 },
       })
     );
+    initRepo(repo);
     clearConfigCache();
     resetBudgetState();
   });
@@ -72,6 +99,9 @@ describe("checks-gate extension", () => {
   afterEach(() => {
     clearConfigCache();
     resetBudgetState();
+    resetChecksState();
+    setActiveRunChildEnv(undefined);
+    setActivePiChildEnv(undefined);
     rmSync(repo, { recursive: true, force: true });
   });
 
@@ -84,15 +114,14 @@ describe("checks-gate extension", () => {
     const result = await h.emit("agent_before_settle");
 
     expect(result).toBeUndefined();
-    expect(h.exec).toHaveBeenCalledWith("sh", ["-c", "npm test"], expect.objectContaining({ cwd: repo }));
-    expect(h.exec).toHaveBeenCalledWith("sh", ["-c", "npm run lint"], expect.objectContaining({ cwd: repo }));
+    expect(getLastChecksPass()?.results.map((r) => r.checkType)).toEqual(["test", "lint"]);
   });
 
   it("does not run checks when nothing changed", async () => {
     const h = setup(repo);
     await h.emit("agent_start");
     await h.emit("agent_before_settle");
-    expect(h.exec).not.toHaveBeenCalledWith("sh", expect.anything(), expect.anything());
+    expect(getLastChecksPass()?.ran).not.toBe(true);
   });
 
   it("ignores files that were already dirty and unchanged", async () => {
@@ -103,7 +132,7 @@ describe("checks-gate extension", () => {
 
     await h.emit("agent_before_settle");
 
-    expect(h.exec).not.toHaveBeenCalledWith("sh", expect.anything(), expect.anything());
+    expect(getLastChecksPass()?.ran).not.toBe(true);
   });
 
   it("detects edits to files that were already dirty", async () => {
@@ -115,7 +144,7 @@ describe("checks-gate extension", () => {
     write("src/a.ts", "after");
     await h.emit("agent_before_settle");
 
-    expect(h.exec).toHaveBeenCalledWith("sh", ["-c", "npm test"], expect.anything());
+    expect(getLastChecksPass()?.results.some((r) => r.checkType === "test")).toBe(true);
   });
 
   it("ignores changes in planDir and outside components", async () => {
@@ -127,19 +156,29 @@ describe("checks-gate extension", () => {
 
     await h.emit("agent_before_settle");
 
-    expect(h.exec).not.toHaveBeenCalledWith("sh", expect.anything(), expect.anything());
+    expect(getLastChecksPass()?.ran).not.toBe(true);
   });
 
   it("sends redacted failures back and requests a continuation", async () => {
+    const token = `ghp_${"b".repeat(36)}`;
+    writeFileSync(
+      join(repo, ".pi", "harness.json"),
+      JSON.stringify({
+        components: [
+          {
+            name: "app",
+            paths: ["src/**"],
+            test: { command: `echo FAIL expected token ${token}; exit 1` },
+          },
+        ],
+        checks: { maxRetries: 2 },
+      })
+    );
+    clearConfigCache();
     const h = setup(repo);
     await h.emit("agent_start");
     write("src/a.ts", "x");
-    h.setDirty(["src/a.ts"]);
-    const token = `ghp_${"b".repeat(36)}`;
-    h.setCheckResult("npm test", 1, `FAIL expected token ${token}`);
-
     const result = (await h.emit("agent_before_settle")) as { continue: boolean; entries: Array<{ content: string }> };
-
     expect(result.continue).toBe(true);
     const content = result.entries[0]!.content;
     expect(content).toContain("app test failed");
@@ -205,8 +244,8 @@ describe("checks-gate extension", () => {
           {
             name: "app",
             paths: ["src/**"],
-            test: { command: "npm test" },
-            eval: { command: "npm run eval" },
+            test: { command: "test ! -f .fail-test" },
+            eval: { command: "test ! -f .fail-eval" },
           },
         ],
         checks: { maxRetries: 2 },
@@ -223,7 +262,7 @@ describe("checks-gate extension", () => {
     const first = (await h.emit("agent_before_settle")) as { continue: boolean; entries: Array<{ content: string }> };
     expect(first.continue).toBe(true);
     expect(first.entries[0]!.content).toContain("app eval failed");
-    expect(h.exec).toHaveBeenCalledWith("sh", ["-c", "npm run eval"], expect.objectContaining({ cwd: repo }));
+    expect(getLastChecksPass()?.results.some((r) => r.checkType === "eval" && !r.success)).toBe(true);
     expect(h.events.emit).toHaveBeenCalledWith("pi-harness:check", { component: "app", checkType: "eval", success: false });
 
     await h.emit("agent_start");
@@ -238,7 +277,7 @@ describe("checks-gate extension", () => {
     writeFileSync(
       join(repo, ".pi", "harness.json"),
       JSON.stringify({
-        components: [{ name: "app", paths: ["src/**"], eval: { command: "npm run eval" } }],
+        components: [{ name: "app", paths: ["src/**"], eval: { command: "test ! -f .fail-eval" } }],
         checks: { maxRetries: 2 },
       })
     );
@@ -251,7 +290,7 @@ describe("checks-gate extension", () => {
     h.setDirty(["src/a.ts"]);
 
     expect(await h.emit("agent_before_settle")).toBeUndefined();
-    expect(h.exec).not.toHaveBeenCalledWith("sh", expect.anything(), expect.anything());
+    expect(getLastChecksPass()?.ran).not.toBe(true);
   });
 
   it("does not run harness.json commands in an untrusted project", async () => {
@@ -264,19 +303,19 @@ describe("checks-gate extension", () => {
     const result = await h.emit("agent_before_settle");
 
     expect(result).toBeUndefined();
-    expect(h.exec).not.toHaveBeenCalledWith("sh", expect.anything(), expect.anything());
+    expect(getLastChecksPass()?.ran).not.toBe(true);
     expect(h.ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("not trusted"), "warning");
   });
 
   it("does nothing when runOn is off", async () => {
-    writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" } }], checks: { runOn: "off" } }));
+    writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({ components: [{ name: "app", paths: ["src/**"], test: { command: "test ! -f .fail-test" } }], checks: { runOn: "off" } }));
     const h = setup(repo);
     await h.emit("agent_start");
     write("src/a.ts", "x");
     h.setDirty(["src/a.ts"]);
 
     expect(await h.emit("agent_before_settle")).toBeUndefined();
-    expect(h.exec).not.toHaveBeenCalledWith("sh", expect.anything(), expect.anything());
+    expect(getLastChecksPass()?.ran).not.toBe(true);
   });
 
   it("does not request a continuation after a budget trip", async () => {
@@ -284,7 +323,7 @@ describe("checks-gate extension", () => {
       join(repo, ".pi", "harness.json"),
       JSON.stringify({
         budget: { maxTurns: 1 },
-        components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" } }],
+        components: [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }],
         checks: { maxRetries: 2, runOn: "settle" },
       })
     );
@@ -328,6 +367,64 @@ describe("checks-gate extension", () => {
     const result = (await emit("agent_before_settle")) as { continue?: boolean } | undefined;
     expect(result?.continue).not.toBe(true);
   });
+
+  it("does not leak OPENAI_API_KEY into an in-session check unless allowlisted", async () => {
+    const originalKey = process.env.OPENAI_API_KEY;
+    const originalContained = process.env.PI_HARNESS_CONTAINED;
+    const originalMode = process.env.PI_HARNESS_ENV_MODE;
+    const originalAllow = process.env.PI_HARNESS_ENV_ALLOW;
+    process.env.OPENAI_API_KEY = "sk-in-session";
+    process.env.PI_HARNESS_CONTAINED = "1";
+    process.env.PI_HARNESS_ENV_MODE = "allowlist";
+    process.env.PI_HARNESS_ENV_ALLOW = "[]";
+    setActiveRunChildEnv(undefined);
+    setActivePiChildEnv(undefined);
+    try {
+      writeFileSync(
+        join(repo, ".pi", "harness.json"),
+        JSON.stringify({
+          components: [{ name: "app", paths: ["src/**"], test: { command: 'test -z "$OPENAI_API_KEY"' } }],
+          checks: { maxRetries: 1 },
+        })
+      );
+      clearConfigCache();
+      const h = setup(repo);
+      await h.emit("agent_start");
+      write("src/a.ts", "x");
+      expect(await h.emit("agent_before_settle")).toBeUndefined();
+      expect(getLastChecksPass()?.results[0]?.success).toBe(true);
+
+      process.env.PI_HARNESS_ENV_ALLOW = JSON.stringify(["OPENAI_API_KEY"]);
+      setActiveRunChildEnv(undefined);
+      setActivePiChildEnv(undefined);
+      writeFileSync(
+        join(repo, ".pi", "harness.json"),
+        JSON.stringify({
+          components: [
+            { name: "app", paths: ["src/**"], test: { command: 'test "$OPENAI_API_KEY" = "sk-in-session"' } },
+          ],
+          checks: { maxRetries: 1 },
+        })
+      );
+      clearConfigCache();
+      const allowed = setup(repo);
+      await allowed.emit("agent_start");
+      write("src/a.ts", "y");
+      expect(await allowed.emit("agent_before_settle")).toBeUndefined();
+      expect(getLastChecksPass()?.results[0]?.success).toBe(true);
+    } finally {
+      if (originalKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = originalKey;
+      if (originalContained === undefined) delete process.env.PI_HARNESS_CONTAINED;
+      else process.env.PI_HARNESS_CONTAINED = originalContained;
+      if (originalMode === undefined) delete process.env.PI_HARNESS_ENV_MODE;
+      else process.env.PI_HARNESS_ENV_MODE = originalMode;
+      if (originalAllow === undefined) delete process.env.PI_HARNESS_ENV_ALLOW;
+      else process.env.PI_HARNESS_ENV_ALLOW = originalAllow;
+      setActiveRunChildEnv(undefined);
+      setActivePiChildEnv(undefined);
+    }
+  });
 });
 
 describe("checks-gate strict mode", () => {
@@ -339,11 +436,18 @@ describe("checks-gate strict mode", () => {
     writeFileSync(
       join(repo, ".pi", "harness.json"),
       JSON.stringify({
-        components: [{ name: "app", paths: ["src/**"], test: { command: "npm test" }, lint: { command: lint }, typecheck: { command: "npm run typecheck" } }],
+        components: [{ name: "app", paths: ["src/**"], test: { command: "true" }, lint: { command: lint }, typecheck: { command: "true" } }],
         checks,
       })
     );
     writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { lint: "eslint ." } }));
+    mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(
+      join(repo, "node_modules", ".bin", "eslint"),
+      "#!/bin/sh\nprintf '%s\\n' \"$@\" > lint-args.txt\n",
+      { mode: 0o755 }
+    );
+    if (!existsSync(join(repo, ".git"))) initRepo(repo);
     clearConfigCache();
   };
 
@@ -354,8 +458,10 @@ describe("checks-gate strict mode", () => {
     writeFileSync(join(repo, "src", "a.ts"), "x");
     h.setDirty(["src/a.ts"]);
     const result = await h.emit("agent_before_settle");
-    const commands = h.exec.mock.calls.filter((c) => c[0] === "sh").map((c) => (c[1] as string[])[1]);
-    return { result, commands };
+    const lintArgs = existsSync(join(repo, "lint-args.txt"))
+      ? readFileSync(join(repo, "lint-args.txt"), "utf-8").trim().split("\n").filter(Boolean)
+      : [];
+    return { result, lintArgs };
   };
 
   beforeEach(() => {
@@ -365,42 +471,48 @@ describe("checks-gate strict mode", () => {
 
   afterEach(() => {
     clearConfigCache();
+    resetChecksState();
     rmSync(repo, { recursive: true, force: true });
   });
 
   it("runs the lint command as written when checks.strict is absent", async () => {
     configure(undefined);
-    const { commands } = await runSettled();
-    expect(commands).toContain("npm run lint");
+    const { lintArgs } = await runSettled();
+    expect(lintArgs).toEqual(["."]);
   });
 
   it("runs the lint command as written when checks.strict is false", async () => {
     configure(false);
-    const { commands } = await runSettled();
-    expect(commands).toContain("npm run lint");
+    const { lintArgs } = await runSettled();
+    expect(lintArgs).toEqual(["."]);
   });
 
   it("adds the linter's warnings-as-errors flag to the lint command when checks.strict is true", async () => {
     configure(true);
-    const { commands } = await runSettled();
-    expect(commands).toContain("npm run lint -- --max-warnings 0");
+    const { lintArgs } = await runSettled();
+    expect(lintArgs).toEqual([".", "--max-warnings", "0"]);
   });
 
   it("never changes the test or typecheck commands", async () => {
     configure(true);
-    const { commands } = await runSettled();
-    expect(commands).toContain("npm test");
-    expect(commands).toContain("npm run typecheck");
+    writeFileSync(join(repo, ".pi", "harness.json"), JSON.stringify({
+      components: [{ name: "app", paths: ["src/**"], test: { command: "printf test > test-ran.txt" }, lint: { command: "npm run lint" }, typecheck: { command: "printf typecheck > typecheck-ran.txt" } }],
+      checks: { maxRetries: 2, strict: true },
+    }));
+    clearConfigCache();
+    await runSettled();
+    expect(readFileSync(join(repo, "test-ran.txt"), "utf-8")).toBe("test");
+    expect(readFileSync(join(repo, "typecheck-ran.txt"), "utf-8")).toBe("typecheck");
   });
 
   it("requests a retry when the strict lint command fails", async () => {
     configure(true);
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { lint: "exit 1" } }));
     const h = setup(repo);
     await h.emit("agent_start");
     mkdirSync(join(repo, "src"), { recursive: true });
     writeFileSync(join(repo, "src", "a.ts"), "x");
     h.setDirty(["src/a.ts"]);
-    h.setCheckResult("npm run lint -- --max-warnings 0", 1, "ESLint found too many warnings (maximum: 0).");
 
     const result = (await h.emit("agent_before_settle")) as { continue?: boolean } | undefined;
     expect(result?.continue).toBe(true);

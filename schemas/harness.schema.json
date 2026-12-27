@@ -270,7 +270,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "not": { "enum": ["__proto__", "constructor", "prototype"] }
               },
               "description": "Extra host environment variable names passed to child processes when mode is allowlist."
             }

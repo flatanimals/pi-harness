@@ -14,8 +14,9 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { findConfigPath, getDefaultConfig, loadConfig } from "../config/loader.js";
-import { loadCliConfig } from "../config/cli-trust.js";
+import { getDefaultConfig, loadConfigFromRaw } from "../config/loader.js";
+import { isCliProjectTrusted } from "../config/cli-trust.js";
+import { restrictUntrustedConfig } from "../config/trust.js";
 import type { ChildEnvMode, HarnessConfigWithDefaults } from "../config/types.js";
 import { checkPiOnPath, runPiSession } from "../eval/pi-runner.js";
 import { generateRunId } from "../extensions/lifecycle.js";
@@ -394,17 +395,48 @@ export function launcherBudgetSnapshot(
   return snapshot;
 }
 
+function gitShow(cwd: string, spec: string): string | undefined {
+  const result = spawnSync("git", ["show", spec], {
+    cwd,
+    encoding: "utf-8",
+    env: spawnChildEnv(),
+  });
+  if (result.status !== 0) return undefined;
+  return result.stdout ?? "";
+}
+
+function configPathAtCommit(cwd: string, baseCommit: string): string | undefined {
+  for (const rel of [".pi/harness.json", "harness.json"]) {
+    const probe = spawnSync("git", ["cat-file", "-e", `${baseCommit}:${rel}`], {
+      cwd,
+      encoding: "utf-8",
+      env: spawnChildEnv(),
+    });
+    if (probe.status === 0) return rel;
+  }
+  return undefined;
+}
+
 function loadRunConfig(
-  cwd: string
+  cwd: string,
+  baseCommit: string
 ): { ok: true; config: HarnessConfigWithDefaults; trusted: boolean; ignored: string[] } | { ok: false; error: string } {
-  if (!findConfigPath(cwd)) return { ok: true, config: getDefaultConfig(), trusted: true, ignored: [] };
-  const loaded = loadConfig(cwd);
+  const rel = configPathAtCommit(cwd, baseCommit);
+  if (!rel) return { ok: true, config: getDefaultConfig(), trusted: true, ignored: [] };
+  const raw = gitShow(cwd, `${baseCommit}:${rel}`);
+  if (raw === undefined) {
+    return { ok: false, error: `Failed to read ${rel} at ${baseCommit}` };
+  }
+  const loaded = loadConfigFromRaw(raw, `${baseCommit}:${rel}`);
   if (!loaded.success) {
     const details = (loaded.details ?? []).map((d) => `${d.path}: ${d.message}`).join("; ");
     return { ok: false, error: details ? `${loaded.error} (${details})` : loaded.error };
   }
-  const effective = loadCliConfig(cwd);
-  return { ok: true, config: effective.config, trusted: effective.trusted, ignored: effective.ignored };
+  if (isCliProjectTrusted(cwd)) {
+    return { ok: true, config: loaded.config, trusted: true, ignored: [] };
+  }
+  const restricted = restrictUntrustedConfig(loaded.config, getDefaultConfig());
+  return { ok: true, config: restricted.config, trusted: false, ignored: restricted.ignored };
 }
 
 function validateHandoffSetup(
@@ -491,7 +523,18 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
       return RUN_EXIT.setupError;
     }
 
-    const loadedConfig = loadRunConfig(cwd);
+    const resolvedBase = spawnSync("git", ["rev-parse", "--verify", `${options.baseRef}^{commit}`], {
+      cwd,
+      encoding: "utf-8",
+      env: spawnChildEnv(),
+    });
+    if (resolvedBase.status !== 0) {
+      error(`Invalid baseRef "${options.baseRef}": ${(resolvedBase.stderr || resolvedBase.stdout).trim()}`);
+      return RUN_EXIT.setupError;
+    }
+    const baseSha = resolvedBase.stdout.trim();
+
+    const loadedConfig = loadRunConfig(cwd, baseSha);
     if (!loadedConfig.ok) {
       error(redactSecrets(loadedConfig.error));
       return RUN_EXIT.setupError;
@@ -541,6 +584,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
       budget,
       pushBranch,
       trusted: loadedConfig.trusted,
+      baseSha,
       deps,
       log,
       error,
@@ -583,6 +627,7 @@ interface ContainedSessionArgs {
   budget: ResolvedBudget;
   pushBranch: boolean;
   trusted: boolean;
+  baseSha: string;
   deps: RunDeps;
   log: (line: string) => void;
   error: (line: string) => void;
@@ -591,23 +636,13 @@ interface ContainedSessionArgs {
 async function runContainedSession(args: ContainedSessionArgs): Promise<number> {
   const { cwd, prompt, options, config, governingConfig, envPolicy, budget, pushBranch, deps, log, error } =
     args;
+  const baseSha = args.baseSha;
 
   const piAvailable = (deps.checkPiOnPath ?? checkPiOnPath)();
   if (!deps.runPi && !piAvailable) {
     error("pi-harness run requires the `pi` binary on PATH");
     return RUN_EXIT.setupError;
   }
-
-  const resolvedBase = spawnSync("git", ["rev-parse", "--verify", `${options.baseRef}^{commit}`], {
-    cwd,
-    encoding: "utf-8",
-    env: spawnChildEnv(),
-  });
-  if (resolvedBase.status !== 0) {
-    error(`Invalid baseRef "${options.baseRef}": ${(resolvedBase.stderr || resolvedBase.stdout).trim()}`);
-    return RUN_EXIT.setupError;
-  }
-  const baseSha = resolvedBase.stdout.trim();
 
   const runId = (deps.generateRunId ?? generateRunId)();
   const created = createContainedWorktree(cwd, runId, options.baseRef);
@@ -626,6 +661,8 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     PI_HARNESS_BASE_REF: baseSha,
     PI_HARNESS_PUSH_BRANCH: pushBranch ? "1" : "0",
     PI_HARNESS_REPO_ROOT: cwd,
+    PI_HARNESS_ENV_MODE: envPolicy.mode,
+    PI_HARNESS_ENV_ALLOW: JSON.stringify(envPolicy.allow),
     ...budgetEnvOverlay(budget),
   };
   const evalSuiteSha256 = config.handoff.requireEval ? hashEvalSuite(cwd) : undefined;
@@ -747,7 +784,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     } else {
       error(`wall-clock budget exceeded (${budget.maxWallClockMs}ms); Pi process killed`);
     }
-    const removedAfterBudget = removeCleanContainedWorktree(cwd, worktree.path);
+    const removedAfterBudget = removeCleanContainedWorktree(cwd, worktree.path, [config.runLog.dir]);
     if (!removedAfterBudget.ok) {
       error(`failed to remove clean worktree: ${removedAfterBudget.error}`);
       error(`worktree left on disk: ${worktree.path}`);
@@ -772,7 +809,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     const pushed = pushContainedBranch(cwd, worktree.branch);
     if (!pushed.ok) {
       error(`failed to push ${worktree.branch}: ${pushed.error}`);
-      const removed = removeCleanContainedWorktree(cwd, worktree.path);
+      const removed = removeCleanContainedWorktree(cwd, worktree.path, [config.runLog.dir]);
       if (!removed.ok) {
         error(`failed to remove worktree: ${removed.error}`);
       }
@@ -786,7 +823,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     log(`kept local branch ${worktree.branch} (pass --push-branch to push)`);
   }
 
-  const removed = removeCleanContainedWorktree(cwd, worktree.path);
+  const removed = removeCleanContainedWorktree(cwd, worktree.path, [config.runLog.dir]);
   if (!removed.ok) {
     error(`failed to remove clean worktree: ${removed.error}`);
     error(`worktree left on disk: ${worktree.path}`);

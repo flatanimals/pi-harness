@@ -200,9 +200,9 @@ export default function checksGate(pi: ExtensionAPI): void {
 }
 
 /** Dirty files (per git status) mapped to a hash of their current content. */
-async function snapshotDirtyFiles(pi: ExtensionAPI, cwd: string): Promise<Map<string, string>> {
-  const result = await pi.exec("git", GIT_STATUS_ARGS, { cwd });
-  const files = result.code === 0 ? parsePorcelainZ(result.stdout) : [];
+async function snapshotDirtyFiles(_pi: ExtensionAPI, cwd: string): Promise<Map<string, string>> {
+  const result = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8", env: spawnChildEnv() });
+  const files = result.status === 0 ? parsePorcelainZ(result.stdout ?? "") : [];
   return new Map(files.map((f) => [f, hashFile(resolve(cwd, f))]));
 }
 
@@ -228,7 +228,7 @@ function isInPlanDir(file: string, planDir: string): boolean {
 }
 
 async function runComponentChecks(
-  pi: ExtensionAPI,
+  _pi: ExtensionAPI,
   cwd: string,
   component: Component,
   defaultTimeout: number,
@@ -250,13 +250,18 @@ async function runComponentChecks(
     // Strict mode is applied here, not in harness.json's commands, so toggling it needs no re-init
     const command =
       strict && check.type === "lint" ? rewriteLintCommand(check.cmd.command, cwd).command : check.cmd.command;
-    const result = await pi.exec("sh", ["-c", command], { cwd, timeout });
+    const ran = spawnSync("sh", ["-c", command], {
+      cwd,
+      encoding: "utf-8",
+      timeout,
+      env: spawnChildEnv(),
+    });
 
     results.push({
       component: component.name,
       checkType: check.type,
-      success: result.code === 0,
-      output: result.stdout + result.stderr,
+      success: (ran.status ?? 1) === 0,
+      output: `${ran.stdout ?? ""}${ran.stderr ?? ""}`,
     });
   }
 

@@ -207,9 +207,17 @@ export function worktreeStatusSummary(
  */
 export function removeCleanContainedWorktree(
   repoRoot: string,
-  worktreePath: string
+  worktreePath: string,
+  ignorePrefixes: string[] = DEFAULT_DIRTY_IGNORE
 ): { ok: true } | { ok: false; error: string } {
   unlinkWorktreeNodeModulesSymlink(worktreePath);
+  // Run-log artifacts are ignored for dirty checks but still block `git worktree remove`.
+  if (!worktreeIsDirty(worktreePath, ignorePrefixes)) {
+    for (const prefix of ignorePrefixes) {
+      const abs = join(worktreePath, prefix);
+      if (existsSync(abs)) rmSync(abs, { recursive: true, force: true });
+    }
+  }
   const remove = git(repoRoot, ["worktree", "remove", worktreePath]);
   if (remove.status !== 0) {
     return {

@@ -282,4 +282,15 @@ describe("validateConfig", () => {
       expect(result.errors[0]?.path).toMatch(/dir/);
     });
   });
+
+  describe("containment.env.allow", () => {
+    it.each(["__proto__", "constructor", "prototype"])("rejects prototype env name %s", (name) => {
+      const result = validateConfig({ containment: { env: { allow: [name] } } });
+      expect(result.valid).toBe(false);
+    });
+
+    it("accepts a normal allowlist name", () => {
+      expect(validateConfig({ containment: { env: { allow: ["DATABASE_URL"] } } }).valid).toBe(true);
+    });
+  });
 });
