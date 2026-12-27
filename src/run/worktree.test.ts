@@ -10,12 +10,14 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   bootstrapWorktreeNodeModules,
   createContainedWorktree,
+  createDetachedVerificationWorktree,
   pruneContainedWorktrees,
   removeCleanContainedWorktree,
   worktreeIsDirty,
@@ -190,5 +192,45 @@ describe("contained worktree", () => {
     expect(readFileSync(join(root, "node_modules", "pkg", "index.js"), "utf-8")).toBe(
       "module.exports = 1;\n"
     );
+  });
+});
+
+describe("verification worktree", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "verify-wt-"));
+    git(root, "init");
+    git(root, "config", "user.email", "run@example.com");
+    git(root, "config", "user.name", "Run");
+    writeFileSync(join(root, "tracked.txt"), "v1\n");
+    git(root, "add", "tracked.txt");
+    git(root, "commit", "-m", "init");
+  });
+
+  afterEach(() => {
+    spawnSync("git", ["worktree", "prune"], { cwd: root });
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("creates and cleans up a detached verification worktree", () => {
+    const head = git(root, "rev-parse", "HEAD").trim();
+    const created = createDetachedVerificationWorktree(root, head);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(existsSync(join(created.worktree.path, "tracked.txt"))).toBe(true);
+    created.worktree.cleanup();
+    expect(existsSync(created.worktree.path)).toBe(false);
+  });
+
+  it("spawns verification git helpers with includeProviderKeys false", () => {
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const runSource = readFileSync(join(dir, "worktree.ts"), "utf-8");
+    const evalSource = readFileSync(join(dir, "../eval/worktree.ts"), "utf-8");
+    expect(runSource).toContain("verificationGit");
+    expect(runSource).toContain("spawnChildEnv({ includeProviderKeys: options?.includeProviderKeys ?? false })");
+    expect(runSource).toContain("return git(cwd, args, { includeProviderKeys: false })");
+    expect(evalSource).toContain("spawnChildEnv({ includeProviderKeys: false })");
+    expect(evalSource).not.toMatch(/spawnChildEnv\(\)/);
   });
 });

@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { assertGitRepo, createEvalWorktree } from "./worktree.js";
 
@@ -34,6 +35,12 @@ describe("eval worktree", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("spawns git with includeProviderKeys false", () => {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "worktree.ts"), "utf-8");
+    expect(source).toContain("spawnChildEnv({ includeProviderKeys: false })");
+    expect(source).not.toMatch(/spawnChildEnv\(\)/);
   });
 
   it("creates a detached worktree and cleans it up", () => {
