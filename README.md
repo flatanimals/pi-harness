@@ -16,11 +16,12 @@ Full reference lives on the docs site. This README keeps the overview and instal
 
 | Page | What it covers |
 |------|----------------|
-| [Overview](https://flatanimals.github.io/pi-harness/) | Gates, evals, contained runs, stack packs, quickstart |
+| [Overview](https://flatanimals.github.io/pi-harness/) | Gates, evals, contained runs, stack packs, quickstart, [gate and session pipeline](https://flatanimals.github.io/pi-harness/index.html#pipeline) |
 | [CLI](https://flatanimals.github.io/pi-harness/cli.html) | [`init`](https://flatanimals.github.io/pi-harness/cli.html#init), [`scan`](https://flatanimals.github.io/pi-harness/cli.html#scan), [`eval`](https://flatanimals.github.io/pi-harness/cli.html#eval), [`eval capture`](https://flatanimals.github.io/pi-harness/cli.html#capture), [`run`](https://flatanimals.github.io/pi-harness/cli.html#run), [`run prune`](https://flatanimals.github.io/pi-harness/cli.html#prune), [exit codes](https://flatanimals.github.io/pi-harness/cli.html#exits) |
 | [Config](https://flatanimals.github.io/pi-harness/config.html) | [`.pi/harness.json`](https://flatanimals.github.io/pi-harness/config.html#harness), [untrusted projects](https://flatanimals.github.io/pi-harness/config.html#trust), [`.pi/evals.json`](https://flatanimals.github.io/pi-harness/config.html#evals) |
 | [Operations](https://flatanimals.github.io/pi-harness/operations.html) | [Worktrees](https://flatanimals.github.io/pi-harness/operations.html#worktrees), [run artifacts](https://flatanimals.github.io/pi-harness/operations.html#artifacts), [telemetry](https://flatanimals.github.io/pi-harness/operations.html#telemetry), [exit codes 10–15](https://flatanimals.github.io/pi-harness/operations.html#troubleshooting) |
-| [llms.txt](https://flatanimals.github.io/pi-harness/llms.txt) | Compact index for coding agents |
+| [Agents](https://flatanimals.github.io/pi-harness/agents.html) | Caller-agent contract for external / non-Pi orchestrators: CLI flags, `.handoff.json`, exit-code recovery |
+| [llms.txt](https://flatanimals.github.io/pi-harness/llms.txt) | Compact index for coding agents, including the caller-agent contract |
 
 ## What is this?
 
@@ -152,12 +153,13 @@ Default protected paths cannot be removed by a project's `harness.json`. Session
 | `runLog.dir`, `usage.prometheusTextfile`, `usage.otel` | Reset to defaults |
 | `refGuard.enabled: false` | Ignored; forced back to `true` |
 | `containment.blockMerge` / `blockPublish` | Reset to `true` |
+| `containment.allowedCommands` | Reset to `[]` |
 | `containment.protectedRefs` | Union with defaults; cannot shrink |
 | `handoff.requireChecks: false`, `handoff.pushBranch: true` | Ignored |
 | `budget` | Reset to defaults; cannot raise or disable caps |
 | `handoff.requireEval: true` | Forced back to `false` |
 
-Additive settings (`protectedPaths`, component `paths`, `checks`, `runLog.enabled`, other `usage` options, `containment.allowedCommands`, `handoff` eval tags / ids) still apply. You get one warning per project listing what was ignored. Trust the project to apply everything.
+Additive settings (`protectedPaths`, component `paths`, `checks`, `runLog.enabled`, other `usage` options, `handoff` eval tags / ids) still apply. You get one warning per project listing what was ignored. Trust the project to apply everything.
 
 `pi-harness run` and `pi-harness scan` apply the same trust policy. An untrusted project cannot use repo config to activate contained mode, run repo check commands, auto-push, or weaken the secret-scan allowlist.
 

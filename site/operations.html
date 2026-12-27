@@ -23,6 +23,7 @@
         <li><a href="cli.html">CLI</a></li>
         <li><a href="config.html">Config</a></li>
         <li><a href="operations.html" aria-current="page">Operations</a></li>
+        <li><a href="agents.html">Agents</a></li>
       </ul>
     </nav>
     <a class="header-github" href="https://github.com/flatanimals/pi-harness">GitHub ↗</a>
@@ -92,6 +93,89 @@ pi-harness run --prompt "implement the change"</code></pre>
       </div>
 
       <h2 id="worktrees">Worktree lifecycle</h2>
+      <p>The launcher owns worktree creation, the headless Pi process, dirty-tree inspection, check re-run, and the caller-visible handoff file. Exit-code precedence is implemented in <code>src/cli/run.ts</code>.</p>
+      <figure class="flow" tabindex="0" aria-label="Contained run lifecycle flowchart">
+        <svg viewBox="0 0 760 992" role="img" aria-labelledby="life-title life-desc" xmlns="http://www.w3.org/2000/svg">
+          <title id="life-title">Contained run lifecycle and exit codes</title>
+          <desc id="life-desc">pi-harness run starts from the primary repo, creates an agent/runId linked worktree, optionally symlinks a gitignored node_modules tree, and spawns headless Pi with resolved budgets and a wall-clock process-group kill. After the session the launcher inspects a dirty or clean tree, re-runs checks, writes the handoff JSON in the caller directory, and maps exit codes 0 and 10 through 15.</desc>
+
+          <rect class="f-box-start" x="220" y="12" width="320" height="48" rx="8"/>
+          <text class="f-strong" x="380" y="41" text-anchor="middle">primary repo</text>
+          <path class="f-arrow" d="M380 60 V82"/>
+          <polygon class="f-head" points="380,90 374,80 386,80"/>
+
+          <rect class="f-box" x="180" y="92" width="400" height="56" rx="8"/>
+          <text class="f-text" x="380" y="116" text-anchor="middle">create agent/&lt;runId&gt; linked worktree</text>
+          <text class="f-sub" x="380" y="134" text-anchor="middle">git worktree add -b · --base-ref default HEAD</text>
+          <path class="f-arrow" d="M380 148 V170"/>
+          <polygon class="f-head" points="380,178 374,168 386,168"/>
+
+          <rect class="f-box" x="180" y="180" width="400" height="56" rx="8"/>
+          <text class="f-text" x="380" y="204" text-anchor="middle">symlink gitignored node_modules</text>
+          <text class="f-sub" x="380" y="222" text-anchor="middle">only when the primary tree exists and is ignored</text>
+          <path class="f-arrow" d="M380 236 V258"/>
+          <polygon class="f-head" points="380,266 374,256 386,256"/>
+
+          <rect class="f-box-contain" x="160" y="268" width="440" height="72" rx="8"/>
+          <text class="f-text" x="380" y="294" text-anchor="middle">spawn headless Pi in the worktree</text>
+          <text class="f-sub" x="380" y="312" text-anchor="middle">resolved budgets: CLI, then harness.json, then 5 / 50 / 1800000</text>
+          <text class="f-sub" x="380" y="328" text-anchor="middle">wall-clock kill: SIGTERM, then SIGKILL, process group</text>
+          <path class="f-arrow" d="M380 340 V362"/>
+          <polygon class="f-head" points="380,370 374,360 386,360"/>
+
+          <rect class="f-box" x="180" y="374" width="400" height="56" rx="8"/>
+          <text class="f-text" x="380" y="398" text-anchor="middle">inspect clean vs dirty tree</text>
+          <text class="f-sub" x="380" y="416" text-anchor="middle">run-log dir does not make the tree dirty</text>
+          <path class="f-arrow" d="M380 430 V452"/>
+          <polygon class="f-head" points="380,460 374,450 386,450"/>
+
+          <rect class="f-box" x="180" y="462" width="400" height="56" rx="8"/>
+          <text class="f-text" x="380" y="486" text-anchor="middle">launcher re-runs checks</text>
+          <text class="f-sub" x="380" y="504" text-anchor="middle">worktree handoff JSON is not proof</text>
+          <path class="f-arrow" d="M380 518 V540"/>
+          <polygon class="f-head" points="380,548 374,538 386,538"/>
+
+          <rect class="f-box-start" x="180" y="550" width="400" height="56" rx="8"/>
+          <text class="f-text" x="380" y="574" text-anchor="middle">write &lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</text>
+          <text class="f-sub" x="380" y="592" text-anchor="middle">in the caller cwd, not only the worktree</text>
+          <path class="f-arrow" d="M380 606 V628"/>
+          <polygon class="f-head" points="380,636 374,626 386,626"/>
+
+          <polygon class="f-diamond" points="380,640 500,690 380,740 260,690"/>
+          <text class="f-text" x="380" y="694" text-anchor="middle">dirty tree?</text>
+
+          <path class="f-arrow" d="M260 690 H90 V770"/>
+          <polygon class="f-head" points="90,778 84,768 96,768"/>
+          <text class="f-warn" x="148" y="682">yes</text>
+
+          <path class="f-arrow" d="M500 690 H670 V770"/>
+          <polygon class="f-head" points="670,778 664,768 676,768"/>
+          <text class="f-ok" x="548" y="682">no</text>
+
+          <rect class="f-box-warn" x="16" y="780" width="220" height="88" rx="8"/>
+          <text class="f-warn" x="126" y="806" text-anchor="middle">keep worktree</text>
+          <text class="f-sub" x="126" y="826" text-anchor="middle">print git status</text>
+          <text class="f-sub" x="126" y="842" text-anchor="middle">never auto-commit</text>
+          <text class="f-sub" x="126" y="858" text-anchor="middle">13, or 11 if budget hit</text>
+
+          <rect class="f-box" x="430" y="780" width="314" height="196" rx="8"/>
+          <text class="f-label" x="587" y="802" text-anchor="middle">clean-tree exit mapping</text>
+          <text class="f-ok" x="450" y="826">0</text>
+          <text class="f-sub" x="478" y="826">ready · optional --push-branch · remove worktree</text>
+          <text class="f-warn" x="450" y="850">10</text>
+          <text class="f-sub" x="478" y="850">containment or approval blocked</text>
+          <text class="f-warn" x="450" y="874">11</text>
+          <text class="f-sub" x="478" y="874">budget exceeded · remove clean tree</text>
+          <text class="f-warn" x="450" y="898">12</text>
+          <text class="f-sub" x="478" y="898">handoff failed (checks or evals)</text>
+          <text class="f-warn" x="450" y="922">14</text>
+          <text class="f-sub" x="478" y="922">setup error, including push failure</text>
+          <text class="f-warn" x="450" y="946">15</text>
+          <text class="f-sub" x="478" y="946">runner error · Pi exited non-zero</text>
+          <text class="f-sub" x="450" y="966">dirty + budget → 11; dirty otherwise → 13</text>
+        </svg>
+        <figcaption>A dirty tree returns <code>13</code>, or <code>11</code> when a budget also tripped. Codes <code>10</code>, <code>12</code>, and <code>15</code> apply only on a clean tree. Setup failures before or during worktree creation return <code>14</code>. A clean worktree that cannot be removed returns <code>13</code>.</figcaption>
+      </figure>
       <ol>
         <li>The launcher generates a <code>runId</code> (<code>YYYYMMDD-HHMMSS-xxxx</code>) and creates a linked worktree with <code>git worktree add -b agent/&lt;runId&gt;</code> from <code>--base-ref</code> (default <code>HEAD</code>). The stored worktree path is canonicalized so it matches <code>git worktree list --porcelain</code>.</li>
         <li>If the primary checkout has <code>node_modules/</code>, the worktree does not, and <code>git check-ignore</code> reports that path as ignored, the launcher symlinks <code>&lt;worktree&gt;/node_modules</code> to the primary tree (<code>junction</code> on Windows, <code>dir</code> on POSIX). Gitignore rules such as <code>node_modules/</code> match a real directory, not a symlink, so the launcher also adds a local <code>info/exclude</code> entry. That keeps <code>git status --porcelain</code> clean. Worktree removal and <code>run prune</code> unlink the symlink first so the primary install is never deleted. Repositories that track <code>node_modules</code> are left unchanged.</li>
@@ -263,6 +347,7 @@ pi-harness eval --config evals/evals.json --json</code></pre>
         <li><a href="cli.html">CLI</a></li>
         <li><a href="config.html">Config</a></li>
         <li><a href="operations.html" aria-current="page">Operations</a></li>
+        <li><a href="agents.html">Agents</a></li>
         <li><a href="llms.txt">llms.txt</a></li>
         <li><a href="https://github.com/flatanimals/pi-harness">Repository</a></li>
         <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog</a></li>

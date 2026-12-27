@@ -23,6 +23,7 @@
         <li><a href="cli.html">CLI</a></li>
         <li><a href="config.html">Config</a></li>
         <li><a href="operations.html">Operations</a></li>
+        <li><a href="agents.html">Agents</a></li>
       </ul>
     </nav>
     <a class="header-github" href="https://github.com/flatanimals/pi-harness">GitHub ↗</a>
@@ -30,6 +31,7 @@
       <ul>
         <li><a href="#what">What it is</a></li>
         <li><a href="#features">Features</a></li>
+        <li><a href="#pipeline">Pipeline</a></li>
         <li><a href="#eval">Eval</a></li>
         <li><a href="#run">Contained run</a></li>
         <li><a href="#packs">Stack packs</a></li>
@@ -99,7 +101,7 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
           <p>Requires Pi (<code>@earendil-works/pi-coding-agent</code>) 1.1.0 or newer.</p>
           <p class="note">Keys and defaults: <a href="config.html">configuration reference</a>. Untrusted projects: <a href="config.html#trust">trust policy</a>.</p>
         </div>
-        <figure class="diagram">
+        <figure class="diagram" tabindex="0" aria-label="harness.json drives three gate lanes">
           <svg viewBox="0 0 640 392" role="img" aria-labelledby="dg-title dg-desc" xmlns="http://www.w3.org/2000/svg">
             <title id="dg-title">harness.json drives three gate lanes</title>
             <desc id="dg-desc">One harness.json file feeds a trunk that splits into three lanes. Guardrails: approval gate, protected paths, secret scan. Verify and meter: checks gate, run log, usage meter. Containment for headless runs: ref-guard, budget gate, handoff gate.</desc>
@@ -201,7 +203,7 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
           <p>Writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> (default <code>.pi/runs</code>) and <code>handoff</code> / <code>handoff-failed</code> log events after checks-gate, reusing check results when the tree is unchanged. Runs evals only when <code>handoff.requireEval</code> is true; dirty worktrees stay on disk without auto-commit.</p>
         </li>
       </ul>
-      <p class="note">Remaining gate keys: <a href="config.html#protectedPaths">protected paths</a>, <a href="config.html#secretScan">secret scan</a>, <a href="config.html#refGuard">ref-guard</a>, <a href="config.html#budget">budget</a>, <a href="config.html#handoff">handoff</a>.</p>
+      <p class="note">Remaining gate keys: <a href="config.html#protectedPaths">protected paths</a>, <a href="config.html#secretScan">secret scan</a>, <a href="config.html#refGuard">ref-guard</a>, <a href="config.html#budget">budget</a>, <a href="config.html#handoff">handoff</a>. Session order: <a href="#pipeline">gate and session pipeline</a>.</p>
 
       <div class="kit" role="group" aria-labelledby="kit-title">
         <h3 class="group-title" id="kit-title">Included workflow kit</h3>
@@ -233,6 +235,93 @@ removed worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-</code></pre>
           </li>
         </ul>
       </div>
+    </div>
+  </section>
+
+  <section id="pipeline" aria-labelledby="pipeline-title">
+    <div class="wrap">
+      <span class="eyebrow">Architecture</span>
+      <h2 id="pipeline-title">Gate and session pipeline</h2>
+      <p class="lede">Pi loads <code>src/extensions/index.ts</code> once per process. Registration order is the <code>tool_call</code> order: the first <code>{ block: true }</code> wins, so hard blocks run before approval. Settle handlers run in the same registration order.</p>
+      <figure class="flow" tabindex="0" aria-label="Gate and session pipeline flowchart">
+        <svg viewBox="0 0 720 1088" role="img" aria-labelledby="pipe-title pipe-desc" xmlns="http://www.w3.org/2000/svg">
+          <title id="pipe-title">Gate and session pipeline</title>
+          <desc id="pipe-desc">session_start loads harness.json, applies the trust policy, and freezes a snapshot. tool_call gates then run in registration order: protected-paths, secret-scan, headless ref-guard, budget-gate, approval-gate. After the tool runs, turn_end records usage-meter. On settle, checks-gate retries up to maxRetries, the budget settle fence can refuse continuation, and contained sessions run handoff-gate.</desc>
+
+          <rect class="f-box-start" x="180" y="12" width="360" height="52" rx="8"/>
+          <text class="f-strong" x="360" y="34" text-anchor="middle">session_start</text>
+          <text class="f-sub" x="360" y="52" text-anchor="middle">registerEffectiveConfigSnapshot</text>
+          <path class="f-arrow" d="M360 64 V86"/>
+          <polygon class="f-head" points="360,94 354,84 366,84"/>
+
+          <rect class="f-box" x="180" y="96" width="360" height="52" rx="8"/>
+          <text class="f-text" x="360" y="118" text-anchor="middle">load harness.json</text>
+          <text class="f-sub" x="360" y="136" text-anchor="middle">.pi/harness.json, then harness.json</text>
+          <path class="f-arrow" d="M360 148 V170"/>
+          <polygon class="f-head" points="360,178 354,168 366,168"/>
+
+          <rect class="f-box" x="180" y="180" width="360" height="52" rx="8"/>
+          <text class="f-text" x="360" y="202" text-anchor="middle">trust policy</text>
+          <text class="f-sub" x="360" y="220" text-anchor="middle">restrictUntrustedConfig when untrusted</text>
+          <path class="f-arrow" d="M360 232 V254"/>
+          <polygon class="f-head" points="360,262 354,252 366,252"/>
+
+          <rect class="f-box-start" x="180" y="264" width="360" height="52" rx="8"/>
+          <text class="f-strong" x="360" y="286" text-anchor="middle">frozen session snapshot</text>
+          <text class="f-sub" x="360" y="304" text-anchor="middle">later on-disk edits do not apply</text>
+          <path class="f-arrow" d="M360 316 V338"/>
+          <polygon class="f-head" points="360,346 354,336 366,336"/>
+
+          <rect class="f-box-gate" x="140" y="348" width="440" height="248" rx="10"/>
+          <text class="f-label" x="360" y="370" text-anchor="middle">tool_call · registration order · first block wins</text>
+          <rect class="f-box" x="168" y="382" width="384" height="36" rx="6"/>
+          <text class="f-text" x="360" y="405" text-anchor="middle">1  protected-paths</text>
+          <rect class="f-box" x="168" y="424" width="384" height="36" rx="6"/>
+          <text class="f-text" x="360" y="447" text-anchor="middle">2  secret-scan</text>
+          <rect class="f-box" x="168" y="466" width="384" height="36" rx="6"/>
+          <text class="f-text" x="360" y="489" text-anchor="middle">3  ref-guard  (headless only)</text>
+          <rect class="f-box" x="168" y="508" width="384" height="36" rx="6"/>
+          <text class="f-text" x="360" y="531" text-anchor="middle">4  budget-gate</text>
+          <rect class="f-box" x="168" y="550" width="384" height="36" rx="6"/>
+          <text class="f-text" x="360" y="573" text-anchor="middle">5  approval-gate</text>
+          <path class="f-arrow" d="M360 596 V618"/>
+          <polygon class="f-head" points="360,626 354,616 366,616"/>
+
+          <rect class="f-box" x="180" y="628" width="360" height="48" rx="8"/>
+          <text class="f-text" x="360" y="657" text-anchor="middle">tool execution</text>
+          <path class="f-arrow" d="M360 676 V698"/>
+          <polygon class="f-head" points="360,706 354,696 366,696"/>
+
+          <rect class="f-box-verify" x="180" y="708" width="360" height="52" rx="8"/>
+          <text class="f-text" x="360" y="730" text-anchor="middle">turn_end</text>
+          <text class="f-sub" x="360" y="748" text-anchor="middle">usage-meter records tokens and cost</text>
+          <path class="f-arrow" d="M360 760 V782"/>
+          <polygon class="f-head" points="360,790 354,780 366,780"/>
+
+          <rect class="f-box-verify" x="180" y="792" width="360" height="72" rx="8"/>
+          <text class="f-text" x="360" y="816" text-anchor="middle">agent_before_settle · checks-gate</text>
+          <text class="f-sub" x="360" y="834" text-anchor="middle">run test / lint / typecheck / eval</text>
+          <text class="f-sub" x="360" y="850" text-anchor="middle">fail → continue while retries ≤ maxRetries (default 2)</text>
+          <path class="f-arrow-muted" d="M540 828 H628 V816 H548"/>
+          <polygon class="f-head-muted" points="540,816 550,810 550,822"/>
+          <text class="f-label" x="636" y="826">retry</text>
+          <path class="f-arrow" d="M360 864 V886"/>
+          <polygon class="f-head" points="360,894 354,884 366,884"/>
+
+          <rect class="f-box-contain" x="180" y="896" width="360" height="52" rx="8"/>
+          <text class="f-text" x="360" y="918" text-anchor="middle">budget settle fence</text>
+          <text class="f-sub" x="360" y="936" text-anchor="middle">continue: false after a budget trip</text>
+          <path class="f-arrow" d="M360 948 V970"/>
+          <polygon class="f-head" points="360,978 354,968 366,968"/>
+
+          <rect class="f-box-contain" x="180" y="980" width="360" height="72" rx="8"/>
+          <text class="f-text" x="360" y="1006" text-anchor="middle">contained handoff-gate</text>
+          <text class="f-sub" x="360" y="1024" text-anchor="middle">after checks-gate, contained sessions only</text>
+          <text class="f-sub" x="360" y="1040" text-anchor="middle">writes worktree handoff JSON for inspection</text>
+        </svg>
+        <figcaption>Registration order from <code>src/extensions/index.ts</code>: config snapshot, <code>protected-paths</code>, <code>secret-scan</code>, <code>ref-guard</code>, <code>budget-gate</code>, <code>approval-gate</code>, <code>checks-gate</code>, <code>handoff-gate</code>, budget settle fence, run-log, usage-meter. Hard blocks run before approval so a blocked change never spends the task’s one-time approval.</figcaption>
+      </figure>
+      <p class="note">Trust decisions: <a href="config.html#trust">untrusted-project policy</a>. Contained launcher lifecycle: <a href="operations.html#worktrees">worktree lifecycle</a>. External callers: <a href="agents.html">caller-agent guide</a>.</p>
     </div>
   </section>
 
@@ -510,6 +599,7 @@ pi-harness run prune</code></pre>
         <li><a href="cli.html">CLI</a></li>
         <li><a href="config.html">Config</a></li>
         <li><a href="operations.html">Operations</a></li>
+        <li><a href="agents.html">Agents</a></li>
         <li><a href="llms.txt">llms.txt</a></li>
         <li><a href="https://github.com/flatanimals/pi-harness">Repository</a></li>
         <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog</a></li>
