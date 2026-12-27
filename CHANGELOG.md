@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-26
+
 ### Added
 
 - Four focused review skills: `review-security-invariants`, `review-correctness-logic`, `review-safety-reliability`, and `review-test-honesty`. `/review [base] [lens]` stays read-only; the default lens `all` still includes `review-ai-diff`, and a specific lens focuses on that skill.
@@ -269,7 +271,8 @@ install from GitHub source. The CLI command is `pi-harness`.
 - The untrusted-project secret-scan test used a low-entropy fake key that gitleaks ignores, so it
   failed on any machine with gitleaks installed.
 
-[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/flatanimals/pi-harness/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/flatanimals/pi-harness/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/flatanimals/pi-harness/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/flatanimals/pi-harness/compare/v0.4.0...v0.4.1
