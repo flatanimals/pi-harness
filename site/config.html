@@ -33,7 +33,7 @@
 <main id="main" tabindex="-1">
   <section class="doc-hero" aria-labelledby="title">
     <div class="wrap">
-      <span class="eyebrow">v0.4.4</span>
+      <span class="eyebrow">v0.4.5</span>
       <h1 id="title">Configuration reference</h1>
       <p class="lede">Keys, JSON types, and defaults from <code>schemas/harness.schema.json</code>, <code>schemas/evals.schema.json</code>, and the loader in <code>src/config/loader.ts</code>.</p>
       <p>Raw schemas: <a href="https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json">harness.schema.json</a> · <a href="https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/evals.schema.json">evals.schema.json</a></p>
@@ -56,7 +56,7 @@
 
     <article class="doc-body">
       <h2 id="load">Loading</h2>
-      <p>The loader looks for <code>.pi/harness.json</code>, then <code>harness.json</code>, in the session working directory. Missing config uses built-in defaults. Invalid JSON or schema errors warn and fall back to defaults for in-session gates. <code>pi-harness run</code> treats an invalid present config as a setup error (exit <code>14</code>). Session gates snapshot the effective config at <code>session_start</code>, or on the first read if that event has not fired yet, and keep that snapshot for the rest of the run.</p>
+      <p>The loader looks for <code>.pi/harness.json</code>, then <code>harness.json</code>, in the session working directory. Missing config uses built-in defaults. Invalid JSON or schema errors warn and fall back to defaults for in-session gates. <code>pi-harness run</code> loads governing config from the peeled <code>baseCommit</code> tree instead of dirty working-tree files, and treats an invalid present config as a setup error (exit <code>14</code>). If neither config file exists at <code>baseCommit</code>, the run uses defaults even when the working tree has an untracked <code>harness.json</code>. Session gates snapshot the effective config at <code>session_start</code>, or on the first read if that event has not fired yet, and keep that snapshot for the rest of the run.</p>
       <p>Both schemas set <code>additionalProperties: false</code>. Unknown keys fail validation.</p>
       <div class="code" data-label="minimal harness.json">
         <div class="code-bar"><span class="code-label">minimal harness.json</span></div>
@@ -255,6 +255,20 @@
           </tbody>
         </table>
       </div>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>handoff.referenceTests keys</caption>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>dir</code></td><td>string</td><td>omitted</td><td>Directory of overlay files. Relative paths under this directory are copied into the verification tree. Symlinks in the directory fail closed.</td></tr>
+            <tr><td><code>files</code></td><td>object of dest → source</td><td>omitted</td><td>Map of verification-tree destination path to source file path. Destinations must be relative, stay inside the verification tree, and must not target <code>.git</code> or prototype keys.</td></tr>
+            <tr><td><code>commands</code></td><td>object[]</td><td>required</td><td>Each item requires <code>command</code> and may set <code>timeout</code> (integer ≥ 1000 ms). Commands that omit <code>timeout</code> use <code>--reference-timeout</code> or <code>checks.defaultTimeout</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The launcher freezes overlay bytes and resolved timeouts at startup, records <code>provenance.referenceSuiteSha256</code>, and runs the suite after the agent exits in an ephemeral detached worktree. Timed-out commands receive process-group <code>SIGKILL</code>. In-session handoff cannot mark <code>ready</code> or authorize <code>git push</code> while reference tests are configured.</p>
 
       <h2 id="trust">Untrusted-project trust policy</h2>
       <p>When Pi reports the project as untrusted, <code>restrictUntrustedConfig</code> lets <code>harness.json</code> add protections and not remove them. One warning lists the ignored settings. Trust the project to apply everything. Session gates freeze the resulting config for the rest of the run.</p>
@@ -358,7 +372,7 @@
             <tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Behavior</th></tr>
           </thead>
           <tbody>
-            <tr><td><code>casesDir</code></td><td>string</td><td><code>evals/cases</code></td><td>Relative to project root.</td></tr>
+            <tr><td><code>casesDir</code></td><td>string</td><td><code>evals/cases</code></td><td>Relative to project root. Loading fails closed if <code>casesDir</code> or a case file resolves outside the project root, including through a symlink.</td></tr>
             <tr><td><code>baseRef</code></td><td>string</td><td><code>HEAD</code></td><td>Git ref for detached eval worktrees.</td></tr>
             <tr><td><code>defaultTimeoutMs</code></td><td>integer ≥ 1000</td><td><code>120000</code></td><td>Per-case timeout when the case omits <code>timeoutMs</code>.</td></tr>
             <tr><td><code>defaultRunner</code></td><td><code>"mock"</code> | <code>"pi"</code></td><td><code>"mock"</code></td><td>Used when a case omits <code>runner</code>.</td></tr>

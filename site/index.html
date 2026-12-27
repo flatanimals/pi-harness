@@ -49,8 +49,8 @@
         <h1 id="title">pi-harness</h1>
         <p class="tagline">Guardrails and checks for the <a href="https://github.com/earendil-works/pi">Pi coding agent</a>. Configure your repo once in <code>harness.json</code> to gate edits, scan secrets, verify tests, and contain headless runs.</p>
         <p class="release-strip">
-          <span class="status-version">v0.4.4</span>
-          <span class="release-highlight">Contained run-loop</span>
+          <span class="status-version">v0.4.5</span>
+          <span class="release-highlight">Provenance, env scrubbing, reference tests</span>
           <a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog →</a>
         </p>
         <div class="actions">
@@ -76,6 +76,7 @@ handoff ready
 branch agent/20261226-141022-a3f1
 passed true
 reason handoff ready
+provenance harnessVersion=0.4.5 baseCommit=89cfb6d0c3a1 effectiveConfigSha256=2c624232cdd2
 worktree /tmp/pi-harness-run-m5k2x9-c4e1a8b2-
 checks reused true
 budget remaining cost=4.72 turns=47 wallClock=1684500
@@ -410,7 +411,7 @@ pi-harness eval capture --run &lt;runId&gt;</code></pre>
             <tr><td><code>0</code></td><td>clean handoff</td></tr>
             <tr><td><code>10</code></td><td>containment or headless approval blocked</td></tr>
             <tr><td><code>11</code></td><td>budget exceeded</td></tr>
-            <tr><td><code>12</code></td><td>handoff failed</td></tr>
+            <tr><td><code>12</code></td><td>handoff failed (checks, evals, or reference tests)</td></tr>
             <tr><td><code>13</code></td><td>dirty worktree</td></tr>
             <tr><td><code>14</code></td><td>setup error</td></tr>
             <tr><td><code>15</code></td><td>runner error</td></tr>
@@ -421,7 +422,7 @@ pi-harness eval capture --run &lt;runId&gt;</code></pre>
       <ul class="grid grid-run">
         <li class="card">
           <h3><code>pi-harness run</code></h3>
-          <p>Creates a linked <code>agent/&lt;runId&gt;</code> worktree, stamps containment metadata, and runs headless Pi inside it. Clean exits keep the local branch and remove the worktree. Flags: <code>--prompt</code> / <code>--prompt-file</code>, <code>--base-ref</code>, <code>--push-branch</code>, <code>--max-cost</code>, <code>--max-turns</code>, <code>--max-wall-clock</code>.</p>
+          <p>Creates a linked <code>agent/&lt;runId&gt;</code> worktree, stamps containment metadata, and runs headless Pi inside it. Clean exits keep the local branch and remove the worktree. Flags: <code>--prompt</code> / <code>--prompt-file</code>, <code>--base-ref</code>, <code>--push-branch</code>, <code>--max-cost</code>, <code>--max-turns</code>, <code>--max-wall-clock</code>, <code>--env-mode</code>, <code>--allow-env</code>, <code>--reference-suite</code>, <code>--reference-dir</code>, <code>--reference-command</code>, <code>--reference-timeout</code>.</p>
         </li>
         <li class="card">
           <h3><code>pi-harness run prune</code></h3>
@@ -441,7 +442,7 @@ pi-harness eval capture --run &lt;runId&gt;</code></pre>
         </li>
         <li class="card">
           <h3><code>handoff-gate</code></h3>
-          <p>The launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> with branch, worktree path, changed files, check/eval results, budget snapshot, and commit/diff summary. When <code>requireEval</code> is true, runs the union of <code>handoff.evalTags</code> and <code>handoff.evalCaseIds</code>. Pushing <code>agent/&lt;runId&gt;</code> requires status <code>ready</code>.</p>
+          <p>The launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> with branch, worktree path, changed files, check/eval/reference-test results, budget snapshot, commit/diff summary, and launcher-computed <code>provenance</code>. When <code>requireEval</code> is true, runs the union of <code>handoff.evalTags</code> and <code>handoff.evalCaseIds</code>. Optional <code>handoff.referenceTests</code> run after the agent exits. Pushing <code>agent/&lt;runId&gt;</code> requires status <code>ready</code>.</p>
         </li>
         <li class="card">
           <h3>Dirty worktree</h3>
@@ -458,6 +459,7 @@ pi-harness eval capture --run &lt;runId&gt;</code></pre>
 <pre tabindex="0"><code>pi-harness run --prompt "implement the change"
 pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns 50 --max-wall-clock 30m
 pi-harness run --prompt "implement the change" --push-branch
+pi-harness run --prompt "implement the change" --reference-suite reference/suite.json
 pi-harness run prune</code></pre>
       </div>
       <p class="note">Flags, budget defaults, and exit codes: <a href="cli.html#run">CLI run reference</a>. Cleanup: <a href="cli.html#prune">run prune</a>. Worktrees and recovery: <a href="operations.html#worktrees">operations guide</a>.</p>
