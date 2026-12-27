@@ -269,6 +269,10 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
             <tr><td><code>--max-wall-clock</code> <code>&lt;dur&gt;</code></td><td>launcher <code>1800000</code></td><td>Wall-clock cap: integer milliseconds, or <code>30s</code> / <code>5m</code> / <code>1h</code>. Overrides <code>harness.json</code>.</td></tr>
             <tr><td><code>--env-mode</code> <code>&lt;mode&gt;</code></td><td><code>allowlist</code></td><td>Child env policy: <code>allowlist</code> or <code>inherit</code>. Overrides trusted <code>containment.env.mode</code>.</td></tr>
             <tr><td><code>--allow-env</code> <code>&lt;name&gt;</code></td><td>—</td><td>Extra host env var passed in allowlist mode. Repeatable.</td></tr>
+            <tr><td><code>--reference-suite</code> <code>&lt;path&gt;</code></td><td>—</td><td>Immutable reference-suite manifest. Overrides trusted <code>handoff.referenceTests</code>.</td></tr>
+            <tr><td><code>--reference-dir</code> <code>&lt;path&gt;</code></td><td>—</td><td>Overlay directory for reference tests. Requires <code>--reference-command</code>.</td></tr>
+            <tr><td><code>--reference-command</code> <code>&lt;cmd&gt;</code></td><td>—</td><td>Reference test command. Repeatable. Overrides trusted config when any reference CLI flag is set.</td></tr>
+            <tr><td><code>--reference-timeout</code> <code>&lt;ms&gt;</code></td><td>checks default</td><td>Default timeout for <code>--reference-command</code> entries and for <code>--reference-suite</code> commands that omit <code>timeout</code>.</td></tr>
             <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
           </tbody>
         </table>
@@ -286,7 +290,7 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
             <tr><td><code>0</code></td><td>Clean handoff</td></tr>
             <tr><td><code>10</code></td><td>Containment or headless approval blocked</td></tr>
             <tr><td><code>11</code></td><td>Budget exceeded (in-session trip or wall-clock process kill)</td></tr>
-            <tr><td><code>12</code></td><td>Handoff failed (checks or evals)</td></tr>
+            <tr><td><code>12</code></td><td>Handoff failed (checks, evals, or reference tests)</td></tr>
             <tr><td><code>13</code></td><td>Dirty worktree left for inspection</td></tr>
             <tr><td><code>14</code></td><td>Setup error</td></tr>
             <tr><td><code>15</code></td><td>Runner error (Pi session exited non-zero)</td></tr>

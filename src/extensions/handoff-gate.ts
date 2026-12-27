@@ -50,6 +50,27 @@ function isPushOfContainedBranch(command: string, branch: string | null): boolea
   return collectGitInvocations(command).some((inv) => inv.sub === "push");
 }
 
+/**
+ * Launcher-owned reference tests run after the Pi session. In-session settle
+ * must not treat a checks-only pass as a ready handoff or authorize git push.
+ */
+function launcherReferenceTestsConfigured(): boolean {
+  if (process.env.PI_HARNESS_REFERENCE_TESTS === "1") return true;
+  const stamped = parseStampedProvenance(process.env.PI_HARNESS_PROVENANCE);
+  return typeof stamped?.referenceSuiteSha256 === "string" && stamped.referenceSuiteSha256.length > 0;
+}
+
+function withholdReadyUntilLauncherReferenceTests(report: HandoffReport): HandoffReport {
+  if (!launcherReferenceTestsConfigured()) return report;
+  if (report.status !== "ready") return report;
+  return {
+    ...report,
+    status: "blocked-at-handoff",
+    passed: false,
+    reason: "launcher reference tests have not run",
+  };
+}
+
 function emitReport(pi: ExtensionAPI, report: HandoffReport): void {
   const payload: HandoffEvent = {
     status: report.status,
@@ -88,7 +109,7 @@ export default function handoffGate(pi: ExtensionAPI): void {
     const repoRoot = process.env.PI_HARNESS_REPO_ROOT ?? ctx.cwd;
     const stamped = parseStampedProvenance(process.env.PI_HARNESS_PROVENANCE);
 
-    const report = await evaluateHandoff({
+    const evaluated = await evaluateHandoff({
       cwd: ctx.cwd,
       repoRoot,
       runId,
@@ -104,9 +125,10 @@ export default function handoffGate(pi: ExtensionAPI): void {
       provenanceBaseRef: baseRef,
       ...(stamped ? { provenance: stamped } : {}),
       // In-session settle records check reuse; evals run here when required so
-      // a later push can reuse the same result.
+      // a later push can reuse the same result. Reference tests stay launcher-only.
       runEvals: config.handoff.requireEval,
     });
+    const report = withholdReadyUntilLauncherReferenceTests(evaluated);
 
     lastReport = report;
     if (config.runLog.enabled) {
@@ -135,7 +157,14 @@ export default function handoffGate(pi: ExtensionAPI): void {
     const report = lastReport ?? (branch ? readHandoffReport(ctx.cwd, branch.slice(CONTAINED_BRANCH_PREFIX.length), config.runLog.dir) : null);
     const fingerprintFresh =
       !!report && checksFingerprintMatches(ctx.cwd, report.fingerprint, [config.runLog.dir]);
-    if (report?.status === "ready" && report.passed && fingerprintFresh) return undefined;
+    if (
+      !launcherReferenceTestsConfigured() &&
+      report?.status === "ready" &&
+      report.passed &&
+      fingerprintFresh
+    ) {
+      return undefined;
+    }
 
     const reason = report
       ? report.status === "ready" && report.passed && !fingerprintFresh

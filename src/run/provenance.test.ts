@@ -68,6 +68,7 @@ describe("computeHandoffProvenance", () => {
     expect(provenance.configSource).toBe("defaults");
     expect(provenance.configBlobSha).toBeUndefined();
     expect(provenance.evalSuiteSha256).toBeUndefined();
+    expect(provenance.referenceSuiteSha256).toBeUndefined();
     expect(provenance.effectiveConfigSha256).toBe(hashEffectiveConfig(getDefaultConfig()));
   });
 
@@ -234,5 +235,19 @@ describe("computeHandoffProvenance", () => {
       trusted: true,
     });
     expect(after.configBlobSha).toBe(before.configBlobSha);
+  });
+
+  it("records a frozen referenceSuiteSha256 when supplied", () => {
+    const commit = git(root, "rev-parse", "HEAD").trim();
+    const digest = "a".repeat(64);
+    const provenance = computeHandoffProvenance({
+      repoRoot: root,
+      baseRef: "HEAD",
+      baseCommit: commit,
+      config: getDefaultConfig(),
+      trusted: true,
+      referenceSuiteSha256: digest,
+    });
+    expect(provenance.referenceSuiteSha256).toBe(digest);
   });
 });

@@ -28,6 +28,7 @@ import { spawnChildEnv, spawnPushEnv } from "./child-env.js";
 
 export const CONTAINED_BRANCH_PREFIX = "agent/";
 export const CONTAINED_WORKTREE_PREFIX = "pi-harness-run-";
+export const VERIFICATION_WORKTREE_PREFIX = "pi-harness-verify-";
 
 export interface ContainedWorktreeHandle {
   path: string;
@@ -36,8 +37,16 @@ export interface ContainedWorktreeHandle {
   runId: string;
 }
 
-function git(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf-8", env: spawnChildEnv() });
+function git(
+  cwd: string,
+  args: string[],
+  options?: { includeProviderKeys?: boolean }
+): { status: number; stdout: string; stderr: string } {
+  const r = spawnSync("git", args, {
+    cwd,
+    encoding: "utf-8",
+    env: spawnChildEnv({ includeProviderKeys: options?.includeProviderKeys ?? false }),
+  });
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? "",
@@ -45,10 +54,14 @@ function git(cwd: string, args: string[]): { status: number; stdout: string; std
   };
 }
 
-function uniqueWorktreeDir(): string {
+function verificationGit(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
+  return git(cwd, args, { includeProviderKeys: false });
+}
+
+function uniqueWorktreeDir(prefix = CONTAINED_WORKTREE_PREFIX): string {
   const stamp = Date.now().toString(36);
   const rand = randomBytes(4).toString("hex");
-  return mkdtempSync(join(tmpdir(), `${CONTAINED_WORKTREE_PREFIX}${stamp}-${rand}-`));
+  return mkdtempSync(join(tmpdir(), `${prefix}${stamp}-${rand}-`));
 }
 
 export function containedBranchName(runId: string): string {
@@ -97,6 +110,69 @@ export function createContainedWorktree(
   };
 }
 
+export interface VerificationWorktreeHandle {
+  path: string;
+  commit: string;
+  cleanup: () => void;
+}
+
+/**
+ * Ephemeral detached worktree for post-run reference tests. Always call
+ * `cleanup()` in `finally`. The agent branch is never checked out here.
+ */
+export function createDetachedVerificationWorktree(
+  repoRoot: string,
+  commit: string
+): { ok: true; worktree: VerificationWorktreeHandle } | { ok: false; error: string } {
+  const repoCheck = assertGitRepo(repoRoot);
+  if (!repoCheck.ok) return repoCheck;
+
+  const rev = verificationGit(repoRoot, ["rev-parse", "--verify", `${commit}^{commit}`]);
+  if (rev.status !== 0) {
+    return { ok: false, error: `Invalid verification commit "${commit}": ${rev.stderr.trim() || rev.stdout.trim()}` };
+  }
+  const resolved = rev.stdout.trim();
+  const path = uniqueWorktreeDir(VERIFICATION_WORKTREE_PREFIX);
+  let cleaned = false;
+
+  const cleanup = (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    unlinkWorktreeNodeModulesSymlink(path);
+    const remove = verificationGit(repoRoot, ["worktree", "remove", "--force", path]);
+    if (remove.status !== 0 && existsSync(path)) {
+      unlinkWorktreeNodeModulesSymlink(path);
+      try {
+        rmSync(path, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+      verificationGit(repoRoot, ["worktree", "prune"]);
+    }
+  };
+
+  const add = verificationGit(repoRoot, ["worktree", "add", "--detach", path, resolved]);
+  if (add.status !== 0) {
+    cleanup();
+    return {
+      ok: false,
+      error: `Failed to create verification worktree: ${add.stderr.trim() || add.stdout.trim()}`,
+    };
+  }
+
+  let canonical = path;
+  try {
+    canonical = realpathSync(path);
+  } catch {
+    // keep the created path if the directory cannot be resolved
+  }
+
+  return {
+    ok: true,
+    worktree: { path: canonical, commit: resolved, cleanup },
+  };
+}
+
 /**
  * Linked worktrees check out tracked files only. When the primary checkout has
  * an installed `node_modules` tree and git ignores that path, point the
@@ -117,7 +193,7 @@ export function bootstrapWorktreeNodeModules(repoRoot: string, worktreePath: str
   }
   if (existsSync(linked)) return false;
 
-  const ignored = git(repoRoot, ["check-ignore", "-q", "node_modules"]);
+  const ignored = git(repoRoot, ["check-ignore", "-q", "node_modules"], { includeProviderKeys: false });
   if (ignored.status !== 0) return false;
 
   let target = primary;
@@ -136,7 +212,7 @@ export function bootstrapWorktreeNodeModules(repoRoot: string, worktreePath: str
 }
 
 function excludeNodeModulesSymlink(worktreePath: string): void {
-  const common = git(worktreePath, ["rev-parse", "--git-common-dir"]);
+  const common = git(worktreePath, ["rev-parse", "--git-common-dir"], { includeProviderKeys: false });
   if (common.status !== 0 || !common.stdout.trim()) return;
   const resolved = common.stdout.trim();
   const dir = resolved.startsWith("/") ? resolved : join(worktreePath, resolved);

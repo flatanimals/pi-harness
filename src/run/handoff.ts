@@ -30,6 +30,12 @@ import {
   type HandoffProvenance,
 } from "./provenance.js";
 import { worktreeIsDirty, worktreeStatusSummary } from "./worktree.js";
+import {
+  agentHeadCommit,
+  runFrozenReferenceTests,
+  type FrozenReferenceSuite,
+  type ReferenceTestRecord,
+} from "./reference-tests.js";
 
 export type HandoffStatus =
   | "blocked-at-handoff"
@@ -50,6 +56,8 @@ export interface HandoffEvalRecord {
   error?: string;
 }
 
+export type HandoffReferenceTestRecord = ReferenceTestRecord;
+
 export interface HandoffReport {
   status: HandoffStatus;
   passed: boolean;
@@ -64,6 +72,8 @@ export interface HandoffReport {
   checksReused: boolean;
   evalsRan: HandoffEvalRecord[];
   evalsFailed: HandoffEvalRecord[];
+  referenceTestsRan: HandoffReferenceTestRecord[];
+  referenceTestsFailed: HandoffReferenceTestRecord[];
   budgetRemaining: { cost?: number; turns?: number; wallClock?: number };
   budgetSnapshot?: {
     resolved: BudgetSnapshot["resolved"];
@@ -227,6 +237,10 @@ export interface EvaluateHandoffOptions {
   trusted?: boolean;
   /** Original `--base-ref` when `baseRef` has already been resolved to a SHA. */
   provenanceBaseRef?: string;
+  /** Frozen launcher reference suite. In-session handoff must not pass this. */
+  referenceSuite?: FrozenReferenceSuite;
+  /** When false, skip reference tests (budget or approval halt). Default true when a suite is present. */
+  runReferenceTests?: boolean;
 }
 
 function reusableChecks(fingerprint: string): { results: HandoffCheckRecord[]; reused: boolean } | null {
@@ -330,6 +344,8 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
     checksReused: false,
     evalsRan: [],
     evalsFailed: [],
+    referenceTestsRan: [],
+    referenceTestsFailed: [],
     budgetRemaining: remainingBudget(snapshot),
     budgetSnapshot: {
       resolved: snapshot.resolved,
@@ -411,7 +427,39 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
     }
   }
 
-  if (report.checksFailed.length > 0 || report.evalsFailed.length > 0) {
+  if (options.referenceSuite && options.runReferenceTests !== false) {
+    const head = agentHeadCommit(cwd);
+    if (!head) {
+      report.status = "blocked-at-handoff";
+      report.passed = false;
+      report.reason = "reference tests could not resolve the agent HEAD commit";
+      return report;
+    }
+    try {
+      const reference = await runFrozenReferenceTests({
+        repoRoot: options.repoRoot,
+        commit: head,
+        suite: options.referenceSuite,
+        defaultTimeoutMs: config.checks.defaultTimeout,
+      });
+      report.referenceTestsRan = reference.ran;
+      report.referenceTestsFailed = reference.failed;
+    } catch (err) {
+      const failed = {
+        command: "(reference tests)",
+        success: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      report.referenceTestsRan = [failed];
+      report.referenceTestsFailed = [failed];
+    }
+  }
+
+  if (
+    report.checksFailed.length > 0 ||
+    report.evalsFailed.length > 0 ||
+    report.referenceTestsFailed.length > 0
+  ) {
     report.status = "blocked-at-handoff";
     report.passed = false;
     const parts: string[] = [];
@@ -422,6 +470,11 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
     }
     if (report.evalsFailed.length > 0) {
       parts.push(`evals failed: ${report.evalsFailed.map((e) => e.id).join(", ")}`);
+    }
+    if (report.referenceTestsFailed.length > 0) {
+      parts.push(
+        `reference tests failed: ${report.referenceTestsFailed.map((t) => t.command).join(", ")}`
+      );
     }
     report.reason = parts.join("; ");
   }
@@ -454,8 +507,16 @@ export function formatHandoffReport(report: HandoffReport): string {
   if (report.provenance) {
     const shortCommit = report.provenance.baseCommit.slice(0, 12);
     const shortConfig = report.provenance.effectiveConfigSha256.slice(0, 12);
+    const reference = report.provenance.referenceSuiteSha256
+      ? ` referenceSuiteSha256=${report.provenance.referenceSuiteSha256.slice(0, 12)}`
+      : "";
     lines.push(
-      `provenance harnessVersion=${report.provenance.harnessVersion} baseCommit=${shortCommit} effectiveConfigSha256=${shortConfig}`
+      `provenance harnessVersion=${report.provenance.harnessVersion} baseCommit=${shortCommit} effectiveConfigSha256=${shortConfig}${reference}`
+    );
+  }
+  if ((report.referenceTestsRan ?? []).length > 0) {
+    lines.push(
+      `reference tests ran ${report.referenceTestsRan.length} failed ${(report.referenceTestsFailed ?? []).length}`
     );
   }
   if (report.worktreePath) lines.push(`worktree ${report.worktreePath}`);

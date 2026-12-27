@@ -21,7 +21,11 @@ export interface WorktreeHandle {
 }
 
 function git(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf-8", env: spawnChildEnv() });
+  const r = spawnSync("git", args, {
+    cwd,
+    encoding: "utf-8",
+    env: spawnChildEnv({ includeProviderKeys: false }),
+  });
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? "",

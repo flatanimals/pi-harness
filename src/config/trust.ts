@@ -76,6 +76,11 @@ export function restrictUntrustedConfig(
     config.handoff.requireEval,
     false
   );
+  // Untrusted repos cannot inject, widen, or disable operator reference tests
+  if (config.handoff.referenceTests !== undefined) {
+    ignored.push("handoff.referenceTests");
+  }
+  delete out.handoff.referenceTests;
 
   // Protected refs may grow, never shrink below the defaults
   const protectedRefs = [...new Set([...defaults.containment.protectedRefs, ...config.containment.protectedRefs])];

@@ -191,6 +191,7 @@ describe("child env allowlist", () => {
     setActiveRunChildEnv({ PATH: "/tools" });
     setActivePiChildEnv({ PATH: "/pi", OPENAI_API_KEY: "sk-pi" });
     expect(spawnChildEnv().OPENAI_API_KEY).toBeUndefined();
+    expect(spawnChildEnv({ includeProviderKeys: false }).OPENAI_API_KEY).toBeUndefined();
     expect(spawnPiEnv().OPENAI_API_KEY).toBe("sk-pi");
   });
 

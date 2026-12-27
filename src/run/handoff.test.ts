@@ -429,6 +429,8 @@ describe("evaluateHandoff", () => {
       checksReused: false,
       evalsRan: [{ id: "must-run", passed: true }],
       evalsFailed: [],
+      referenceTestsRan: [],
+      referenceTestsFailed: [],
       budgetRemaining: {},
       fingerprint,
       provenance: {
