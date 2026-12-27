@@ -23,6 +23,12 @@ import {
 import type { BudgetRemaining, BudgetSnapshot } from "../extensions/budget-gate.js";
 import { getBudgetSnapshot } from "../extensions/budget-gate.js";
 import { GIT_STATUS_ARGS, parsePorcelainZ } from "../utils/git-status.js";
+import { spawnChildEnv } from "./child-env.js";
+import {
+  computeHandoffProvenance,
+  withEvalSuiteHash,
+  type HandoffProvenance,
+} from "./provenance.js";
 import { worktreeIsDirty, worktreeStatusSummary } from "./worktree.js";
 
 export type HandoffStatus =
@@ -68,6 +74,7 @@ export interface HandoffReport {
   commitSummary?: string;
   diffSummary?: string;
   fingerprint: string;
+  provenance: HandoffProvenance;
 }
 
 export interface HandoffEvalSelection {
@@ -121,7 +128,7 @@ export function selectHandoffEvalCases(
 }
 
 function git(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
@@ -215,6 +222,11 @@ export interface EvaluateHandoffOptions {
   runEvals?: boolean;
   approvalBlocked?: boolean;
   approvalReason?: string;
+  /** Frozen launcher provenance. When omitted, computed from the supplied config. */
+  provenance?: HandoffProvenance;
+  trusted?: boolean;
+  /** Original `--base-ref` when `baseRef` has already been resolved to a SHA. */
+  provenanceBaseRef?: string;
 }
 
 function reusableChecks(fingerprint: string): { results: HandoffCheckRecord[]; reused: boolean } | null {
@@ -297,6 +309,16 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
   const { commitSummary, diffSummary } = summaries(cwd, options.baseRef);
   const snapshot = options.budgetSnapshot ?? getBudgetSnapshot();
 
+  const frozenProvenance =
+    options.provenance ??
+    computeHandoffProvenance({
+      repoRoot: options.repoRoot,
+      baseRef: options.provenanceBaseRef ?? options.baseRef,
+      baseCommit: resolveBaseCommit(options.repoRoot, options.baseRef),
+      config: options.config,
+      trusted: options.trusted ?? false,
+    });
+
   const report: HandoffReport = {
     status: "ready",
     passed: true,
@@ -318,6 +340,7 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
     commitSummary,
     diffSummary,
     fingerprint,
+    provenance: frozenProvenance,
   };
 
   if (options.budgetExceeded || snapshot.exceeded) {
@@ -379,6 +402,13 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
       report.evalsFailed = evals.ran.filter((e) => !e.passed);
       recordEvalsPass(fingerprint, evals.ran);
     }
+    if (!options.provenance?.evalSuiteSha256) {
+      report.provenance = withEvalSuiteHash(
+        report.provenance,
+        options.repoRoot,
+        report.evalsRan.length > 0
+      );
+    }
   }
 
   if (report.checksFailed.length > 0 || report.evalsFailed.length > 0) {
@@ -421,6 +451,13 @@ export function formatHandoffReport(report: HandoffReport): string {
     `passed ${report.passed}`,
   ];
   if (report.reason) lines.push(`reason ${report.reason}`);
+  if (report.provenance) {
+    const shortCommit = report.provenance.baseCommit.slice(0, 12);
+    const shortConfig = report.provenance.effectiveConfigSha256.slice(0, 12);
+    lines.push(
+      `provenance harnessVersion=${report.provenance.harnessVersion} baseCommit=${shortCommit} effectiveConfigSha256=${shortConfig}`
+    );
+  }
   if (report.worktreePath) lines.push(`worktree ${report.worktreePath}`);
   if (report.incompleteReason) lines.push(report.incompleteReason);
   if (report.gitStatusSummary) lines.push(report.gitStatusSummary);
@@ -451,6 +488,12 @@ export function checksFingerprintMatches(
 }
 
 export function listChangedFiles(cwd: string): string[] {
-  const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8" });
+  const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   return status.status === 0 ? parsePorcelainZ(status.stdout ?? "") : [];
+}
+
+function resolveBaseCommit(repoRoot: string, baseRef: string): string {
+  if (/^[0-9a-f]{40,64}$/i.test(baseRef)) return baseRef;
+  const resolved = git(repoRoot, ["rev-parse", "--verify", `${baseRef}^{commit}`]);
+  return resolved.status === 0 ? resolved.stdout.trim() : baseRef;
 }

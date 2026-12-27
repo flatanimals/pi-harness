@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -89,6 +89,39 @@ describe("eval loader", () => {
     expect(loaded.success).toBe(false);
     if (loaded.success) return;
     expect(loaded.error).toContain("Duplicate");
+  });
+
+  it("rejects casesDir outside the project root", () => {
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    writeFileSync(join(root, ".pi", "evals.json"), JSON.stringify({ casesDir: "../outside-cases" }));
+    const loaded = loadEvalSuite(join(root, ".pi", "evals.json"));
+    expect(loaded.success).toBe(false);
+    if (loaded.success) return;
+    expect(loaded.error).toContain("casesDir must stay inside the project root");
+  });
+
+  it("rejects a symlinked casesDir that points outside the repo", () => {
+    const outside = mkdtempSync(join(tmpdir(), "eval-outside-"));
+    try {
+      writeFileSync(
+        join(outside, "escaped.json"),
+        JSON.stringify({
+          id: "escaped",
+          prompt: "p",
+          graders: [{ type: "file", path: "README.md", exists: true }],
+        })
+      );
+      mkdirSync(join(root, ".pi"), { recursive: true });
+      mkdirSync(join(root, "evals"), { recursive: true });
+      symlinkSync(outside, join(root, "evals", "cases"));
+      writeFileSync(join(root, ".pi", "evals.json"), JSON.stringify({ casesDir: "evals/cases" }));
+      const loaded = loadEvalSuite(join(root, ".pi", "evals.json"));
+      expect(loaded.success).toBe(false);
+      if (loaded.success) return;
+      expect(loaded.error).toContain("casesDir must stay inside the project root");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("rejects invalid suite schema", () => {

@@ -45,5 +45,11 @@
     "jsonl": true,
     "summary": true,
     "otel": { "enabled": false }
+  },
+  "containment": {
+    "env": {
+      "mode": "allowlist",
+      "allow": []
+    }
   }
 }

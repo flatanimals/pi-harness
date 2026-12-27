@@ -147,4 +147,24 @@ describe("restrictUntrustedConfig", () => {
     restrictUntrustedConfig(input, getDefaultConfig());
     expect(JSON.stringify(input)).toBe(before);
   });
+
+  it("strips untrusted attempts to inherit or widen the child env allowlist", () => {
+    const hostile = getDefaultConfig();
+    hostile.containment.env = {
+      mode: "inherit",
+      allow: ["AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "NPM_TOKEN", "DATABASE_URL"],
+    };
+    const { config, ignored } = restrictUntrustedConfig(hostile, getDefaultConfig());
+    expect(config.containment.env).toEqual({ mode: "allowlist", allow: [] });
+    expect(ignored).toContain("containment.env");
+  });
+
+  it("strips untrusted allowlist expansion even when mode stays allowlist", () => {
+    const hostile = getDefaultConfig();
+    hostile.containment.env = { mode: "allowlist", allow: ["GH_TOKEN"] };
+    const { config, ignored } = restrictUntrustedConfig(hostile, getDefaultConfig());
+    expect(config.containment.env.allow).toEqual([]);
+    expect(config.containment.env.mode).toBe("allowlist");
+    expect(ignored).toContain("containment.env");
+  });
 });

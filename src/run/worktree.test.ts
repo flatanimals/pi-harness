@@ -90,6 +90,22 @@ describe("contained worktree", () => {
     expect(worktreeStatusSummary(root, [])).toContain(".pi/runs/keep.jsonl");
   });
 
+  it("removes a worktree whose only leftovers are ignored run-log files", () => {
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    writeFileSync(join(root, ".pi", "harness.json"), "{}\n");
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "harness");
+    const created = createContainedWorktree(root, "runlog1", "HEAD");
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    mkdirSync(join(created.worktree.path, ".pi", "runs"), { recursive: true });
+    writeFileSync(join(created.worktree.path, ".pi", "runs", "runlog1.jsonl"), "{}\n");
+    expect(worktreeIsDirty(created.worktree.path)).toBe(false);
+    const removed = removeCleanContainedWorktree(root, created.worktree.path);
+    expect(removed.ok).toBe(true);
+    expect(existsSync(created.worktree.path)).toBe(false);
+  });
+
   it("detects a dirty worktree", () => {
     const created = createContainedWorktree(root, "dirty1", "HEAD");
     expect(created.ok).toBe(true);

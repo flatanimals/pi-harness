@@ -183,6 +183,7 @@ pi-harness run prune</code></pre>
             <tr><td><code>budgetSnapshot</code></td><td>object, optional</td><td><code>resolved</code>, <code>used</code>, <code>remaining</code>, <code>exceeded</code>. Launcher fills <code>resolved</code> from the caps it stamped.</td></tr>
             <tr><td><code>commitSummary</code>, <code>diffSummary</code></td><td>string, optional</td><td><code>git log --oneline base..HEAD</code> and <code>git diff --stat base</code>.</td></tr>
             <tr><td><code>fingerprint</code></td><td>string</td><td>Worktree fingerprint used to reuse checks.</td></tr>
+            <tr><td><code>provenance</code></td><td>object</td><td>Launcher-computed: <code>harnessVersion</code>, <code>baseRef</code>, <code>baseCommit</code>, <code>configSource</code>, optional <code>configPath</code>, optional <code>configBlobSha</code>, optional <code>configDirty</code>, <code>effectiveConfigSha256</code>, optional <code>evalSuiteSha256</code>. Derived from frozen startup state.</td></tr>
           </tbody>
         </table>
       </div>
@@ -209,6 +210,15 @@ pi-harness run prune</code></pre>
   "commitSummary": "89cfb6d add math helper",
   "diffSummary": "src/math.js | 1 +\n 1 file changed, 1 insertion(+)",
   "fingerprint": "8a011f8a115be793dddccff3ad96828afbd3dea0",
+  "provenance": {
+    "harnessVersion": "0.4.4",
+    "baseRef": "HEAD",
+    "baseCommit": "89cfb6d0c3a14e7b2f9180d6a5c4e2b1a0987654",
+    "configSource": "trusted-repo",
+    "configPath": ".pi/harness.json",
+    "configBlobSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "effectiveConfigSha256": "2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3"
+  },
   "reason": "handoff ready"
 }</code></pre>
       </div>

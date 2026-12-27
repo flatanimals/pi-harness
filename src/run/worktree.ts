@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { assertGitRepo } from "../eval/worktree.js";
+import { spawnChildEnv, spawnPushEnv } from "./child-env.js";
 
 export const CONTAINED_BRANCH_PREFIX = "agent/";
 export const CONTAINED_WORKTREE_PREFIX = "pi-harness-run-";
@@ -36,7 +37,7 @@ export interface ContainedWorktreeHandle {
 }
 
 function git(cwd: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? "",
@@ -206,9 +207,17 @@ export function worktreeStatusSummary(
  */
 export function removeCleanContainedWorktree(
   repoRoot: string,
-  worktreePath: string
+  worktreePath: string,
+  ignorePrefixes: string[] = DEFAULT_DIRTY_IGNORE
 ): { ok: true } | { ok: false; error: string } {
   unlinkWorktreeNodeModulesSymlink(worktreePath);
+  // Run-log artifacts are ignored for dirty checks but still block `git worktree remove`.
+  if (!worktreeIsDirty(worktreePath, ignorePrefixes)) {
+    for (const prefix of ignorePrefixes) {
+      const abs = join(worktreePath, prefix);
+      if (existsSync(abs)) rmSync(abs, { recursive: true, force: true });
+    }
+  }
   const remove = git(repoRoot, ["worktree", "remove", worktreePath]);
   if (remove.status !== 0) {
     return {
@@ -294,9 +303,18 @@ export function pushContainedBranch(
   repoRoot: string,
   branch: string
 ): { ok: true } | { ok: false; error: string } {
-  const push = git(repoRoot, ["push", "-u", "origin", branch]);
-  if (push.status !== 0) {
-    return { ok: false, error: push.stderr.trim() || push.stdout.trim() || "git push failed" };
+  const push = spawnSync("git", ["push", "-u", "origin", branch], {
+    cwd: repoRoot,
+    encoding: "utf-8",
+    env: spawnPushEnv(),
+  });
+  const pushResult = {
+    status: push.status ?? 1,
+    stdout: push.stdout ?? "",
+    stderr: push.stderr ?? "",
+  };
+  if (pushResult.status !== 0) {
+    return { ok: false, error: pushResult.stderr.trim() || pushResult.stdout.trim() || "git push failed" };
   }
   return { ok: true };
 }

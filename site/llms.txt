@@ -31,11 +31,12 @@ Do not run bare `npx pi-harness` (unrelated npm package). Use GitHub source: `np
   - Exit: `0` all pass, `1` grading failure, `2` setup/config/unknown case/invalid concurrency or trials/worktree/capture failure.
 - `eval capture --run <id> [--id case-id] [--out path] [--runs-dir dir] [--force] [--json] [--config path]`
   - Missing run or existing file without `--force` exits `2`.
-- `run --prompt text | --prompt-file path [--base-ref ref] [--push-branch] [--max-cost usd] [--max-turns n] [--max-wall-clock dur]`
+- `run --prompt text | --prompt-file path [--base-ref ref] [--push-branch] [--max-cost usd] [--max-turns n] [--max-wall-clock dur] [--env-mode allowlist|inherit] [--allow-env name]`
   - Defaults: `--base-ref HEAD`; launcher budget `5` USD / `50` turns / `1800000` ms. CLI overrides `harness.json`. Wall-clock accepts ms or `30s`/`5m`/`1h`.
   - Creates linked worktree on `agent/<runId>`. Canonicalizes the worktree path. Symlinks a gitignored primary `node_modules` into the worktree when present. Clean exit removes worktree, keeps branch. Dirty exit leaves worktree. Push is opt-in and only after ready handoff.
   - Exit: `0` clean handoff, `10` containment or headless approval blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error. A dirty tree returns `13`, or `11` if a budget also tripped; `10`/`12`/`15` apply only on a clean tree.
   - Launcher writes `<runLog.dir>/<runId>.handoff.json` in the invoke directory (default `.pi/runs`). Session JSONL is written in the worktree; a clean exit removes that worktree.
+  - Handoff JSON includes launcher-computed `provenance` (`harnessVersion`, `baseRef`, `baseCommit`, `configSource`, optional `configPath`, optional `configBlobSha`, optional `configDirty`, `effectiveConfigSha256`, optional `evalSuiteSha256`). Child env defaults to allowlist scrubbing; host tokens such as `GITHUB_TOKEN` / `AWS_*` are not passed unless trusted `containment.env.allow` or `--allow-env` lists them. LLM provider keys go to the Pi session only. `HOME` is kept so Pi can read `~/.pi/`; env scrubbing does not isolate filesystem reads under `HOME`.
 - `run prune` — remove leftover contained worktrees; keep `agent/<runId>` refs. Exit `0`. Unknown args exit `14`.
 
 Unknown top-level command exits `1`.
@@ -44,11 +45,11 @@ Unknown top-level command exits `1`.
 
 `$schema`, `components`, `protectedPaths`, `planDir`, `approval`, `checks`, `runLog`, `secretScan`, `usage`, `refGuard`, `containment`, `budget`, `handoff`.
 
-Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `checks.maxRetries` `2`; `checks.defaultTimeout` `300000`; `checks.runOn` `settle`; `checks.strict` `false`; `runLog.dir` `.pi/runs`; `secretScan.scanner` `auto`; default `protectedPaths` `.env`, `.git/`, `node_modules/`, `.pi/harness.json`, `harness.json`, `.pi/runs/`; `containment.protectedRefs` `main`, `master`, `release/*`; `handoff.requireChecks` `true`; `handoff.requireEval` `false`; `handoff.pushBranch` `false`. Interactive budgets omitted = unlimited. `pi-harness run` always resolves cost/turns/wall-clock.
+Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `checks.maxRetries` `2`; `checks.defaultTimeout` `300000`; `checks.runOn` `settle`; `checks.strict` `false`; `runLog.dir` `.pi/runs`; `secretScan.scanner` `auto`; default `protectedPaths` `.env`, `.git/`, `node_modules/`, `.pi/harness.json`, `harness.json`, `.pi/runs/`; `containment.protectedRefs` `main`, `master`, `release/*`; `containment.env.mode` `allowlist`; `handoff.requireChecks` `true`; `handoff.requireEval` `false`; `handoff.pushBranch` `false`. Interactive budgets omitted = unlimited. `pi-harness run` always resolves cost/turns/wall-clock.
 
 ## Security and trust invariants
 
-- Untrusted projects: `harness.json` may add protections, not remove them. Reset/forced: `approval.mode` → `required` (`contained` and `off` ignored), `approval.exemptPaths` and `planDir` reset to defaults, `secretScan` defaults, check commands stripped, `refGuard.enabled: false` ignored, `containment.blockMerge`/`blockPublish` forced true, `containment.allowedCommands` reset to `[]`, `protectedRefs` unioned with defaults, `handoff.requireChecks: false` ignored, `handoff.pushBranch: true` ignored, `handoff.requireEval` forced false, `budget` reset to defaults, `runLog.dir` / `usage.otel` / `usage.prometheusTextfile` reset.
+- Untrusted projects: `harness.json` may add protections, not remove them. Reset/forced: `approval.mode` → `required` (`contained` and `off` ignored), `approval.exemptPaths` and `planDir` reset to defaults, `secretScan` defaults, check commands stripped, `refGuard.enabled: false` ignored, `containment.blockMerge`/`blockPublish` forced true, `containment.allowedCommands` reset to `[]`, `containment.env` reset to allowlist with empty `allow`, `protectedRefs` unioned with defaults, `handoff.requireChecks: false` ignored, `handoff.pushBranch: true` ignored, `handoff.requireEval` forced false, `budget` reset to defaults, `runLog.dir` / `usage.otel` / `usage.prometheusTextfile` reset.
 - Default protected paths always apply, including `.pi/harness.json`, `harness.json`, and `.pi/runs/`. Secret-scan stays on in untrusted projects and evals.
 - `pi-harness run` and `pi-harness scan` apply the untrusted-project trust policy. The launcher re-runs checks and does not treat worktree `.handoff.json` as proof that checks passed.
 - Session gates freeze the loaded config for the duration of a run. On-disk edits to `harness.json` do not change the active session.
@@ -62,7 +63,7 @@ Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `ch
 External / non-Pi callers should invoke `pi-harness` as a subprocess and branch on the exit code plus the launcher handoff file. Full guide: [agents.html](https://flatanimals.github.io/pi-harness/agents.html).
 
 - `run --prompt-file path [--base-ref ref] [--max-cost usd] [--max-turns n] [--max-wall-clock dur] [--push-branch]`. No `run --json`. Defaults: `--base-ref HEAD`; caps `5` / `50` / `1800000`.
-- Launcher writes `<runLog.dir>/<runId>.handoff.json` in the invoke directory (default `.pi/runs`). Status: `ready`, `blocked-at-handoff`, `budget-exceeded`, `dirty-worktree`, `approval-blocked`. Do not trust a worktree-local handoff file.
+- Launcher writes `<runLog.dir>/<runId>.handoff.json` in the invoke directory (default `.pi/runs`). Status: `ready`, `blocked-at-handoff`, `budget-exceeded`, `dirty-worktree`, `approval-blocked`. Read `provenance` for harness version, base commit, and effective config hash. Do not trust a worktree-local handoff file.
 - `run` exits: `0` ready, `10` containment or approval blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error. Dirty tree → `13`, or `11` if a budget also tripped.
 - `scan` exits: `0` clean, `1` findings or scan error. `eval` exits: `0` all pass, `1` grading failure, `2` setup/config error.
 - Untrusted repos reset `approval.mode` to `required`, so a headless contained run exits `10` until the project is trusted. `PI_HARNESS_CONTAINED=1` is metadata, not proof. Never set `PI_HARNESS_SKIP_SCAN`. Never auto-commit a dirty worktree.

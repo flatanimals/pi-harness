@@ -1,10 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { clearConfigCache } from "../config/loader.js";
+import { setActivePiChildEnv, setActiveRunChildEnv } from "../run/child-env.js";
 import { HARNESS_EVENTS } from "./events.js";
 import runLog from "./run-log.js";
+
+function git(cwd: string, ...args: string[]) {
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+}
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
@@ -58,6 +65,8 @@ describe("run-log extension", () => {
 
   afterEach(() => {
     clearConfigCache();
+    setActiveRunChildEnv(undefined);
+    setActivePiChildEnv(undefined);
     rmSync(repo, { recursive: true, force: true });
   });
 
@@ -128,14 +137,78 @@ describe("run-log extension", () => {
   });
 
   it("parses changed files from git status -z (including renames)", async () => {
-    const { emit, api } = setup(repo, " M src/a.ts\0R  new.ts\0old.ts\0?? x y.txt\0");
+    git(repo, "init");
+    git(repo, "config", "user.email", "runlog@example.com");
+    git(repo, "config", "user.name", "RunLog");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src", "a.ts"), "v1\n");
+    writeFileSync(join(repo, "old.ts"), "old\n");
+    git(repo, "add", "src/a.ts", "old.ts");
+    git(repo, "commit", "-m", "init");
+    writeFileSync(join(repo, "src", "a.ts"), "v2\n");
+    git(repo, "mv", "old.ts", "new.ts");
+    writeFileSync(join(repo, "x y.txt"), "space\n");
+
+    const { emit, api } = setup(repo);
     await emit("agent_start");
     await emit("agent_settled", { aborted: true });
 
-    expect(api.exec).toHaveBeenCalledWith("git", expect.arrayContaining(["-z"]), { cwd: repo });
+    expect(api.exec).not.toHaveBeenCalled();
     const end = readEntries(repo).find((e) => e.event === "end")!;
-    expect(end.data["changedFiles"]).toEqual(["src/a.ts", "new.ts", "x y.txt"]);
+    expect(end.data["changedFiles"]).toEqual(expect.arrayContaining(["src/a.ts", "new.ts", "x y.txt"]));
     expect(end.data["aborted"]).toBe(true);
+  });
+
+  it("does not inherit OPENAI_API_KEY when run-log git status runs in-session", async () => {
+    git(repo, "init");
+    git(repo, "config", "user.email", "runlog@example.com");
+    git(repo, "config", "user.name", "RunLog");
+    writeFileSync(join(repo, "tracked.txt"), "v1\n");
+    git(repo, "add", "tracked.txt");
+    git(repo, "commit", "-m", "init");
+
+    const stubDir = mkdtempSync(join(tmpdir(), "run-log-git-"));
+    const marker = join(stubDir, "saw-openai");
+    const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
+    writeFileSync(
+      join(stubDir, "git"),
+      `#!/bin/sh\nif [ -n "$OPENAI_API_KEY" ]; then printf leaked > "${marker}"; fi\nexec "${realGit}" "$@"\n`
+    );
+    chmodSync(join(stubDir, "git"), 0o755);
+
+    const originalPath = process.env.PATH;
+    const originalKey = process.env.OPENAI_API_KEY;
+    const originalContained = process.env.PI_HARNESS_CONTAINED;
+    const originalMode = process.env.PI_HARNESS_ENV_MODE;
+    const originalAllow = process.env.PI_HARNESS_ENV_ALLOW;
+    process.env.PATH = `${stubDir}:${originalPath ?? ""}`;
+    process.env.OPENAI_API_KEY = "sk-run-log";
+    process.env.PI_HARNESS_CONTAINED = "1";
+    process.env.PI_HARNESS_ENV_MODE = "allowlist";
+    process.env.PI_HARNESS_ENV_ALLOW = "[]";
+    setActiveRunChildEnv(undefined);
+    setActivePiChildEnv(undefined);
+    try {
+      const { emit } = setup(repo);
+      await emit("agent_start");
+      writeFileSync(join(repo, "tracked.txt"), "v2\n");
+      await emit("agent_settled", { aborted: false });
+      expect(existsSync(marker)).toBe(false);
+      const end = readEntries(repo).find((e) => e.event === "end")!;
+      expect(end.data["changedFiles"]).toEqual(expect.arrayContaining(["tracked.txt"]));
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      if (originalKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = originalKey;
+      if (originalContained === undefined) delete process.env.PI_HARNESS_CONTAINED;
+      else process.env.PI_HARNESS_CONTAINED = originalContained;
+      if (originalMode === undefined) delete process.env.PI_HARNESS_ENV_MODE;
+      else process.env.PI_HARNESS_ENV_MODE = originalMode;
+      if (originalAllow === undefined) delete process.env.PI_HARNESS_ENV_ALLOW;
+      else process.env.PI_HARNESS_ENV_ALLOW = originalAllow;
+      rmSync(stubDir, { recursive: true, force: true });
+    }
   });
 
   it("starts each run with fresh state", async () => {

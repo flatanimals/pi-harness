@@ -101,12 +101,31 @@ describe("config loader", () => {
         expect(result.config.refGuard.enabled).toBe(true);
         expect(result.config.containment.protectedRefs).toEqual(["main", "master", "release/*"]);
         expect(result.config.containment.allowedCommands).toEqual([]);
+        expect(result.config.containment.env).toEqual({ mode: "allowlist", allow: [] });
         expect(result.config.handoff.pushBranch).toBe(false);
         expect(result.config.handoff.requireChecks).toBe(true);
         expect(result.config.handoff.requireEval).toBe(false);
         expect(result.config.handoff.evalCaseIds).toEqual([]);
         expect(result.config.handoff.evalTags).toEqual([]);
         expect(result.config.budget).toEqual({});
+      }
+    });
+
+    it("loads containment.env allowlist settings", () => {
+      mkdirSync(join(testDir, ".pi"));
+      writeFileSync(
+        join(testDir, ".pi", "harness.json"),
+        JSON.stringify({
+          containment: { env: { mode: "allowlist", allow: ["DATABASE_URL"] } },
+        })
+      );
+      const result = loadConfig(testDir);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.config.containment.env).toEqual({
+          mode: "allowlist",
+          allow: ["DATABASE_URL"],
+        });
       }
     });
 

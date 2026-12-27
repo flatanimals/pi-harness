@@ -135,6 +135,10 @@ export function applySecureHarnessOverrides(
     allowedCommands: merged.containment?.allowedCommands ?? [],
     blockMerge: true,
     blockPublish: true,
+    env: {
+      mode: "allowlist",
+      allow: [],
+    },
   };
 
   merged.handoff = {

@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ValidationError } from "../config/validator.js";
+import { isPathInsideRoot } from "../utils/path-matcher.js";
 import { validateEvalCase, validateSuiteConfig } from "./validator.js";
 import type { EvalCase, EvalSuiteConfig, EvalSuiteConfigResolved } from "./types.js";
 
@@ -251,7 +252,21 @@ export function loadEvalSuite(configPath: string): LoadEvalSuiteResult {
 
   const suite = applySuiteDefaults(parsed as EvalSuiteConfig, absConfig);
   const casesAbs = resolve(suite.projectRoot, suite.casesDir);
+  if (!isPathInsideRoot(casesAbs, suite.projectRoot)) {
+    return {
+      success: false,
+      error: `Eval casesDir must stay inside the project root (got ${suite.casesDir})`,
+    };
+  }
   const files = listCaseFiles(casesAbs);
+  for (const file of files) {
+    if (!isPathInsideRoot(file, suite.projectRoot)) {
+      return {
+        success: false,
+        error: `Eval case file must stay inside the project root (got ${file})`,
+      };
+    }
+  }
 
   if (files.length === 0) {
     return {

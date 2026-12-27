@@ -35,6 +35,7 @@ const makeConfig = (components: Component[]): HarnessConfigWithDefaults => ({
     allowedCommands: [],
     blockMerge: true,
     blockPublish: true,
+    env: { mode: "allowlist", allow: [] },
   },
   budget: {},
   handoff: { requireChecks: true, requireEval: false, evalCaseIds: [], evalTags: [], pushBranch: false },

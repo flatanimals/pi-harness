@@ -21,6 +21,7 @@ import { analyzeBashCommand } from "../utils/bash-analyzer.js";
 import { canonicalPath, isPathInsideRoot } from "../utils/path-matcher.js";
 import { splitCommands } from "../utils/shell.js";
 import { CONTAINED_BRANCH_PREFIX } from "./worktree.js";
+import { spawnChildEnv } from "./child-env.js";
 import type { SessionBudget } from "./budget.js";
 
 export const CONTAINMENT_REQUIREMENTS = [
@@ -56,7 +57,7 @@ export interface ContainedBashDecision {
 }
 
 function git(cwd: string, args: string[]): { status: number; stdout: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+  const r = spawnSync("git", args, { cwd, encoding: "utf-8", env: spawnChildEnv() });
   return { status: r.status ?? 1, stdout: (r.stdout ?? "").trim() };
 }
 

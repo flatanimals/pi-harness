@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Launcher-computed `provenance` on every `.handoff.json` report: `harnessVersion`, `baseRef`, `baseCommit`, `configSource`, optional `configPath`, optional `configBlobSha`, optional `configDirty`, `effectiveConfigSha256`, and optional `evalSuiteSha256` when handoff evals run. Values come from frozen startup state, not from agent-writable worktree files. `formatHandoffReport` prints a short provenance summary.
+- Fail-closed child-process environment scrubbing for `pi-harness run`. Default `containment.env.mode` is `allowlist`. Host credentials such as `AWS_*`, `GITHUB_TOKEN`, `GH_TOKEN`, `NPM_TOKEN`, and `GIT_*` auth tokens are not passed unless a trusted config or `--allow-env` lists them. LLM provider API keys are passed to the Pi session only. `--env-mode inherit` restores host inheritance. Untrusted `harness.json` cannot switch to `inherit` or widen `allow`. `HOME` remains available for `~/.pi/`; env scrubbing does not isolate filesystem reads under `HOME`.
+
 ## [0.4.4] - 2026-12-26
 
 ### Added

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import type { ScanOptions, Scanner, SecretFinding } from "./types.js";
 import { fingerprintFinding } from "./redact.js";
 import { matchGlob } from "../utils/component-matcher.js";
+import { spawnChildEnv } from "../run/child-env.js";
 
 interface GitleaksFinding {
   RuleID?: string;
@@ -18,7 +19,11 @@ interface GitleaksFinding {
 
 export function detectGitleaks(): boolean {
   try {
-    const result = spawnSync("gitleaks", ["version"], { encoding: "utf-8", timeout: 5000 });
+    const result = spawnSync("gitleaks", ["version"], {
+      encoding: "utf-8",
+      timeout: 5000,
+      env: spawnChildEnv(),
+    });
     return result.error === undefined && (result.status === 0 || result.status === 1);
   } catch {
     return false;
@@ -103,7 +108,7 @@ export class GitleaksScanner implements Scanner {
       const result = spawnSync(
         "gitleaks",
         ["dir", dir, "-f", "json", "-r", reportPath, "--no-banner"],
-        { encoding: "utf-8", timeout: 60_000, maxBuffer: 10 * 1024 * 1024 }
+        { encoding: "utf-8", timeout: 60_000, maxBuffer: 10 * 1024 * 1024, env: spawnChildEnv() }
       );
       // gitleaks exits 0 (clean) or 1 (leaks found). Anything else means the
       // scan did not run, which must not be read as "no secrets".
@@ -135,6 +140,7 @@ export class GitleaksScanner implements Scanner {
           input: diff,
           timeout: 60_000,
           maxBuffer: 10 * 1024 * 1024,
+          env: spawnChildEnv(),
         }
       );
 
