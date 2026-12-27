@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-27
+
 ### Added
 
-- Immutable launcher-owned reference tests for `pi-harness run`. Configure `handoff.referenceTests` or CLI `--reference-suite` / `--reference-dir` / `--reference-command`. `--reference-timeout` sets the default timeout for suite commands that omit `timeout`. The suite and overlay bytes are frozen at startup, hashed as `provenance.referenceSuiteSha256` (including each command's resolved timeout), and executed after the agent exits in an ephemeral detached worktree. Failing reference tests block handoff. Untrusted `harness.json` cannot set or override `handoff.referenceTests`. In-session handoff cannot mark `ready` or authorize `git push` while reference tests are configured.
-- Launcher-computed `provenance` on every `.handoff.json` report: `harnessVersion`, `baseRef`, `baseCommit`, `configSource`, optional `configPath`, optional `configBlobSha`, optional `configDirty`, `effectiveConfigSha256`, optional `evalSuiteSha256` when handoff evals run, and optional `referenceSuiteSha256` when reference tests are configured. Values come from frozen startup state, not from agent-writable worktree files. `formatHandoffReport` prints a short provenance summary.
-- Fail-closed child-process environment scrubbing for `pi-harness run`. Default `containment.env.mode` is `allowlist`. Host credentials such as `AWS_*`, `GITHUB_TOKEN`, `GH_TOKEN`, `NPM_TOKEN`, and `GIT_*` auth tokens are not passed unless a trusted config or `--allow-env` lists them. LLM provider API keys are passed to the Pi session only. `--env-mode inherit` restores host inheritance. Untrusted `harness.json` cannot switch to `inherit` or widen `allow`. `HOME` remains available for `~/.pi/`; env scrubbing does not isolate filesystem reads under `HOME`.
+- Launcher-computed `provenance` on every `.handoff.json` report: `harnessVersion`, `baseRef`, peeled `baseCommit`, `configSource` (`defaults`, `trusted-repo`, or `untrusted-sanitized`), optional `configPath`, optional `configBlobSha`, optional `configDirty`, `effectiveConfigSha256`, optional `evalSuiteSha256` when handoff evals run, and optional `referenceSuiteSha256` when reference tests are configured. Values come from frozen startup state, not from agent-writable worktree files. `pi-harness run` loads governing `harness.json` from the `baseCommit` tree, so a dirty or untracked working-tree config does not govern the run. `formatHandoffReport` prints a short provenance summary.
+- Fail-closed child-process environment scrubbing for `pi-harness run`. Default `containment.env.mode` is `allowlist`. Host credentials such as `AWS_*`, `GITHUB_TOKEN`, `GH_TOKEN`, `NPM_TOKEN`, and `GIT_*` auth tokens are not passed unless a trusted config or `--allow-env` lists them. LLM provider API keys are passed to the Pi session only. `SSH_AUTH_SOCK` is copied only onto the launcher `--push-branch` `git push`. Proxy URLs that embed userinfo are dropped unless that proxy variable is explicitly allowed. Env names `__proto__`, `constructor`, and `prototype` are rejected. `--env-mode inherit` restores host inheritance. Untrusted `harness.json` cannot switch to `inherit` or widen `allow`. `HOME` remains available so Pi can read `~/.pi/`; env scrubbing does not isolate filesystem reads under `HOME`. OS-level sandboxing remains the next isolation layer.
+- Immutable launcher-owned reference tests for `pi-harness run`. Configure `handoff.referenceTests` or CLI `--reference-suite` / `--reference-dir` / `--reference-command`. `--reference-timeout` sets the default timeout for suite commands that omit `timeout`. The suite and overlay bytes are frozen at startup, hashed as `provenance.referenceSuiteSha256` (including each command's resolved timeout), and executed after the agent exits in an ephemeral detached worktree at the agent's finished commit. Overlay staging rejects symlink sources and destinations that escape the verification tree. Timed-out commands are killed with process-group `SIGKILL`. Verification children use the scrubbed env without provider keys. Failing reference tests block handoff. Untrusted `harness.json` cannot set or override `handoff.referenceTests`. In-session handoff cannot mark `ready` or authorize `git push` while reference tests are configured.
+
+### Fixed
+
+- Eval suite loading fails closed when `casesDir` or a case file resolves outside the project root, including through a symlink. `evalSuiteSha256` covers `.pi/evals.json` and every loaded case file.
 
 ## [0.4.4] - 2026-12-26
 
@@ -277,7 +283,8 @@ install from GitHub source. The CLI command is `pi-harness`.
 - The untrusted-project secret-scan test used a low-entropy fake key that gitleaks ignores, so it
   failed on any machine with gitleaks installed.
 
-[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/flatanimals/pi-harness/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/flatanimals/pi-harness/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/flatanimals/pi-harness/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/flatanimals/pi-harness/compare/v0.4.1...v0.4.2

@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'sha256-hwDvxyyNkT1w3XRBe/MWU4YzRw2/jxVdxRIV4yn2kys='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Caller-agent guide · pi-harness</title>
-<meta name="description" content="How external coding agents and orchestrators invoke pi-harness as a subprocess: CLI contract, handoff JSON, exit codes, and recovery.">
+<meta name="description" content="How external coding agents and orchestrators invoke pi-harness as a subprocess: CLI contract, immutable reference tests, handoff provenance, exit codes, and recovery.">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
@@ -33,7 +33,7 @@
 <main id="main" tabindex="-1">
   <section class="doc-hero" aria-labelledby="title">
     <div class="wrap">
-      <span class="eyebrow">v0.4.4</span>
+      <span class="eyebrow">v0.4.5</span>
       <h1 id="title">Caller-agent guide</h1>
       <p class="lede">For external and non-Pi coding agents and orchestrators — Claude Code, Cursor, Codex, CI bots, and custom wrappers — that invoke <code>pi-harness</code> as a subprocess. Treat exit codes and the launcher handoff file as the contract.</p>
     </div>
@@ -45,6 +45,7 @@
       <ul>
         <li><a href="#loop">Orchestration loop</a></li>
         <li><a href="#cli">CLI contract</a></li>
+        <li><a href="#reference">Reference tests</a></li>
         <li><a href="#handoff">Handoff artifact</a></li>
         <li><a href="#exits">Exit-code handling</a></li>
         <li><a href="#boundaries">Boundaries</a></li>
@@ -119,6 +120,8 @@ pi-harness scan --staged
 pi-harness eval --json
 pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns 50 --max-wall-clock 30m
 pi-harness run --prompt-file prompt.txt --push-branch
+pi-harness run --prompt-file prompt.txt --reference-suite /opt/orchestrator/reference/suite.json
+pi-harness run --prompt-file prompt.txt --reference-dir /opt/orchestrator/reference --reference-command "npm test" --reference-timeout 120000
 pi-harness run prune</code></pre>
       </div>
       <div class="table-wrap">
@@ -145,8 +148,8 @@ pi-harness run prune</code></pre>
             </tr>
             <tr>
               <td><code>run</code></td>
-              <td><code>--prompt-file</code>, <code>--base-ref</code>, <code>--max-cost</code>, <code>--max-turns</code>, <code>--max-wall-clock</code>, <code>--push-branch</code></td>
-              <td><code>--base-ref</code> default <code>HEAD</code>. Launcher caps default <code>5</code> / <code>50</code> / <code>1800000</code>. CLI overrides <code>harness.json</code>. Push stays off unless opted in and status is <code>ready</code>.</td>
+              <td><code>--prompt-file</code>, <code>--base-ref</code>, <code>--max-cost</code>, <code>--max-turns</code>, <code>--max-wall-clock</code>, <code>--push-branch</code>, <code>--env-mode</code>, <code>--allow-env</code>, <code>--reference-suite</code>, <code>--reference-dir</code>, <code>--reference-command</code>, <code>--reference-timeout</code></td>
+              <td><code>--base-ref</code> default <code>HEAD</code>, peeled to a commit. Launcher caps default <code>5</code> / <code>50</code> / <code>1800000</code>. CLI overrides <code>harness.json</code>. Push stays off unless opted in and status is <code>ready</code>. Default child env is <code>containment.env.mode: "allowlist"</code>.</td>
             </tr>
             <tr>
               <td><code>run prune</code></td>
@@ -156,10 +159,34 @@ pi-harness run prune</code></pre>
           </tbody>
         </table>
       </div>
-      <p>Budget resolution for <code>run</code>: CLI flag, then trusted <code>harness.json</code> <code>budget.*</code>, then launcher defaults. Wall-clock accepts integer milliseconds or <code>30s</code> / <code>5m</code> / <code>1h</code>. Full flag lists: <a href="cli.html">CLI reference</a>.</p>
+      <p>Budget resolution for <code>run</code>: CLI flag, then trusted <code>harness.json</code> <code>budget.*</code>, then launcher defaults. Wall-clock accepts integer milliseconds or <code>30s</code> / <code>5m</code> / <code>1h</code>. Governing <code>harness.json</code> is loaded from the peeled <code>baseCommit</code> tree. Full flag lists: <a href="cli.html">CLI reference</a>.</p>
+
+      <h2 id="reference">Immutable reference tests</h2>
+      <p>Caller agents can verify a worker’s finished commit against tests the worker never saw or edited. Keep the suite outside the worker worktree, or in trusted <code>handoff.referenceTests</code> at <code>baseCommit</code>. The launcher freezes suite bytes and overlay files at startup, hashes them as <code>provenance.referenceSuiteSha256</code> (including each command’s resolved timeout), and runs them after the agent exits in an ephemeral detached worktree at the agent’s finished commit. The <code>agent/&lt;runId&gt;</code> branch is never given those overlay files.</p>
+      <p>Shipped CLI flags, matching <code>pi-harness run --help</code>:</p>
+      <ul>
+        <li><code>--reference-suite &lt;path&gt;</code>: JSON manifest with optional <code>dir</code> and/or <code>files</code>, plus required <code>commands</code>. Relative <code>dir</code> and <code>files</code> sources resolve from the suite file’s directory. Overrides trusted <code>handoff.referenceTests</code>. Cannot be combined with <code>--reference-dir</code> or <code>--reference-command</code>.</li>
+        <li><code>--reference-dir &lt;path&gt;</code>: overlay directory. Relative paths resolve from the invoke directory. Requires at least one <code>--reference-command</code>.</li>
+        <li><code>--reference-command &lt;cmd&gt;</code>: repeatable command run via <code>sh -c</code> in the verification tree.</li>
+        <li><code>--reference-timeout &lt;ms&gt;</code>: default timeout for commands that omit <code>timeout</code>. Requires <code>--reference-command</code> or <code>--reference-suite</code>. Otherwise the default is <code>checks.defaultTimeout</code> (<code>300000</code>).</li>
+      </ul>
+      <p>Trusted config can set the same suite as <code>handoff.referenceTests</code> (<code>dir</code>, <code>files</code>, <code>commands</code>). Relative config paths resolve from the invoke directory. <code>files</code> maps each verification-tree destination to a source file path. Untrusted <code>harness.json</code> cannot set or override that object. Overlay sources that are symlinks, destinations that escape the verification tree, and paths that target <code>.git</code> fail closed. Timed-out commands receive process-group <code>SIGKILL</code>, which kills children that stayed in the same process group. Verification children use the scrubbed env without provider API keys.</p>
+      <p>When reference tests are configured, in-session <code>handoff-gate</code> cannot mark <code>ready</code> or authorize <code>git push</code>. The launcher artifact is authoritative: read <code>referenceTestsRan</code>, <code>referenceTestsFailed</code>, and <code>provenance.referenceSuiteSha256</code>. Failing reference tests produce status <code>blocked-at-handoff</code> and exit <code>12</code> on a clean tree.</p>
+      <div class="code" data-label="reference suite manifest">
+        <div class="code-bar"><span class="code-label">reference suite manifest</span></div>
+<pre tabindex="0"><code>{
+  "dir": "overlay",
+  "files": {
+    "test/reference/hidden.test.js": "hidden.test.js"
+  },
+  "commands": [
+    { "command": "npm test", "timeout": 120000 }
+  ]
+}</code></pre>
+      </div>
 
       <h2 id="handoff">Handoff artifact contract</h2>
-      <p>After the session, the launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> in the directory where the caller invoked <code>pi-harness run</code>. The in-session <code>handoff-gate</code> may also write a worktree-local copy for inspection. The launcher re-runs checks itself and does not treat a worktree handoff JSON as proof that checks passed, because that file is agent-writable.</p>
+      <p>After the session, the launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> in the directory where the caller invoked <code>pi-harness run</code>. The in-session <code>handoff-gate</code> may also write a worktree-local copy for inspection. The launcher re-runs checks itself and does not treat a worktree handoff JSON as proof that checks passed, because that file is agent-writable. Parse the caller-cwd file as the machine-readable orchestration contract.</p>
       <p>Required fields from <code>src/run/handoff.ts</code>:</p>
       <div class="table-wrap">
         <table class="ref-table">
@@ -179,12 +206,32 @@ pi-harness run prune</code></pre>
             <tr><td><code>checksRan</code>, <code>checksFailed</code></td><td>object[]</td><td>Each record: <code>component</code> string, <code>checkType</code> <code>test</code>|<code>lint</code>|<code>typecheck</code>|<code>eval</code>, <code>success</code> boolean.</td></tr>
             <tr><td><code>checksReused</code></td><td>boolean</td><td><code>true</code> only when in-process checks-gate results still match the fingerprint.</td></tr>
             <tr><td><code>evalsRan</code>, <code>evalsFailed</code></td><td>object[]</td><td>Each record: <code>id</code> string, <code>passed</code> boolean, optional <code>error</code>. Filled when <code>handoff.requireEval</code> is true.</td></tr>
-            <tr><td><code>referenceTestsRan</code>, <code>referenceTestsFailed</code></td><td>object[]</td><td>Each record: <code>command</code> string, <code>success</code> boolean, optional <code>error</code>. Filled when launcher reference tests ran.</td></tr>
+            <tr><td><code>referenceTestsRan</code>, <code>referenceTestsFailed</code></td><td>object[]</td><td>Always present. Each record: <code>command</code> string, <code>success</code> boolean, optional <code>error</code>. Non-empty when a suite is configured and the launcher was not halted by budget or approval. Empty arrays otherwise, including when <code>provenance.referenceSuiteSha256</code> is present but verification was skipped. Launcher results are authoritative.</td></tr>
             <tr><td><code>budgetRemaining</code></td><td>object</td><td>Optional <code>cost</code>, <code>turns</code>, <code>wallClock</code> numbers.</td></tr>
             <tr><td><code>budgetSnapshot</code></td><td>object, optional</td><td><code>resolved</code>, <code>used</code>, <code>remaining</code>, <code>exceeded</code>. Launcher fills <code>resolved</code> from the caps it stamped.</td></tr>
             <tr><td><code>commitSummary</code>, <code>diffSummary</code></td><td>string, optional</td><td><code>git log --oneline base..HEAD</code> and <code>git diff --stat base</code>.</td></tr>
             <tr><td><code>fingerprint</code></td><td>string</td><td>Worktree fingerprint used to reuse checks.</td></tr>
-            <tr><td><code>provenance</code></td><td>object</td><td>Launcher-computed: <code>harnessVersion</code>, <code>baseRef</code>, <code>baseCommit</code>, <code>configSource</code>, optional <code>configPath</code>, optional <code>configBlobSha</code>, optional <code>configDirty</code>, <code>effectiveConfigSha256</code>, optional <code>evalSuiteSha256</code>, optional <code>referenceSuiteSha256</code>. Derived from frozen startup state.</td></tr>
+            <tr><td><code>provenance</code></td><td>object</td><td>Launcher-computed startup record. Always present on launcher reports. Derived from frozen startup state, never from agent-writable worktree files.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>provenance</code> fields from <code>src/run/provenance.ts</code></caption>
+          <thead>
+            <tr><th scope="col">Field</th><th scope="col">Type</th><th scope="col">Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>harnessVersion</code></td><td>string</td><td>Package version of the launcher that wrote the report.</td></tr>
+            <tr><td><code>baseRef</code></td><td>string</td><td>Caller <code>--base-ref</code> (default <code>HEAD</code>).</td></tr>
+            <tr><td><code>baseCommit</code></td><td>string</td><td>Peeled commit SHA of <code>baseRef</code> (<code>&lt;ref&gt;^{commit}</code>).</td></tr>
+            <tr><td><code>configSource</code></td><td>string</td><td><code>defaults</code>, <code>trusted-repo</code>, or <code>untrusted-sanitized</code>.</td></tr>
+            <tr><td><code>configPath</code></td><td>string, optional</td><td>Repo-relative config path. From the <code>baseCommit</code> tree when that file is committed.</td></tr>
+            <tr><td><code>configBlobSha</code></td><td>string, optional</td><td>Git blob SHA of the committed config at <code>baseCommit</code>. Omitted when config is untracked or absent.</td></tr>
+            <tr><td><code>configDirty</code></td><td>boolean, optional</td><td>Present and <code>true</code> when working-tree config bytes differ from <code>baseCommit</code>, or when only an untracked working-tree config exists. Governing config still comes from <code>baseCommit</code>.</td></tr>
+            <tr><td><code>effectiveConfigSha256</code></td><td>string</td><td>SHA-256 of the canonical JSON of the trust-sanitized effective config, including resolved budgets, env policy, and frozen <code>handoff.referenceTests</code> when configured.</td></tr>
+            <tr><td><code>evalSuiteSha256</code></td><td>string, optional</td><td>Present when handoff evals ran. Covers <code>.pi/evals.json</code> and every loaded case file.</td></tr>
+            <tr><td><code>referenceSuiteSha256</code></td><td>string, optional</td><td>Present when reference tests are configured. Covers frozen overlay bytes and each command’s resolved timeout.</td></tr>
           </tbody>
         </table>
       </div>
@@ -201,6 +248,8 @@ pi-harness run prune</code></pre>
   "checksReused": false,
   "evalsRan": [],
   "evalsFailed": [],
+  "referenceTestsRan": [],
+  "referenceTestsFailed": [],
   "budgetRemaining": { "cost": 4.72, "turns": 47, "wallClock": 1684500 },
   "budgetSnapshot": {
     "resolved": { "maxCostUsd": 5, "maxTurns": 50, "maxWallClockMs": 1800000 },
@@ -212,7 +261,7 @@ pi-harness run prune</code></pre>
   "diffSummary": "src/math.js | 1 +\n 1 file changed, 1 insertion(+)",
   "fingerprint": "8a011f8a115be793dddccff3ad96828afbd3dea0",
   "provenance": {
-    "harnessVersion": "0.4.4",
+    "harnessVersion": "0.4.5",
     "baseRef": "HEAD",
     "baseCommit": "89cfb6d0c3a14e7b2f9180d6a5c4e2b1a0987654",
     "configSource": "trusted-repo",
@@ -223,7 +272,29 @@ pi-harness run prune</code></pre>
   "reason": "handoff ready"
 }</code></pre>
       </div>
-      <p>This example was produced by <code>evaluateHandoff</code> against a clean committed change with no configured component checks. A clean exit removes the worktree, so <code>worktreePath</code> is historical. Read the caller-cwd artifact, then inspect <code>git log</code> / <code>git diff</code> on <code>agent/&lt;runId&gt;</code>.</p>
+      <p>Illustrative launcher report for a clean committed change with no configured component checks and no reference suite. Field names match <code>HandoffReport</code> in <code>src/run/handoff.ts</code>. A clean exit removes the worktree, so <code>worktreePath</code> is historical. Read the caller-cwd artifact, then inspect <code>git log</code> / <code>git diff</code> on <code>agent/&lt;runId&gt;</code>.</p>
+      <p>When a reference suite ran and passed, the launcher report includes those result arrays and <code>provenance.referenceSuiteSha256</code>. The snippet below shows those fields; a full report still includes the other <code>HandoffReport</code> keys:</p>
+      <div class="code" data-label="reference test result fields">
+        <div class="code-bar"><span class="code-label">reference test result fields</span></div>
+<pre tabindex="0"><code>{
+  "status": "ready",
+  "passed": true,
+  "referenceTestsRan": [
+    { "command": "npm test", "success": true }
+  ],
+  "referenceTestsFailed": [],
+  "provenance": {
+    "harnessVersion": "0.4.5",
+    "baseRef": "HEAD",
+    "baseCommit": "89cfb6d0c3a14e7b2f9180d6a5c4e2b1a0987654",
+    "configSource": "trusted-repo",
+    "configPath": ".pi/harness.json",
+    "configBlobSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "effectiveConfigSha256": "2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3",
+    "referenceSuiteSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  }
+}</code></pre>
+      </div>
 
       <h2 id="exits">Deterministic exit-code handling</h2>
       <div class="table-wrap">
@@ -255,7 +326,7 @@ pi-harness run prune</code></pre>
               <td><code>12</code></td>
               <td><code>run</code></td>
               <td>Clean tree removed.</td>
-              <td>Read <code>checksFailed</code> / <code>evalsFailed</code> in the handoff file, fix the cause, and retry. Do not treat a previous worktree JSON as proof.</td>
+              <td>Read <code>checksFailed</code>, <code>evalsFailed</code>, and <code>referenceTestsFailed</code> in the launcher handoff file, fix the cause, and retry. Do not treat a previous worktree JSON as proof.</td>
             </tr>
             <tr>
               <td><code>13</code></td>
@@ -267,7 +338,7 @@ pi-harness run prune</code></pre>
               <td><code>14</code></td>
               <td><code>run</code></td>
               <td>Usually never created. A push failure may still remove a clean tree.</td>
-              <td>Fix the setup error: git repo, <code>pi</code> on PATH, prompt flags, valid <code>harness.json</code>, valid <code>--base-ref</code>, or push credentials. Then retry.</td>
+              <td>Fix the setup error: git repo, <code>pi</code> on PATH, prompt flags, valid <code>harness.json</code>, valid <code>--base-ref</code>, invalid reference-test flags or suite files, or push credentials. Then retry.</td>
             </tr>
             <tr>
               <td><code>15</code></td>
@@ -323,6 +394,9 @@ pi-harness run prune</code></pre>
         <li><strong>Never set <code>PI_HARNESS_SKIP_SCAN</code>.</strong> That variable is a human escape hatch for the pre-commit hook. Agents are blocked from setting it on git commands.</li>
         <li><strong>Never auto-commit a dirty worktree.</strong> Exit <code>13</code> leaves uncommitted files on disk. The launcher does not commit them. Inspect, then <code>pi-harness run prune</code> after the files are handled.</li>
         <li><strong>Do not trust worktree-local handoff JSON.</strong> Read <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> from the caller cwd. The launcher re-runs checks and ignores agent-writable worktree copies as proof.</li>
+        <li><strong>Reference tests are launcher-owned.</strong> Pass <code>--reference-suite</code> or <code>--reference-command</code> (with optional <code>--reference-dir</code> and <code>--reference-timeout</code>), or set trusted <code>handoff.referenceTests</code>. When a suite is configured, in-session <code>handoff-gate</code> cannot mark <code>ready</code> or authorize <code>git push</code> until the launcher runs the frozen suite against the worker’s finished commit.</li>
+        <li><strong>Child env is fail-closed by default.</strong> <code>containment.env.mode</code> defaults to <code>"allowlist"</code>. Provider API keys are scoped to the Pi session only. Checks, evals, git children, secret-scan helpers, and reference tests do not receive those keys unless a trusted operator lists them. <code>HOME</code> stays in the allowlist so Pi can read <code>~/.pi/</code>; env scrubbing does not isolate filesystem reads under <code>HOME</code>. OS-level sandboxing remains the next isolation layer.</li>
+        <li><strong>Read <code>provenance</code> before accepting a branch.</strong> Confirm <code>harnessVersion</code>, peeled <code>baseCommit</code>, <code>configSource</code>, <code>effectiveConfigSha256</code>, and, when used, <code>evalSuiteSha256</code> / <code>referenceSuiteSha256</code>. Treat <code>configDirty: true</code> as a signal that the primary working tree did not match the governing commit.</li>
       </ul>
 
       <h2 id="prompt">Drop-in caller prompt snippet</h2>
@@ -336,17 +410,25 @@ When this repository should be changed by Pi under harness gates:
 1. Confirm the project is trusted and `.pi/harness.json` sets `"approval": { "mode": "contained" }`.
 2. Write the task to a prompt file. Invoke:
    `pi-harness run --prompt-file prompt.txt --base-ref HEAD --max-cost 5 --max-turns 50 --max-wall-clock 30m`
+   To verify the finished commit against tests the worker never saw, add
+   `--reference-suite /path/to/suite.json` or `--reference-command "npm test"`
+   (optional `--reference-dir` and `--reference-timeout`).
 3. Read the process exit code and `.pi/runs/&lt;runId&gt;.handoff.json` from the invoke directory.
-   The launcher prints `pi-harness run &lt;runId&gt;`.
+   The launcher prints `pi-harness run &lt;runId&gt;`. Parse `provenance`
+   (`harnessVersion`, `baseRef`, `baseCommit`, `configSource`, `configPath`,
+   `configBlobSha`, `configDirty`, `effectiveConfigSha256`, `evalSuiteSha256`,
+   `referenceSuiteSha256`) and `referenceTestsRan` / `referenceTestsFailed`.
 4. Exit 0: inspect `git log` / `git diff` on `agent/&lt;runId&gt;`, then open a PR or merge.
 5. Exit 10: stop and fix trust / contained mode. Do not forge `PI_HARNESS_CONTAINED=1`.
 6. Exit 11: raise the matching cap and retry. If a dirty worktree remains, inspect it, then `pi-harness run prune`.
-7. Exit 12: fix the failed checks or evals named in the handoff file, then retry.
+7. Exit 12: fix the failed checks, evals, or reference tests named in the handoff file, then retry.
 8. Exit 13: inspect the leftover worktree. Never auto-commit it. After handling files, `pi-harness run prune`.
-9. Exit 14: fix setup (git repo, `pi` on PATH, flags, config, base ref, push).
+9. Exit 14: fix setup (git repo, `pi` on PATH, flags, config, base ref, reference suite, push).
 10. Exit 15: read runner stderr, fix, retry. Escalate to a human if the same code repeats.
 11. Never set `PI_HARNESS_SKIP_SCAN`. Never treat a worktree-local `.handoff.json` as proof that checks passed.
-12. Use `pi-harness scan --staged` before a human commit, and `pi-harness eval --json` for harness regressions.</code></pre>
+    When reference tests are configured, in-session handoff cannot mark ready or authorize git push.
+12. Use `pi-harness scan --staged` before a human commit, and `pi-harness eval --json` for harness regressions.
+    Child processes default to `containment.env.mode: "allowlist"`; provider API keys stay in the Pi session.</code></pre>
       </div>
       <p class="note">Architecture diagrams: <a href="index.html#pipeline">gate pipeline</a>, <a href="config.html#trust">trust policy</a>, <a href="operations.html#worktrees">contained-run lifecycle</a>. Compact index: <a href="llms.txt">llms.txt</a>.</p>
       <p id="copy-status" class="visually-hidden" aria-live="polite"></p>

@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'sha256-hwDvxyyNkT1w3XRBe/MWU4YzRw2/jxVdxRIV4yn2kys='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>CLI reference · pi-harness</title>
-<meta name="description" content="Complete pi-harness CLI reference for init, scan, eval, eval capture, run, and run prune. Flags, defaults, environment variables, and exit codes for v0.4.4.">
+<meta name="description" content="Complete pi-harness CLI reference for init, scan, eval, eval capture, run, and run prune. Flags, defaults, environment variables, and exit codes for v0.4.5.">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
@@ -33,7 +33,7 @@
 <main id="main" tabindex="-1">
   <section class="doc-hero" aria-labelledby="title">
     <div class="wrap">
-      <span class="eyebrow">v0.4.4</span>
+      <span class="eyebrow">v0.4.5</span>
       <h1 id="title">CLI reference</h1>
       <p class="lede">Every subcommand in <code>src/cli/</code>: <code>init</code>, <code>scan</code>, <code>eval</code>, <code>eval capture</code>, <code>run</code>, and <code>run prune</code>. Defaults and exit codes match the TypeScript sources.</p>
     </div>
@@ -251,7 +251,9 @@ pi-harness eval capture --run &lt;runId&gt; --id my-case --out evals/cases/my-ca
         <div class="code-bar"><span class="code-label">run usage</span></div>
 <pre tabindex="0"><code>pi-harness run --prompt "implement the change"
 pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns 50 --max-wall-clock 30m
-pi-harness run --prompt "implement the change" --push-branch</code></pre>
+pi-harness run --prompt "implement the change" --push-branch
+pi-harness run --prompt "implement the change" --reference-suite reference/suite.json
+pi-harness run --prompt "implement the change" --reference-command "npm test" --reference-timeout 120000</code></pre>
       </div>
       <div class="table-wrap">
         <table class="ref-table">
@@ -262,23 +264,25 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
           <tbody>
             <tr><td><code>--prompt</code> <code>&lt;text&gt;</code></td><td>—</td><td>Prompt for the headless Pi session. Also <code>--prompt=</code>.</td></tr>
             <tr><td><code>--prompt-file</code> <code>&lt;path&gt;</code></td><td>—</td><td>Read the prompt from a file. Also <code>--prompt-file=</code>. Mutually exclusive with <code>--prompt</code>.</td></tr>
-            <tr><td><code>--base-ref</code> <code>&lt;ref&gt;</code></td><td><code>HEAD</code></td><td>Git ref the worktree is created from. Invalid ref exits <code>14</code>.</td></tr>
+            <tr><td><code>--base-ref</code> <code>&lt;ref&gt;</code></td><td><code>HEAD</code></td><td>Git ref the worktree is created from. Peeled to a commit with <code>&lt;ref&gt;^{commit}</code>. Invalid ref exits <code>14</code>.</td></tr>
             <tr><td><code>--push-branch</code></td><td>off</td><td>Push <code>agent/&lt;runId&gt;</code> after a successful handoff. Also enabled by <code>handoff.pushBranch</code>.</td></tr>
             <tr><td><code>--max-cost</code> <code>&lt;usd&gt;</code></td><td>launcher <code>5</code></td><td>Cost cap in USD. Must be a positive number. Overrides <code>harness.json</code>.</td></tr>
             <tr><td><code>--max-turns</code> <code>&lt;n&gt;</code></td><td>launcher <code>50</code></td><td>Turn cap. Must be a positive integer. Overrides <code>harness.json</code>.</td></tr>
             <tr><td><code>--max-wall-clock</code> <code>&lt;dur&gt;</code></td><td>launcher <code>1800000</code></td><td>Wall-clock cap: integer milliseconds, or <code>30s</code> / <code>5m</code> / <code>1h</code>. Overrides <code>harness.json</code>.</td></tr>
             <tr><td><code>--env-mode</code> <code>&lt;mode&gt;</code></td><td><code>allowlist</code></td><td>Child env policy: <code>allowlist</code> or <code>inherit</code>. Overrides trusted <code>containment.env.mode</code>.</td></tr>
             <tr><td><code>--allow-env</code> <code>&lt;name&gt;</code></td><td>—</td><td>Extra host env var passed in allowlist mode. Repeatable.</td></tr>
-            <tr><td><code>--reference-suite</code> <code>&lt;path&gt;</code></td><td>—</td><td>Immutable reference-suite manifest. Overrides trusted <code>handoff.referenceTests</code>.</td></tr>
-            <tr><td><code>--reference-dir</code> <code>&lt;path&gt;</code></td><td>—</td><td>Overlay directory for reference tests. Requires <code>--reference-command</code>.</td></tr>
-            <tr><td><code>--reference-command</code> <code>&lt;cmd&gt;</code></td><td>—</td><td>Reference test command. Repeatable. Overrides trusted config when any reference CLI flag is set.</td></tr>
-            <tr><td><code>--reference-timeout</code> <code>&lt;ms&gt;</code></td><td>checks default</td><td>Default timeout for <code>--reference-command</code> entries and for <code>--reference-suite</code> commands that omit <code>timeout</code>.</td></tr>
+            <tr><td><code>--reference-suite</code> <code>&lt;path&gt;</code></td><td>—</td><td>Immutable reference-suite manifest. Overrides trusted <code>handoff.referenceTests</code>. Cannot be combined with <code>--reference-dir</code> or <code>--reference-command</code>.</td></tr>
+            <tr><td><code>--reference-dir</code> <code>&lt;path&gt;</code></td><td>—</td><td>Overlay directory for reference tests. Requires at least one <code>--reference-command</code>.</td></tr>
+            <tr><td><code>--reference-command</code> <code>&lt;cmd&gt;</code></td><td>—</td><td>Reference test command. Repeatable. CLI reference flags override trusted <code>handoff.referenceTests</code>.</td></tr>
+            <tr><td><code>--reference-timeout</code> <code>&lt;ms&gt;</code></td><td><code>checks.defaultTimeout</code> (<code>300000</code>)</td><td>Default timeout for commands that omit <code>timeout</code>. Requires <code>--reference-command</code> or <code>--reference-suite</code>. Must be a positive integer.</td></tr>
             <tr><td><code>--help</code>, <code>-h</code></td><td>—</td><td>Print help and exit <code>0</code>.</td></tr>
           </tbody>
         </table>
       </div>
-      <p>Budget resolution: CLI flag, then <code>harness.json</code> <code>budget.*</code>, then launcher defaults <code>maxCostUsd=5</code>, <code>maxTurns=50</code>, <code>maxWallClockMs=1800000</code>. There is no <code>--strict-config</code> flag. The launcher stamps <code>PI_HARNESS_CONTAINED=1</code>, <code>PI_HARNESS_RUN_ID</code>, <code>PI_HARNESS_BRANCH</code>, <code>PI_HARNESS_BASE_REF</code>, <code>PI_HARNESS_PUSH_BRANCH</code>, <code>PI_HARNESS_MAX_COST_USD</code>, <code>PI_HARNESS_MAX_TURNS</code>, and <code>PI_HARNESS_MAX_WALL_CLOCK_MS</code>. Those stamps are metadata. Contained approval still verifies a linked worktree, branch <code>agent/&lt;runId&gt;</code>, resolved budgets, and <code>hasUI === false</code>.</p>
-      <p>A clean exit removes the worktree directory without <code>--force</code> and keeps the local <code>agent/&lt;runId&gt;</code> branch. A dirty exit leaves the worktree on disk, prints <code>git status</code> and <code>pi-harness run prune</code>, and marks the handoff incomplete. Uncommitted files are never auto-committed. Push stays local-only unless <code>--push-branch</code> or <code>handoff.pushBranch</code> is set, and only when handoff status is ready.</p>
+      <p>Budget resolution: CLI flag, then <code>harness.json</code> <code>budget.*</code>, then launcher defaults <code>maxCostUsd=5</code>, <code>maxTurns=50</code>, <code>maxWallClockMs=1800000</code>. There is no <code>--strict-config</code> flag. Governing <code>harness.json</code> is loaded from the peeled <code>baseCommit</code> tree. A dirty or untracked working-tree config does not govern the run. The launcher stamps <code>PI_HARNESS_CONTAINED=1</code>, <code>PI_HARNESS_RUN_ID</code>, <code>PI_HARNESS_BRANCH</code>, <code>PI_HARNESS_BASE_REF</code>, <code>PI_HARNESS_PUSH_BRANCH</code>, <code>PI_HARNESS_MAX_COST_USD</code>, <code>PI_HARNESS_MAX_TURNS</code>, <code>PI_HARNESS_MAX_WALL_CLOCK_MS</code>, <code>PI_HARNESS_ENV_MODE</code>, <code>PI_HARNESS_ENV_ALLOW</code>, <code>PI_HARNESS_PROVENANCE</code>, and, when reference tests are configured, <code>PI_HARNESS_REFERENCE_TESTS=1</code>. Those stamps are metadata. Contained approval still verifies a linked worktree, branch <code>agent/&lt;runId&gt;</code>, resolved budgets, and <code>hasUI === false</code>.</p>
+      <p>Child processes default to a fail-closed env allowlist. Host secrets such as <code>GITHUB_TOKEN</code> and <code>AWS_*</code> are omitted unless trusted <code>containment.env.allow</code> or <code>--allow-env</code> lists them. LLM provider keys go to the Pi session only. <code>SSH_AUTH_SOCK</code> is copied only onto the launcher <code>--push-branch</code> <code>git push</code>. <code>HOME</code> stays in the baseline so Pi can read <code>~/.pi/</code>. Env scrubbing does not isolate filesystem reads under <code>HOME</code>; OS-level sandboxing remains the next isolation layer. See <a href="config.html#containment">containment.env</a>.</p>
+      <p>When reference tests are configured, the launcher freezes the suite and overlay bytes at startup, records <code>provenance.referenceSuiteSha256</code>, and runs the suite after the agent exits in an ephemeral detached worktree at the agent's finished commit. Overlay staging rejects symlink sources and destinations that escape the verification tree. Timed-out commands receive process-group <code>SIGKILL</code>. In-session <code>handoff-gate</code> cannot mark <code>ready</code> or authorize <code>git push</code> until those launcher tests pass. See <a href="config.html#handoff">handoff.referenceTests</a>.</p>
+      <p>A clean exit removes the worktree directory without <code>--force</code> and keeps the local <code>agent/&lt;runId&gt;</code> branch. A dirty exit leaves the worktree on disk, prints <code>git status</code> and <code>pi-harness run prune</code>, and marks the handoff incomplete. Uncommitted files are never auto-committed. Push stays local-only unless <code>--push-branch</code> or <code>handoff.pushBranch</code> is set, and only when handoff status is ready. Every launcher handoff report includes <code>provenance</code>.</p>
       <p>The in-session budget gate enforces the stamped caps. If a tool hangs, the launcher kills the Pi process at <code>maxWallClockMs</code> (session code <code>124</code>) and treats that as budget exceeded.</p>
       <div class="table-wrap">
         <table class="ref-table">
@@ -334,6 +338,11 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
             <tr><td><code>PI_HARNESS_MAX_COST_USD</code></td><td>In-session cost cap. Launcher overlay wins over <code>harness.json</code>.</td></tr>
             <tr><td><code>PI_HARNESS_MAX_TURNS</code></td><td>In-session turn cap.</td></tr>
             <tr><td><code>PI_HARNESS_MAX_WALL_CLOCK_MS</code></td><td>In-session wall-clock cap in milliseconds.</td></tr>
+            <tr><td><code>PI_HARNESS_REPO_ROOT</code></td><td>Primary repository path stamped by the launcher so in-session handoff can resolve evals and provenance.</td></tr>
+            <tr><td><code>PI_HARNESS_ENV_MODE</code></td><td>Stamped child-env policy: <code>allowlist</code> or <code>inherit</code>.</td></tr>
+            <tr><td><code>PI_HARNESS_ENV_ALLOW</code></td><td>JSON array of extra allowlist env names stamped by the launcher.</td></tr>
+            <tr><td><code>PI_HARNESS_PROVENANCE</code></td><td>JSON launcher provenance stamped into the Pi session. In-session handoff reuses this record.</td></tr>
+            <tr><td><code>PI_HARNESS_REFERENCE_TESTS</code></td><td>Stamped <code>1</code> when launcher reference tests are configured. In-session handoff then withholds <code>ready</code> and blocks <code>git push</code>.</td></tr>
             <tr><td><code>PI_HARNESS_SKIP_SCAN</code></td><td>Human escape hatch for the pre-commit hook. Agents are blocked from setting it on git commands.</td></tr>
             <tr><td><code>EVAL_LLM_JUDGE</code></td><td>Truthy values enable the advisory judge.</td></tr>
             <tr><td><code>PI_HARNESS_EVAL_LLM_JUDGE</code></td><td>Same as <code>EVAL_LLM_JUDGE</code>.</td></tr>
@@ -359,7 +368,7 @@ pi-harness run --prompt "implement the change" --push-branch</code></pre>
             <tr><td><code>2</code></td><td><code>eval</code>, <code>eval capture</code></td><td>Setup, config, unknown case, invalid concurrency/trials, worktree error, or capture failure.</td></tr>
             <tr><td><code>10</code></td><td><code>run</code></td><td>Containment or headless approval blocked.</td></tr>
             <tr><td><code>11</code></td><td><code>run</code></td><td>Budget exceeded.</td></tr>
-            <tr><td><code>12</code></td><td><code>run</code></td><td>Handoff failed.</td></tr>
+            <tr><td><code>12</code></td><td><code>run</code></td><td>Handoff failed (checks, evals, or reference tests).</td></tr>
             <tr><td><code>13</code></td><td><code>run</code></td><td>Dirty worktree left on disk.</td></tr>
             <tr><td><code>14</code></td><td><code>run</code></td><td>Setup error.</td></tr>
             <tr><td><code>15</code></td><td><code>run</code></td><td>Runner error.</td></tr>
