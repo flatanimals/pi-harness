@@ -23,6 +23,7 @@
         <li><a href="cli.html">CLI</a></li>
         <li><a href="config.html" aria-current="page">Config</a></li>
         <li><a href="operations.html">Operations</a></li>
+        <li><a href="agents.html">Agents</a></li>
       </ul>
     </nav>
     <a class="header-github" href="https://github.com/flatanimals/pi-harness">GitHub ↗</a>
@@ -251,7 +252,67 @@
       </div>
 
       <h2 id="trust">Untrusted-project trust policy</h2>
-      <p>When Pi reports the project as untrusted, <code>restrictUntrustedConfig</code> lets <code>harness.json</code> add protections and not remove them. One warning lists the ignored settings. Trust the project to apply everything.</p>
+      <p>When Pi reports the project as untrusted, <code>restrictUntrustedConfig</code> lets <code>harness.json</code> add protections and not remove them. One warning lists the ignored settings. Trust the project to apply everything. Session gates freeze the resulting config for the rest of the run.</p>
+      <figure class="flow">
+        <p class="flow-hint">Scroll sideways to view the full diagram →</p>
+        <div class="flow-scroll" tabindex="0" role="region" aria-label="Scrollable diagram: Trust policy decision flow">
+        <svg viewBox="0 0 760 624" role="img" aria-labelledby="trust-title trust-desc" xmlns="http://www.w3.org/2000/svg">
+          <title id="trust-title">Trust policy decision flow</title>
+          <desc id="trust-desc">harness.json is loaded, then the project is classified as trusted or untrusted. Trusted projects keep the loaded config. Untrusted projects keep additive protectedPaths, component paths, and a protectedRefs union, and reset weakening settings. Both branches freeze a session snapshot.</desc>
+
+          <rect class="f-box-start" x="230" y="12" width="300" height="52" rx="8"/>
+          <text class="f-strong" x="380" y="34" text-anchor="middle">load harness.json</text>
+          <text class="f-sub" x="380" y="52" text-anchor="middle">loader defaults, then project keys</text>
+          <path class="f-arrow" d="M380 64 V86"/>
+          <polygon class="f-head" points="380,94 374,84 386,84"/>
+
+          <polygon class="f-diamond" points="380,98 500,148 380,198 260,148"/>
+          <text class="f-text" x="380" y="144" text-anchor="middle">trusted?</text>
+          <text class="f-sub" x="380" y="160" text-anchor="middle">Pi or CLI trust</text>
+
+          <path class="f-arrow" d="M260 148 H120 V230"/>
+          <polygon class="f-head" points="120,238 114,228 126,228"/>
+          <text class="f-ok" x="168" y="140">yes</text>
+
+          <path class="f-arrow" d="M500 148 H640 V230"/>
+          <polygon class="f-head" points="640,238 634,228 646,228"/>
+          <text class="f-warn" x="548" y="140">no</text>
+
+          <rect class="f-box-ok" x="16" y="240" width="208" height="88" rx="8"/>
+          <text class="f-text" x="120" y="278" text-anchor="middle">keep loaded config</text>
+          <text class="f-sub" x="120" y="304" text-anchor="middle">all trusted keys apply</text>
+
+          <rect class="f-box-ok" x="400" y="240" width="336" height="120" rx="8"/>
+          <text class="f-ok" x="568" y="262" text-anchor="middle">preserved / unioned</text>
+          <text class="f-sub" x="568" y="282" text-anchor="middle">additive protectedPaths</text>
+          <text class="f-sub" x="568" y="298" text-anchor="middle">component name / paths</text>
+          <text class="f-sub" x="568" y="314" text-anchor="middle">protectedRefs union with defaults</text>
+          <text class="f-sub" x="568" y="330" text-anchor="middle">checks, runLog.enabled, usage labels</text>
+          <text class="f-sub" x="568" y="346" text-anchor="middle">handoff evalTags / evalCaseIds</text>
+          <path class="f-arrow" d="M568 360 V372"/>
+          <polygon class="f-head" points="568,380 562,370 574,370"/>
+
+          <rect class="f-box-warn" x="400" y="382" width="336" height="136" rx="8"/>
+          <text class="f-warn" x="568" y="404" text-anchor="middle">stripped / reset</text>
+          <text class="f-sub" x="568" y="424" text-anchor="middle">components[] commands, approval.mode</text>
+          <text class="f-sub" x="568" y="440" text-anchor="middle">secretScan, budget, refGuard.enabled</text>
+          <text class="f-sub" x="568" y="456" text-anchor="middle">handoff.requireEval, handoff.pushBranch</text>
+          <text class="f-sub" x="568" y="472" text-anchor="middle">containment.allowedCommands</text>
+          <text class="f-sub" x="568" y="488" text-anchor="middle">planDir, exemptPaths, runLog.dir</text>
+          <text class="f-sub" x="568" y="504" text-anchor="middle">usage.otel, prometheusTextfile</text>
+
+          <path class="f-arrow" d="M120 328 V530 H380"/>
+          <path class="f-arrow" d="M568 518 V530 H380"/>
+          <path class="f-arrow" d="M380 530 V546"/>
+          <polygon class="f-head" points="380,554 374,544 386,544"/>
+
+          <rect class="f-box-start" x="230" y="556" width="300" height="52" rx="8"/>
+          <text class="f-strong" x="380" y="578" text-anchor="middle">frozen session snapshot</text>
+          <text class="f-sub" x="380" y="596" text-anchor="middle">session_start, or first gate read</text>
+        </svg>
+        </div>
+        <figcaption>Untrusted <code>harness.json</code> may add protections and cannot weaken gates. <code>src/config/trust.ts</code> resets <code>containment.allowedCommands</code> to the default empty list. The snapshot in <code>src/extensions/effective-config.ts</code> stays frozen until the next session.</figcaption>
+      </figure>
       <div class="table-wrap">
         <table class="ref-table">
           <caption>Settings stripped, clamped, or forced when the project is untrusted</caption>
@@ -270,6 +331,7 @@
             <tr><td><code>refGuard.enabled: false</code></td><td>Ignored. Forced back to <code>true</code>.</td></tr>
             <tr><td><code>containment.blockMerge</code> / <code>blockPublish</code></td><td>Reset to <code>true</code>.</td></tr>
             <tr><td><code>containment.protectedRefs</code></td><td>Union with defaults. Extra refs stay; defaults cannot be removed.</td></tr>
+            <tr><td><code>containment.allowedCommands</code></td><td>Reset to the default empty list. Untrusted projects cannot add contained bash allowlist entries.</td></tr>
             <tr><td><code>handoff.requireChecks: false</code></td><td>Ignored. Forced back to <code>true</code>.</td></tr>
             <tr><td><code>handoff.pushBranch: true</code></td><td>Ignored. Forced back to <code>false</code>.</td></tr>
             <tr><td><code>budget</code></td><td>Reset to defaults. Cannot raise or disable caps.</td></tr>
@@ -277,7 +339,7 @@
           </tbody>
         </table>
       </div>
-      <p>Still applied in untrusted projects: additive <code>protectedPaths</code> (defaults <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, <code>harness.json</code>, and <code>.pi/runs/</code> always included), component <code>name</code> / <code>paths</code>, <code>checks</code> tuning, <code>runLog.enabled</code>, non-exporting <code>usage</code> options, <code>containment.allowedCommands</code>, and <code>handoff</code> eval tags / ids.</p>
+      <p>Still applied in untrusted projects: additive <code>protectedPaths</code> (defaults <code>.env</code>, <code>.git/</code>, <code>node_modules/</code>, <code>.pi/harness.json</code>, <code>harness.json</code>, and <code>.pi/runs/</code> always included), component <code>name</code> / <code>paths</code>, <code>checks</code> tuning, <code>runLog.enabled</code>, non-exporting <code>usage</code> options, and <code>handoff</code> eval tags / ids.</p>
       <p class="callout-info">Eval fixtures are stricter still: secret-scan stays enabled with write/commit/push coverage, default <code>protectedPaths</code> stay present, allowlists from overrides are stripped, ref-guard stays enabled, merge/publish fences stay on, <code>handoff.requireChecks</code> is forced on, and <code>handoff.pushBranch</code> is forced off. Run-log and usage JSONL stay on so graders can assert gate outcomes; OTLP stays off. Isolated eval worktrees always use the builtin secret scanner. Fixtures may set <code>approval.mode: "off"</code>.</p>
 
       <h2 id="evals">.pi/evals.json</h2>
@@ -386,6 +448,7 @@
         <li><a href="cli.html">CLI</a></li>
         <li><a href="config.html" aria-current="page">Config</a></li>
         <li><a href="operations.html">Operations</a></li>
+        <li><a href="agents.html">Agents</a></li>
         <li><a href="llms.txt">llms.txt</a></li>
         <li><a href="https://github.com/flatanimals/pi-harness">Repository</a></li>
         <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog</a></li>

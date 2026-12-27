@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'sha256-hwDvxyyNkT1w3XRBe/MWU4YzRw2/jxVdxRIV4yn2kys='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Caller-agent guide · pi-harness</title>
+<meta name="description" content="How external coding agents and orchestrators invoke pi-harness as a subprocess: CLI contract, handoff JSON, exit codes, and recovery.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="pi-harness, overview"><img src="favicon.svg" alt="" width="22" height="22"> pi-harness</a>
+    <nav class="docs-nav" aria-label="Documentation">
+      <ul>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="config.html">Config</a></li>
+        <li><a href="operations.html">Operations</a></li>
+        <li><a href="agents.html" aria-current="page">Agents</a></li>
+      </ul>
+    </nav>
+    <a class="header-github" href="https://github.com/flatanimals/pi-harness">GitHub ↗</a>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="doc-hero" aria-labelledby="title">
+    <div class="wrap">
+      <span class="eyebrow">v0.4.3</span>
+      <h1 id="title">Caller-agent guide</h1>
+      <p class="lede">For external and non-Pi coding agents and orchestrators — Claude Code, Cursor, Codex, CI bots, and custom wrappers — that invoke <code>pi-harness</code> as a subprocess. Treat exit codes and the launcher handoff file as the contract.</p>
+    </div>
+  </section>
+
+  <div class="wrap doc-layout">
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#loop">Orchestration loop</a></li>
+        <li><a href="#cli">CLI contract</a></li>
+        <li><a href="#handoff">Handoff artifact</a></li>
+        <li><a href="#exits">Exit-code handling</a></li>
+        <li><a href="#boundaries">Boundaries</a></li>
+        <li><a href="#prompt">Drop-in prompt</a></li>
+      </ul>
+    </nav>
+
+    <article class="doc-body">
+      <h2 id="loop">Caller-agent orchestration loop</h2>
+      <p>Prepare a prompt, invoke <code>pi-harness run</code> from the trusted project root, then branch on the process exit code and <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code>. Default <code>runLog.dir</code> is <code>.pi/runs</code>. The launcher prints <code>pi-harness run &lt;runId&gt;</code> so the caller can locate the artifact.</p>
+      <figure class="flow">
+        <p class="flow-hint">Scroll sideways to view the full diagram →</p>
+        <div class="flow-scroll" tabindex="0" role="region" aria-label="Scrollable diagram: Caller-agent orchestration loop">
+        <svg viewBox="0 0 760 640" role="img" aria-labelledby="loop-title loop-desc" xmlns="http://www.w3.org/2000/svg">
+          <title id="loop-title">Caller-agent orchestration loop</title>
+          <desc id="loop-desc">The caller prepares a task prompt, invokes pi-harness run, then inspects the exit code and the handoff JSON. Exit 0 leads to inspecting the agent/runId diff and opening a pull request or merging. Exit codes 10 through 15 follow a deterministic recovery branch.</desc>
+
+          <rect class="f-box-start" x="220" y="12" width="320" height="48" rx="8"/>
+          <text class="f-strong" x="380" y="41" text-anchor="middle">prepare task / prompt</text>
+          <path class="f-arrow" d="M380 60 V82"/>
+          <polygon class="f-head" points="380,90 374,80 386,80"/>
+
+          <rect class="f-box" x="180" y="92" width="400" height="56" rx="8"/>
+          <text class="f-text" x="380" y="116" text-anchor="middle">invoke pi-harness run</text>
+          <text class="f-sub" x="380" y="134" text-anchor="middle">--prompt-file · caps · optional --push-branch</text>
+          <path class="f-arrow" d="M380 148 V170"/>
+          <polygon class="f-head" points="380,178 374,168 386,168"/>
+
+          <rect class="f-box" x="160" y="180" width="440" height="56" rx="8"/>
+          <text class="f-text" x="380" y="204" text-anchor="middle">inspect exit code + handoff JSON</text>
+          <text class="f-sub" x="380" y="222" text-anchor="middle">&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json in caller cwd</text>
+          <path class="f-arrow" d="M380 236 V258"/>
+          <polygon class="f-head" points="380,266 374,256 386,256"/>
+
+          <polygon class="f-diamond" points="380,270 500,320 380,370 260,320"/>
+          <text class="f-text" x="380" y="324" text-anchor="middle">exit 0?</text>
+
+          <path class="f-arrow" d="M260 320 H166 V410"/>
+          <polygon class="f-head" points="166,418 160,408 172,408"/>
+          <text class="f-ok" x="188" y="312">yes</text>
+
+          <path class="f-arrow" d="M500 320 H594 V410"/>
+          <polygon class="f-head" points="594,418 588,408 600,408"/>
+          <text class="f-warn" x="528" y="312">no</text>
+
+          <rect class="f-box-ok" x="16" y="420" width="300" height="88" rx="8"/>
+          <text class="f-ok" x="166" y="448" text-anchor="middle">ready handoff</text>
+          <text class="f-sub" x="166" y="468" text-anchor="middle">inspect agent/&lt;runId&gt; diff</text>
+          <text class="f-sub" x="166" y="484" text-anchor="middle">open a PR or merge</text>
+          <text class="f-sub" x="166" y="500" text-anchor="middle">worktree already removed</text>
+
+          <rect class="f-box-warn" x="444" y="420" width="300" height="188" rx="8"/>
+          <text class="f-warn" x="594" y="444" text-anchor="middle">recovery 10–15</text>
+          <text class="f-sub" x="468" y="468">10  trust / contained mode</text>
+          <text class="f-sub" x="468" y="488">11  raise caps, then prune</text>
+          <text class="f-sub" x="468" y="508">12  fix checks or evals</text>
+          <text class="f-sub" x="468" y="528">13  inspect dirty tree</text>
+          <text class="f-sub" x="468" y="548">14  fix setup, then retry</text>
+          <text class="f-sub" x="468" y="568">15  inspect runner stderr</text>
+          <text class="f-sub" x="468" y="588">escalate to a human if stuck</text>
+        </svg>
+        </div>
+        <figcaption>On exit <code>0</code>, the local <code>agent/&lt;runId&gt;</code> branch is the deliverable. On <code>10</code>–<code>15</code>, follow the recovery table below. Do not treat a worktree-local handoff file as proof that checks passed.</figcaption>
+      </figure>
+
+      <h2 id="cli">Non-interactive CLI contract</h2>
+      <p>Invoke the GitHub-source binary. Do not run bare <code>npx pi-harness</code>. Pass exactly one of <code>--prompt</code> or <code>--prompt-file</code>. <code>pi-harness run</code> has no <code>--json</code> flag; parse the exit code and the handoff file. <code>pi-harness eval --json</code> is the machine-readable eval summary.</p>
+      <div class="code" data-label="caller commands">
+        <div class="code-bar"><span class="code-label">caller commands</span></div>
+<pre tabindex="0"><code>pi-harness init --yes --pack node
+pi-harness scan --staged
+pi-harness eval --json
+pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns 50 --max-wall-clock 30m
+pi-harness run --prompt-file prompt.txt --push-branch
+pi-harness run prune</code></pre>
+      </div>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Flags and defaults external callers should use</caption>
+          <thead>
+            <tr><th scope="col">Command</th><th scope="col">Caller flags</th><th scope="col">Notes</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>init</code></td>
+              <td><code>--yes</code>, <code>--pack</code>, <code>--dir</code>, <code>--force</code>, <code>--no-hooks</code>, <code>--strict</code></td>
+              <td>Non-interactive scaffold. Exit <code>0</code> or <code>1</code>. Detection order: Rails, Next.js, React, Node.</td>
+            </tr>
+            <tr>
+              <td><code>scan</code></td>
+              <td><code>--staged</code> (default), <code>--push</code>, <code>--file</code>, <code>--dir</code></td>
+              <td>Applies the untrusted-project trust policy. Exit <code>0</code> clean, <code>1</code> findings or scan error. Scan has no exit <code>2</code>.</td>
+            </tr>
+            <tr>
+              <td><code>eval</code></td>
+              <td><code>--json</code>, <code>--case</code>, <code>--config</code>, <code>--list</code></td>
+              <td>Exit <code>0</code> all pass, <code>1</code> grading failure, <code>2</code> setup/config error. Default runner <code>mock</code>.</td>
+            </tr>
+            <tr>
+              <td><code>run</code></td>
+              <td><code>--prompt-file</code>, <code>--base-ref</code>, <code>--max-cost</code>, <code>--max-turns</code>, <code>--max-wall-clock</code>, <code>--push-branch</code></td>
+              <td><code>--base-ref</code> default <code>HEAD</code>. Launcher caps default <code>5</code> / <code>50</code> / <code>1800000</code>. CLI overrides <code>harness.json</code>. Push stays off unless opted in and status is <code>ready</code>.</td>
+            </tr>
+            <tr>
+              <td><code>run prune</code></td>
+              <td>none besides <code>--help</code></td>
+              <td>Removes leftover contained worktrees and keeps <code>agent/&lt;runId&gt;</code> refs. Unknown args exit <code>14</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Budget resolution for <code>run</code>: CLI flag, then trusted <code>harness.json</code> <code>budget.*</code>, then launcher defaults. Wall-clock accepts integer milliseconds or <code>30s</code> / <code>5m</code> / <code>1h</code>. Full flag lists: <a href="cli.html">CLI reference</a>.</p>
+
+      <h2 id="handoff">Handoff artifact contract</h2>
+      <p>After the session, the launcher writes <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> in the directory where the caller invoked <code>pi-harness run</code>. The in-session <code>handoff-gate</code> may also write a worktree-local copy for inspection. The launcher re-runs checks itself and does not treat a worktree handoff JSON as proof that checks passed, because that file is agent-writable.</p>
+      <p>Required fields from <code>src/run/handoff.ts</code>:</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption><code>.handoff.json</code> fields</caption>
+          <thead>
+            <tr><th scope="col">Field</th><th scope="col">Type</th><th scope="col">Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>status</code></td><td>string</td><td><code>ready</code>, <code>blocked-at-handoff</code>, <code>budget-exceeded</code>, <code>dirty-worktree</code>, or <code>approval-blocked</code>.</td></tr>
+            <tr><td><code>passed</code></td><td>boolean</td><td><code>true</code> only when status is <code>ready</code>.</td></tr>
+            <tr><td><code>reason</code></td><td>string, optional</td><td>Human-readable outcome. Ready reports use <code>handoff ready</code>.</td></tr>
+            <tr><td><code>branch</code></td><td>string</td><td><code>agent/&lt;runId&gt;</code>.</td></tr>
+            <tr><td><code>worktreePath</code></td><td>string, optional</td><td>Worktree path used for the session.</td></tr>
+            <tr><td><code>gitStatusSummary</code></td><td>string, optional</td><td>Present when the tree is dirty.</td></tr>
+            <tr><td><code>incompleteReason</code></td><td>string, optional</td><td>Present when uncommitted files are not on the branch.</td></tr>
+            <tr><td><code>changedFiles</code></td><td>string[]</td><td>Files changed since the base ref.</td></tr>
+            <tr><td><code>checksRan</code>, <code>checksFailed</code></td><td>object[]</td><td>Each record: <code>component</code> string, <code>checkType</code> <code>test</code>|<code>lint</code>|<code>typecheck</code>|<code>eval</code>, <code>success</code> boolean.</td></tr>
+            <tr><td><code>checksReused</code></td><td>boolean</td><td><code>true</code> only when in-process checks-gate results still match the fingerprint.</td></tr>
+            <tr><td><code>evalsRan</code>, <code>evalsFailed</code></td><td>object[]</td><td>Each record: <code>id</code> string, <code>passed</code> boolean, optional <code>error</code>. Filled when <code>handoff.requireEval</code> is true.</td></tr>
+            <tr><td><code>budgetRemaining</code></td><td>object</td><td>Optional <code>cost</code>, <code>turns</code>, <code>wallClock</code> numbers.</td></tr>
+            <tr><td><code>budgetSnapshot</code></td><td>object, optional</td><td><code>resolved</code>, <code>used</code>, <code>remaining</code>, <code>exceeded</code>. Launcher fills <code>resolved</code> from the caps it stamped.</td></tr>
+            <tr><td><code>commitSummary</code>, <code>diffSummary</code></td><td>string, optional</td><td><code>git log --oneline base..HEAD</code> and <code>git diff --stat base</code>.</td></tr>
+            <tr><td><code>fingerprint</code></td><td>string</td><td>Worktree fingerprint used to reuse checks.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="code" data-label="ready handoff example">
+        <div class="code-bar"><span class="code-label">ready handoff example</span></div>
+<pre tabindex="0"><code>{
+  "status": "ready",
+  "passed": true,
+  "branch": "agent/20261227-001530-a3f1",
+  "worktreePath": "/tmp/pi-harness-run-m5k2x9-c4e1a8b2-",
+  "changedFiles": ["src/math.js"],
+  "checksRan": [],
+  "checksFailed": [],
+  "checksReused": false,
+  "evalsRan": [],
+  "evalsFailed": [],
+  "budgetRemaining": { "cost": 4.72, "turns": 47, "wallClock": 1684500 },
+  "budgetSnapshot": {
+    "resolved": { "maxCostUsd": 5, "maxTurns": 50, "maxWallClockMs": 1800000 },
+    "used": { "costUsd": 0.28, "turns": 3, "wallClockMs": 115500, "toolRetries": {} },
+    "remaining": { "costUsd": 4.72, "turns": 47, "wallClockMs": 1684500 },
+    "exceeded": false
+  },
+  "commitSummary": "89cfb6d add math helper",
+  "diffSummary": "src/math.js | 1 +\n 1 file changed, 1 insertion(+)",
+  "fingerprint": "8a011f8a115be793dddccff3ad96828afbd3dea0",
+  "reason": "handoff ready"
+}</code></pre>
+      </div>
+      <p>This example was produced by <code>evaluateHandoff</code> against a clean committed change with no configured component checks. A clean exit removes the worktree, so <code>worktreePath</code> is historical. Read the caller-cwd artifact, then inspect <code>git log</code> / <code>git diff</code> on <code>agent/&lt;runId&gt;</code>.</p>
+
+      <h2 id="exits">Deterministic exit-code handling</h2>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <caption>Caller-agent action for every documented exit code</caption>
+          <thead>
+            <tr><th scope="col">Code</th><th scope="col">Command</th><th scope="col">Worktree</th><th scope="col">Caller action</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>0</code></td>
+              <td><code>run</code></td>
+              <td>Removed. Local <code>agent/&lt;runId&gt;</code> kept. Optional push only after ready handoff.</td>
+              <td>Read the handoff file, inspect the branch diff, then open a PR or merge. Do not re-run unless the diff is wrong.</td>
+            </tr>
+            <tr>
+              <td><code>10</code></td>
+              <td><code>run</code></td>
+              <td>Clean tree removed.</td>
+              <td>Trust the project and set <code>approval.mode</code> to <code>"contained"</code> before retrying. Untrusted projects reset contained mode to <code>"required"</code>, so headless writes fail closed. Escalate if trust cannot be granted.</td>
+            </tr>
+            <tr>
+              <td><code>11</code></td>
+              <td><code>run</code></td>
+              <td>Clean tree removed. Dirty tree kept if the budget also tripped.</td>
+              <td>Raise <code>--max-cost</code>, <code>--max-turns</code>, or <code>--max-wall-clock</code> and retry. If a dirty worktree remains, inspect it, then <code>run prune</code>.</td>
+            </tr>
+            <tr>
+              <td><code>12</code></td>
+              <td><code>run</code></td>
+              <td>Clean tree removed.</td>
+              <td>Read <code>checksFailed</code> / <code>evalsFailed</code> in the handoff file, fix the cause, and retry. Do not treat a previous worktree JSON as proof.</td>
+            </tr>
+            <tr>
+              <td><code>13</code></td>
+              <td><code>run</code></td>
+              <td>Left on disk. Uncommitted files are not on the branch.</td>
+              <td>Inspect the printed path and <code>git status</code>. Commit or discard inside that worktree only after a human or an explicit policy decision. Then <code>run prune</code>. Never auto-commit a dirty worktree.</td>
+            </tr>
+            <tr>
+              <td><code>14</code></td>
+              <td><code>run</code></td>
+              <td>Usually never created. A push failure may still remove a clean tree.</td>
+              <td>Fix the setup error: git repo, <code>pi</code> on PATH, prompt flags, valid <code>harness.json</code>, valid <code>--base-ref</code>, or push credentials. Then retry.</td>
+            </tr>
+            <tr>
+              <td><code>15</code></td>
+              <td><code>run</code></td>
+              <td>Clean tree removed.</td>
+              <td>Read launcher stderr and retry after the runner error is fixed. Escalate if the same runner error repeats.</td>
+            </tr>
+            <tr>
+              <td><code>0</code></td>
+              <td><code>scan</code></td>
+              <td>—</td>
+              <td>Continue. Empty staged or unpushed diffs also exit <code>0</code>.</td>
+            </tr>
+            <tr>
+              <td><code>1</code></td>
+              <td><code>scan</code></td>
+              <td>—</td>
+              <td>Stop. Findings print file, line, and rule id only. Do not retry with a weaker allowlist from an untrusted repo.</td>
+            </tr>
+            <tr>
+              <td><code>0</code></td>
+              <td><code>eval</code></td>
+              <td>Eval worktrees always cleaned up.</td>
+              <td>Continue. <code>--json</code> is the machine-readable summary.</td>
+            </tr>
+            <tr>
+              <td><code>1</code></td>
+              <td><code>eval</code></td>
+              <td>Eval worktrees always cleaned up.</td>
+              <td>Treat as a grading failure. Inspect the case output and fix the product or the case.</td>
+            </tr>
+            <tr>
+              <td><code>2</code></td>
+              <td><code>eval</code></td>
+              <td>Setup may have failed before grading.</td>
+              <td>Fix config, unknown case ids, invalid <code>--concurrency</code> / <code>--trials</code>, or worktree setup, then retry.</td>
+            </tr>
+            <tr>
+              <td><code>0</code> / <code>1</code></td>
+              <td><code>init</code></td>
+              <td>—</td>
+              <td><code>0</code> scaffold succeeded. <code>1</code> means a missing directory, undetected stack, or existing files without <code>--force</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A dirty <code>run</code> tree returns <code>13</code>, or <code>11</code> if a budget also tripped. Codes <code>10</code>, <code>12</code>, and <code>15</code> apply only on a clean tree. Recovery detail: <a href="operations.html#troubleshooting">operations troubleshooting</a>.</p>
+
+      <h2 id="boundaries">Boundaries for caller agents</h2>
+      <ul>
+        <li><strong>Trust first.</strong> <code>pi-harness run</code> applies the same untrusted-project policy as session gates. Untrusted <code>harness.json</code> cannot enable <code>approval.mode: "contained"</code>, run repo check commands, auto-push, or weaken secret-scan. Headless <code>"required"</code> approval then blocks writes, and a clean blocked run exits <code>10</code>.</li>
+        <li><strong><code>PI_HARNESS_CONTAINED=1</code> is metadata, not proof.</strong> Contained writes still require a linked worktree, branch <code>agent/&lt;runId&gt;</code>, resolved cost/turn/wall-clock budgets, and <code>hasUI === false</code>. Forging the variable on the primary checkout fails closed.</li>
+        <li><strong>Never set <code>PI_HARNESS_SKIP_SCAN</code>.</strong> That variable is a human escape hatch for the pre-commit hook. Agents are blocked from setting it on git commands.</li>
+        <li><strong>Never auto-commit a dirty worktree.</strong> Exit <code>13</code> leaves uncommitted files on disk. The launcher does not commit them. Inspect, then <code>pi-harness run prune</code> after the files are handled.</li>
+        <li><strong>Do not trust worktree-local handoff JSON.</strong> Read <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> from the caller cwd. The launcher re-runs checks and ignores agent-writable worktree copies as proof.</li>
+      </ul>
+
+      <h2 id="prompt">Drop-in caller prompt snippet</h2>
+      <p>Copy this into an external agent’s <code>AGENTS.md</code> or system instructions:</p>
+      <div class="code" data-label="caller prompt snippet">
+        <div class="code-bar"><span class="code-label">caller prompt snippet</span></div>
+<pre tabindex="0"><code>## pi-harness contained runs
+
+When this repository should be changed by Pi under harness gates:
+
+1. Confirm the project is trusted and `.pi/harness.json` sets `"approval": { "mode": "contained" }`.
+2. Write the task to a prompt file. Invoke:
+   `pi-harness run --prompt-file prompt.txt --base-ref HEAD --max-cost 5 --max-turns 50 --max-wall-clock 30m`
+3. Read the process exit code and `.pi/runs/&lt;runId&gt;.handoff.json` from the invoke directory.
+   The launcher prints `pi-harness run &lt;runId&gt;`.
+4. Exit 0: inspect `git log` / `git diff` on `agent/&lt;runId&gt;`, then open a PR or merge.
+5. Exit 10: stop and fix trust / contained mode. Do not forge `PI_HARNESS_CONTAINED=1`.
+6. Exit 11: raise the matching cap and retry. If a dirty worktree remains, inspect it, then `pi-harness run prune`.
+7. Exit 12: fix the failed checks or evals named in the handoff file, then retry.
+8. Exit 13: inspect the leftover worktree. Never auto-commit it. After handling files, `pi-harness run prune`.
+9. Exit 14: fix setup (git repo, `pi` on PATH, flags, config, base ref, push).
+10. Exit 15: read runner stderr, fix, retry. Escalate to a human if the same code repeats.
+11. Never set `PI_HARNESS_SKIP_SCAN`. Never treat a worktree-local `.handoff.json` as proof that checks passed.
+12. Use `pi-harness scan --staged` before a human commit, and `pi-harness eval --json` for harness regressions.</code></pre>
+      </div>
+      <p class="note">Architecture diagrams: <a href="index.html#pipeline">gate pipeline</a>, <a href="config.html#trust">trust policy</a>, <a href="operations.html#worktrees">contained-run lifecycle</a>. Compact index: <a href="llms.txt">llms.txt</a>.</p>
+      <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+    </article>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>MIT License</p>
+    <nav aria-label="Project links">
+      <ul>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="config.html">Config</a></li>
+        <li><a href="operations.html">Operations</a></li>
+        <li><a href="agents.html" aria-current="page">Agents</a></li>
+        <li><a href="llms.txt">llms.txt</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness">Repository</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/SECURITY.md">Security</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        <li><a href="https://github.com/flatanimals/pi-harness/blob/main/LICENSE">License</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var live = document.getElementById("copy-status");
+  if (!live || !navigator.clipboard || !window.isSecureContext) return;
+  var blocks = document.querySelectorAll(".code");
+  for (var i = 0; i < blocks.length; i++) {
+    (function (block) {
+      var pre = block.querySelector("pre");
+      var bar = block.querySelector(".code-bar");
+      var label = block.getAttribute("data-label") || "code";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "copy-btn";
+      btn.textContent = "Copy";
+      btn.setAttribute("aria-label", "Copy " + label);
+      btn.addEventListener("click", function () {
+        navigator.clipboard.writeText(pre.textContent.trim()).then(function () {
+          btn.textContent = "Copied";
+          live.textContent = "Copied " + label + " to clipboard";
+          setTimeout(function () { btn.textContent = "Copy"; live.textContent = ""; }, 2000);
+        }, function () {
+          live.textContent = "Copy failed. Select the text and copy it manually.";
+        });
+      });
+      (bar || block).appendChild(btn);
+    })(blocks[i]);
+  }
+})();
+</script>
+</body>
+</html>

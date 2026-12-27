@@ -591,6 +591,172 @@ h3 {
   font-weight: 700;
 }
 
+/* Engineer flowcharts: boxes, diamonds, and arrows. No inline styles. */
+.flow {
+  margin: 1.25rem 0 1.5rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.flow-hint {
+  display: none;
+  margin: 0 0 0.6rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.flow-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.flow-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.flow-scroll svg,
+.flow svg {
+  display: block;
+  width: 100%;
+  max-width: 54rem;
+  height: auto;
+  margin-inline: auto;
+}
+
+.flow figcaption {
+  margin-top: 0.75rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+@media (max-width: 48rem) {
+  .flow-hint {
+    display: block;
+  }
+
+  .flow-scroll {
+    padding-inline-end: 1.25rem;
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 1.25rem), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 1.25rem), transparent 100%);
+  }
+
+  .flow-scroll svg {
+    min-width: 36rem;
+    width: 36rem;
+    max-width: none;
+    margin-inline: 0;
+  }
+}
+
+.f-box {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.f-box-start {
+  fill: var(--bg);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.f-box-gate {
+  fill: var(--lane-guard);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.f-box-verify {
+  fill: var(--lane-verify);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.f-box-contain {
+  fill: var(--lane-contain);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.f-box-ok {
+  fill: var(--surface);
+  stroke: var(--term-ok);
+  stroke-width: 1.75;
+}
+
+.f-box-warn {
+  fill: var(--warn-bg);
+  stroke: var(--warn-border);
+  stroke-width: 1.5;
+}
+
+.f-diamond {
+  fill: var(--surface-2);
+  stroke: var(--signal);
+  stroke-width: 1.75;
+}
+
+.f-arrow {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.f-arrow-muted {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.f-head {
+  fill: var(--accent);
+}
+
+.f-head-muted {
+  fill: var(--muted);
+}
+
+.f-text {
+  fill: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.f-strong {
+  fill: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.f-sub,
+.f-label {
+  fill: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+.f-warn {
+  fill: var(--warn-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.f-ok {
+  fill: var(--term-ok);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
 /* Cards */
 .grid {
   display: grid;
@@ -1159,6 +1325,16 @@ h3 {
   .doc-body h2,
   .doc-body h3 {
     scroll-margin-top: 9.5rem;
+  }
+}
+
+@media (max-width: 23rem) {
+  .docs-nav ul {
+    gap: 0.1rem 0.45rem;
+  }
+
+  .docs-nav a {
+    font-size: 0.82rem;
   }
 }
 

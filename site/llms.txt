@@ -9,6 +9,7 @@
 - [CLI reference](https://flatanimals.github.io/pi-harness/cli.html)
 - [Configuration reference](https://flatanimals.github.io/pi-harness/config.html)
 - [Operations guide](https://flatanimals.github.io/pi-harness/operations.html)
+- [Caller-agent guide](https://flatanimals.github.io/pi-harness/agents.html)
 - [harness.schema.json](https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/harness.schema.json)
 - [evals.schema.json](https://raw.githubusercontent.com/flatanimals/pi-harness/main/schemas/evals.schema.json)
 - [Repository](https://github.com/flatanimals/pi-harness)
@@ -47,7 +48,7 @@ Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `ch
 
 ## Security and trust invariants
 
-- Untrusted projects: `harness.json` may add protections, not remove them. Reset/forced: `approval.mode` → `required` (`contained` and `off` ignored), `approval.exemptPaths` and `planDir` reset to defaults, `secretScan` defaults, check commands stripped, `refGuard.enabled: false` ignored, `containment.blockMerge`/`blockPublish` forced true, `protectedRefs` unioned with defaults, `handoff.requireChecks: false` ignored, `handoff.pushBranch: true` ignored, `handoff.requireEval` forced false, `budget` reset to defaults, `runLog.dir` / `usage.otel` / `usage.prometheusTextfile` reset.
+- Untrusted projects: `harness.json` may add protections, not remove them. Reset/forced: `approval.mode` → `required` (`contained` and `off` ignored), `approval.exemptPaths` and `planDir` reset to defaults, `secretScan` defaults, check commands stripped, `refGuard.enabled: false` ignored, `containment.blockMerge`/`blockPublish` forced true, `containment.allowedCommands` reset to `[]`, `protectedRefs` unioned with defaults, `handoff.requireChecks: false` ignored, `handoff.pushBranch: true` ignored, `handoff.requireEval` forced false, `budget` reset to defaults, `runLog.dir` / `usage.otel` / `usage.prometheusTextfile` reset.
 - Default protected paths always apply, including `.pi/harness.json`, `harness.json`, and `.pi/runs/`. Secret-scan stays on in untrusted projects and evals.
 - `pi-harness run` and `pi-harness scan` apply the untrusted-project trust policy. The launcher re-runs checks and does not treat worktree `.handoff.json` as proof that checks passed.
 - Session gates freeze the loaded config for the duration of a run. On-disk edits to `harness.json` do not change the active session.
@@ -55,6 +56,16 @@ Loader defaults of note: `planDir` `docs/plans`; `approval.mode` `required`; `ch
 - Headless ref-guard blocks protected-ref push/switch, merge, and publish. Interactive sessions unaffected.
 - Eval fixtures may set `approval.mode: "off"`; they cannot disable secret-scan, strip default protected paths, or turn off ref-guard. Isolated eval worktrees always use the builtin secret scanner.
 - Findings and logs are secret-redacted. Pre-commit hook never invokes bare `npx pi-harness`. Agents cannot set `PI_HARNESS_SKIP_SCAN` on git commands.
+
+## Caller-agent contract
+
+External / non-Pi callers should invoke `pi-harness` as a subprocess and branch on the exit code plus the launcher handoff file. Full guide: [agents.html](https://flatanimals.github.io/pi-harness/agents.html).
+
+- `run --prompt-file path [--base-ref ref] [--max-cost usd] [--max-turns n] [--max-wall-clock dur] [--push-branch]`. No `run --json`. Defaults: `--base-ref HEAD`; caps `5` / `50` / `1800000`.
+- Launcher writes `<runLog.dir>/<runId>.handoff.json` in the invoke directory (default `.pi/runs`). Status: `ready`, `blocked-at-handoff`, `budget-exceeded`, `dirty-worktree`, `approval-blocked`. Do not trust a worktree-local handoff file.
+- `run` exits: `0` ready, `10` containment or approval blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error. Dirty tree → `13`, or `11` if a budget also tripped.
+- `scan` exits: `0` clean, `1` findings or scan error. `eval` exits: `0` all pass, `1` grading failure, `2` setup/config error.
+- Untrusted repos reset `approval.mode` to `required`, so a headless contained run exits `10` until the project is trusted. `PI_HARNESS_CONTAINED=1` is metadata, not proof. Never set `PI_HARNESS_SKIP_SCAN`. Never auto-commit a dirty worktree.
 
 ## Prompts and skills
 

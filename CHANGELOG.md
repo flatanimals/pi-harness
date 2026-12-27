@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Four focused review skills: `review-security-invariants`, `review-correctness-logic`, `review-safety-reliability`, and `review-test-honesty`. `/review [base] [lens]` stays read-only; the default lens `all` still includes `review-ai-diff`, and a specific lens focuses on that skill.
+- Docs site architecture flowcharts for the gate/session pipeline, untrusted-project trust policy, and contained-run lifecycle, plus a caller-agent guide (`site/agents.html`) for external orchestrators that invoke `pi-harness` as a subprocess.
 
 ## [0.4.3] - 2026-12-26
 
