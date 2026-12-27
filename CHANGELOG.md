@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Four focused review skills: `review-security-invariants`, `review-correctness-logic`, `review-safety-reliability`, and `review-test-honesty`. `/review [base] [lens]` stays read-only; the default lens `all` still includes `review-ai-diff`, and a specific lens focuses on that skill.
+
 ## [0.4.3] - 2026-12-26
 
 ### Fixed
