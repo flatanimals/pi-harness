@@ -427,7 +427,9 @@ describe("scaffold", () => {
       const result = scaffold(tempDir, { yes: true, force: false, dir: tempDir });
       expect(result.hookWarning).toMatch(/every commit will fail/);
       expect(result.hookWarning).toContain("npm install -g ./pi-harness");
-      expect(result.hookWarning).toContain("not yet published");
+      expect(result.hookWarning).toContain("git clone https://github.com/flatanimals/pi-harness.git");
+      expect(result.hookWarning).not.toContain("not yet published");
+      expect(result.hookWarning).not.toContain("npx @flatanimals/pi-harness");
     });
 
     it("does not warn when pi-harness is on PATH", () => {

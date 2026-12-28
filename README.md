@@ -80,24 +80,13 @@ npm install -D github:flatanimals/pi-harness
 
 Or pass `--no-hooks` to `init` and skip the hook. Scan flags: [CLI scan](https://flatanimals.github.io/pi-harness/cli.html#scan).
 
-### Option 2: Install from npm (coming soon, not yet published)
-
-`@flatanimals/pi-harness` is not on npm yet. Once it is published, these will work:
-
-```bash
-npx @flatanimals/pi-harness init
-pi install npm:@flatanimals/pi-harness
-```
-
-Use the scoped name. Bare `npx pi-harness` is an unrelated package.
-
-### Option 3: Try without installing
+### Option 2: Try without installing
 
 ```bash
 pi -e git:github.com/flatanimals/pi-harness
 ```
 
-### Option 4: Clone and copy
+### Option 3: Clone and copy
 
 ```bash
 git clone https://github.com/flatanimals/pi-harness.git
@@ -266,7 +255,7 @@ Planned: `python/` (FastAPI / Django), `go/`.
 
 Pi supports three installation methods:
 
-1. **git package**: `pi install git:github.com/flatanimals/pi-harness` (the npm form, `pi install npm:@flatanimals/pi-harness`, is coming soon, not yet published)
+1. **git package**: `pi install git:github.com/flatanimals/pi-harness`
    - Installed to `~/.pi/agent/packages/`
    - Extensions, skills, prompts auto-discovered
    - Updates with `pi update --extensions`

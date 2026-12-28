@@ -626,7 +626,7 @@ export function scaffold(targetDir: string, options: InitOptions): ScaffoldResul
             "so every commit will fail until you install one from GitHub source: " +
             "git clone https://github.com/flatanimals/pi-harness.git && npm ci --omit=dev --prefix pi-harness && npm install -g ./pi-harness " +
             "(keep the clone; the global command links to it). Node projects with a package.json can use " +
-            "npm install -D github:flatanimals/pi-harness instead. The npm package @flatanimals/pi-harness is coming soon, not yet published. " +
+            "npm install -D github:flatanimals/pi-harness instead. " +
             "Or re-run init with --no-hooks and remove the block from .git/hooks/pre-commit.";
         }
       } catch (err) {
