@@ -471,6 +471,111 @@ describe("evaluateHandoff", () => {
     expect(report.provenance.configSource).toBe("untrusted-sanitized");
   });
 
+  it("records allowedPaths and stays ready when every change is in scope", async () => {
+    const base = git(root, "rev-parse", "HEAD").trim();
+    mkdirSync(join(root, "src", "auth"), { recursive: true });
+    writeFileSync(join(root, "src", "auth", "login.ts"), "ok\n");
+    git(root, "add", "src/auth/login.ts");
+    git(root, "commit", "-m", "auth");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-ready",
+      branch: "agent/allow-ready",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/auth/**"],
+    });
+    expect(report.status).toBe("ready");
+    expect(report.passed).toBe(true);
+    expect(report.provenance.allowedPaths).toEqual(["src/auth/**"]);
+    expect(report.disallowedPaths).toBeUndefined();
+  });
+
+  it("blocks handoff when a committed path is outside --allow-path", async () => {
+    const base = git(root, "rev-parse", "HEAD").trim();
+    writeFileSync(join(root, "outside.txt"), "nope\n");
+    git(root, "add", "outside.txt");
+    git(root, "commit", "-m", "outside");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-block",
+      branch: "agent/allow-block",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(report.status).toBe("blocked-at-handoff");
+    expect(report.passed).toBe(false);
+    expect(report.disallowedPaths).toEqual(["outside.txt"]);
+    expect(report.reason).toMatch(/paths outside --allow-path/);
+    expect(formatHandoffReport(report)).toContain("disallowedPaths outside.txt");
+  });
+
+  it("blocks rename pairs that cross the allow-path boundary", async () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "secret.txt"), "s\n");
+    writeFileSync(join(root, "src", "keep.ts"), "k\n");
+    git(root, "add", ".");
+    git(root, "commit", "-m", "files");
+    const base = git(root, "rev-parse", "HEAD").trim();
+
+    git(root, "mv", "secret.txt", "src/secret.txt");
+    git(root, "commit", "-m", "rename in");
+    const inbound = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "rename-in",
+      branch: "agent/rename-in",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(inbound.status).toBe("blocked-at-handoff");
+    expect(inbound.disallowedPaths).toContain("secret.txt");
+
+    git(root, "reset", "--hard", base);
+    git(root, "mv", "src/keep.ts", "keep.ts");
+    git(root, "commit", "-m", "rename out");
+    const outbound = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "rename-out",
+      branch: "agent/rename-out",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(outbound.status).toBe("blocked-at-handoff");
+    expect(outbound.disallowedPaths).toContain("keep.ts");
+    expect(outbound.changedFiles).toEqual(expect.arrayContaining(["keep.ts"]));
+  });
+
+  it("handles spaced filenames and still enforces requireChecks", async () => {
+    const base = git(root, "rev-parse", "HEAD").trim();
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "file with space.ts"), "x\n");
+    git(root, "add", "src/file with space.ts");
+    git(root, "commit", "-m", "spaced");
+    const config = getDefaultConfig();
+    config.handoff.requireChecks = true;
+    config.components = [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }];
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-checks",
+      branch: "agent/allow-checks",
+      baseRef: base,
+      config,
+      allowedPaths: ["src/**"],
+    });
+    expect(report.changedFiles).toContain("src/file with space.ts");
+    expect(report.disallowedPaths).toBeUndefined();
+    expect(report.status).toBe("blocked-at-handoff");
+    expect(report.checksFailed.length).toBeGreaterThan(0);
+  });
+
   it("reuses a frozen evalSuiteSha256 instead of rehashing the worktree", async () => {
     const frozen = "a".repeat(64);
     const report = await evaluateHandoff({

@@ -13,7 +13,7 @@
  * - Files changed (git status at settle)
  * - Write/edit attempts that reached execution
  * - Approval decisions (from approval-gate)
- * - Blocks (from protected-paths, secret-scan, ref-guard, budget-gate)
+ * - Blocks (from protected-paths, allowed-paths, secret-scan, ref-guard, budget-gate)
  * - Check results (from checks-gate, including optional eval)
  * - A "budget-exceeded" event when a hard budget trips
  * - A "containment-blocked" event when contained mode fails closed

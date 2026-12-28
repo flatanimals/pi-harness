@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { isPathProtected, isPathExempt, isPathInsideRoot } from "./path-matcher.js";
+import { isPathProtected, isPathExempt, isPathInsideRoot, relativePathMatchesPattern } from "./path-matcher.js";
 
 describe("isPathProtected", () => {
   const protectedPaths = [".env", ".git/", "node_modules/", ".pi/harness.json", "harness.json", "config/secrets/**"];
@@ -131,6 +131,19 @@ describe("isPathExempt with a session cwd", () => {
 
   it("does not exempt paths that escape the planDir", () => {
     expect(isPathExempt("docs/plans/../../src/index.ts", ["docs/plans/**"], "/repo")).toBe(false);
+  });
+});
+
+describe("relativePathMatchesPattern", () => {
+  it("matches exact files, globs, and dotfiles without ignoring leading dots", () => {
+    expect(relativePathMatchesPattern("src/auth/login.ts", "src/auth/**")).toBe(true);
+    expect(relativePathMatchesPattern("src/auth/nested/a.ts", "src/**")).toBe(true);
+    expect(relativePathMatchesPattern("foo.test.ts", "*.test.ts")).toBe(true);
+    expect(relativePathMatchesPattern("src/foo.test.ts", "*.test.ts")).toBe(true);
+    expect(relativePathMatchesPattern(".github/workflows/ci.yml", ".github/**")).toBe(true);
+    expect(relativePathMatchesPattern(".pi/harness.json", ".pi/harness.json")).toBe(true);
+    expect(relativePathMatchesPattern("src/index.ts", "src/auth/**")).toBe(false);
+    expect(relativePathMatchesPattern("../secret", "src/**")).toBe(false);
   });
 });
 

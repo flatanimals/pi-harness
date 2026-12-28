@@ -6,7 +6,8 @@
  *   pi-harness run [--prompt <text>] [--prompt-file <path>] [--base-ref <ref>]
  *                  [--push-branch] [--max-cost <usd>] [--max-turns <n>]
  *                  [--max-wall-clock <duration>] [--env-mode allowlist|inherit]
- *                  [--allow-env <name>] [--reference-suite <manifest.json>]
+ *                  [--allow-env <name>] [--allow-path <pattern>]
+ *                  [--reference-suite <manifest.json>]
  *                  [--reference-dir <dir>] [--reference-command <cmd>]
  *                  [--reference-timeout <ms>]
  *   pi-harness run prune
@@ -62,6 +63,7 @@ import {
 } from "../run/child-env.js";
 import { computeHandoffProvenance, hashEvalSuite } from "../run/provenance.js";
 import { freezeReferenceSuite, type FrozenReferenceSuite } from "../run/reference-tests.js";
+import { ALLOWED_PATHS_ENV, freezeAllowedPaths } from "../run/allowed-paths.js";
 
 /** CLI exit codes for `pi-harness run`. Distinct from EVAL_EXIT. */
 export const RUN_EXIT = {
@@ -86,6 +88,7 @@ export interface RunCliOptions {
   maxWallClockMs?: number;
   envMode?: ChildEnvMode;
   allowEnv: string[];
+  allowPath: string[];
   referenceSuite?: string;
   referenceDir?: string;
   referenceCommands: string[];
@@ -139,6 +142,7 @@ export function parseRunArgs(args: string[]): RunCliOptions {
     baseRef: "HEAD",
     pushBranch: false,
     allowEnv: [],
+    allowPath: [],
     referenceCommands: [],
   };
 
@@ -213,6 +217,12 @@ export function parseRunArgs(args: string[]): RunCliOptions {
       if (!value) throw new Error("--allow-env requires a variable name");
       if (!isEnvVarName(value)) throw new Error(`--allow-env name is invalid: ${value}`);
       options.allowEnv.push(value);
+    } else if (arg === "--allow-path") {
+      const value = args[++i];
+      if (value === undefined) throw new Error("--allow-path requires a pattern");
+      options.allowPath.push(value);
+    } else if (arg.startsWith("--allow-path=")) {
+      options.allowPath.push(arg.slice("--allow-path=".length));
     } else if (arg === "--reference-suite") {
       const value = args[++i];
       if (!value) throw new Error("--reference-suite requires a path");
@@ -269,6 +279,7 @@ Options:
   --max-wall-clock <dur>    Wall-clock cap (ms, or 30s / 5m / 1h; default: 1800000)
   --env-mode <mode>         Child env policy: allowlist (default) or inherit
   --allow-env <name>        Extra host env var to pass in allowlist mode (repeatable)
+  --allow-path <pattern>    Repo-relative path glob this task may change (repeatable)
   --reference-suite <path>  Immutable reference-suite manifest (overrides harness.json)
   --reference-dir <path>    Overlay directory for reference tests
   --reference-command <cmd> Reference test command (repeatable)
@@ -279,7 +290,7 @@ Exit codes:
   0   clean handoff
   10  containment or headless approval blocked
   11  budget exceeded (in-session trip or wall-clock process kill)
-  12  handoff failed (checks, evals, or reference tests)
+  12  handoff failed (checks, evals, reference tests, or --allow-path)
   13  dirty worktree left for inspection
   14  setup error
   15  runner error
@@ -613,6 +624,13 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
       handoff: { ...config.handoff, pushBranch },
     };
 
+    const frozenAllowed = freezeAllowedPaths(options.allowPath);
+    if (!frozenAllowed.ok) {
+      error(redactSecrets(frozenAllowed.error));
+      return RUN_EXIT.setupError;
+    }
+    const allowedPaths = Object.freeze([...frozenAllowed.allowedPaths]);
+
     const frozenReference = freezeReferenceSuite({
       repoRoot: cwd,
       defaultTimeoutMs: options.referenceTimeoutMs ?? config.checks.defaultTimeout,
@@ -648,6 +666,7 @@ export async function runContained(args: string[], deps: RunDeps = {}): Promise<
       trusted: loadedConfig.trusted,
       baseSha,
       referenceSuite: frozenReference.suite,
+      allowedPaths: [...allowedPaths],
       deps,
       log,
       error,
@@ -692,6 +711,7 @@ interface ContainedSessionArgs {
   trusted: boolean;
   baseSha: string;
   referenceSuite: FrozenReferenceSuite | null;
+  allowedPaths: string[];
   deps: RunDeps;
   log: (line: string) => void;
   error: (line: string) => void;
@@ -708,6 +728,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     budget,
     pushBranch,
     referenceSuite,
+    allowedPaths,
     deps,
     log,
     error,
@@ -740,6 +761,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     PI_HARNESS_ENV_MODE: envPolicy.mode,
     PI_HARNESS_ENV_ALLOW: JSON.stringify(envPolicy.allow),
     ...(referenceSuite ? { PI_HARNESS_REFERENCE_TESTS: "1" } : {}),
+    ...(allowedPaths.length > 0 ? { [ALLOWED_PATHS_ENV]: JSON.stringify(allowedPaths) } : {}),
     ...budgetEnvOverlay(budget),
   };
   const evalSuiteSha256 = config.handoff.requireEval ? hashEvalSuite(cwd) : undefined;
@@ -752,6 +774,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     evalsRan: config.handoff.requireEval,
     ...(evalSuiteSha256 ? { evalSuiteSha256 } : {}),
     ...(referenceSuite ? { referenceSuiteSha256: referenceSuite.sha256 } : {}),
+    ...(allowedPaths.length > 0 ? { allowedPaths } : {}),
   });
   overlay.PI_HARNESS_PROVENANCE = JSON.stringify(provenance);
   const childEnv = buildChildEnv({
@@ -833,6 +856,7 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     trusted: args.trusted,
     provenanceBaseRef: options.baseRef,
     ...(referenceSuite ? { referenceSuite } : {}),
+    allowedPaths,
     runReferenceTests: Boolean(referenceSuite) && !budgetHit && !approvalBlocked,
     ...(budgetReason !== undefined ? { budgetReason } : {}),
   });
@@ -880,7 +904,8 @@ async function runContainedSession(args: ContainedSessionArgs): Promise<number> 
     report.passed &&
     session.code === 0 &&
     !containmentBlocked &&
-    !approvalBlocked;
+    !approvalBlocked &&
+    !(report.disallowedPaths && report.disallowedPaths.length > 0);
   if (pushBranch && handoffReady) {
     if (!worktree.branch.startsWith("agent/") || worktree.branch !== `agent/${runId}`) {
       error(`refusing to push unexpected branch ${worktree.branch}`);

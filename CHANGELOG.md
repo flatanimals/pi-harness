@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Launcher-enforced per-task path scope for `pi-harness run`. Repeatable `--allow-path <pattern>` freezes repo-relative globs at startup. Invalid patterns exit `14`. After the agent exits, the launcher compares the complete `baseCommit`..`HEAD` diff plus dirty/untracked files using NUL-delimited git output. Renames and copies check both source and destination. Out-of-scope paths set handoff status `blocked-at-handoff` (exit `12` on a clean tree), record sorted `disallowedPaths`, and skip `--push-branch`. Frozen patterns are recorded as `provenance.allowedPaths`. Untrusted `harness.json` cannot disable, override, or widen `--allow-path`. In-session `handoff-gate` cannot mark `ready` or authorize `git push` when the diff leaves the allowed scope, and `write`/`edit` tool calls outside that scope are blocked. The launcher git-diff check remains authoritative if the session env stamp is unset or mutated.
+
 ## [0.4.5] - 2026-12-27
 
 ### Added

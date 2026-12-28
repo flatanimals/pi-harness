@@ -36,6 +36,7 @@ import {
   type FrozenReferenceSuite,
   type ReferenceTestRecord,
 } from "./reference-tests.js";
+import { evaluateAllowedPaths } from "./allowed-paths.js";
 
 export type HandoffStatus =
   | "blocked-at-handoff"
@@ -85,6 +86,8 @@ export interface HandoffReport {
   diffSummary?: string;
   fingerprint: string;
   provenance: HandoffProvenance;
+  /** Paths touched outside `--allow-path`. Present only when the scope check failed. */
+  disallowedPaths?: string[];
 }
 
 export interface HandoffEvalSelection {
@@ -241,6 +244,11 @@ export interface EvaluateHandoffOptions {
   referenceSuite?: FrozenReferenceSuite;
   /** When false, skip reference tests (budget or approval halt). Default true when a suite is present. */
   runReferenceTests?: boolean;
+  /**
+   * Frozen launcher `--allow-path` patterns. When omitted, falls back to
+   * `provenance.allowedPaths`. Never read from `harness.json`.
+   */
+  allowedPaths?: string[];
 }
 
 function reusableChecks(fingerprint: string): { results: HandoffCheckRecord[]; reused: boolean } | null {
@@ -323,15 +331,21 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
   const { commitSummary, diffSummary } = summaries(cwd, options.baseRef);
   const snapshot = options.budgetSnapshot ?? getBudgetSnapshot();
 
-  const frozenProvenance =
-    options.provenance ??
-    computeHandoffProvenance({
-      repoRoot: options.repoRoot,
-      baseRef: options.provenanceBaseRef ?? options.baseRef,
-      baseCommit: resolveBaseCommit(options.repoRoot, options.baseRef),
-      config: options.config,
-      trusted: options.trusted ?? false,
-    });
+  const allowedPaths = options.allowedPaths ?? options.provenance?.allowedPaths ?? [];
+  const frozenProvenance: HandoffProvenance = {
+    ...(options.provenance ??
+      computeHandoffProvenance({
+        repoRoot: options.repoRoot,
+        baseRef: options.provenanceBaseRef ?? options.baseRef,
+        baseCommit: resolveBaseCommit(options.repoRoot, options.baseRef),
+        config: options.config,
+        trusted: options.trusted ?? false,
+        ...(allowedPaths.length > 0 ? { allowedPaths } : {}),
+      })),
+  };
+  if (allowedPaths.length > 0) {
+    frozenProvenance.allowedPaths = [...allowedPaths];
+  }
 
   const report: HandoffReport = {
     status: "ready",
@@ -358,6 +372,19 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
     fingerprint,
     provenance: frozenProvenance,
   };
+
+  const scope =
+    allowedPaths.length > 0
+      ? evaluateAllowedPaths({
+          cwd,
+          baseCommit: frozenProvenance.baseCommit || options.baseRef,
+          allowedPaths,
+          ignorePrefixes: ignore,
+        })
+      : { disallowedPaths: [] as string[] };
+  if (scope.disallowedPaths.length > 0) {
+    report.disallowedPaths = scope.disallowedPaths;
+  }
 
   if (options.budgetExceeded || snapshot.exceeded) {
     report.status = "budget-exceeded";
@@ -458,7 +485,9 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
   if (
     report.checksFailed.length > 0 ||
     report.evalsFailed.length > 0 ||
-    report.referenceTestsFailed.length > 0
+    report.referenceTestsFailed.length > 0 ||
+    (report.disallowedPaths && report.disallowedPaths.length > 0) ||
+    Boolean(scope.error)
   ) {
     report.status = "blocked-at-handoff";
     report.passed = false;
@@ -475,6 +504,12 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
       parts.push(
         `reference tests failed: ${report.referenceTestsFailed.map((t) => t.command).join(", ")}`
       );
+    }
+    if (scope.error) {
+      parts.push(scope.error);
+    }
+    if (report.disallowedPaths && report.disallowedPaths.length > 0) {
+      parts.push(`paths outside --allow-path: ${report.disallowedPaths.join(", ")}`);
     }
     report.reason = parts.join("; ");
   }
@@ -510,9 +545,16 @@ export function formatHandoffReport(report: HandoffReport): string {
     const reference = report.provenance.referenceSuiteSha256
       ? ` referenceSuiteSha256=${report.provenance.referenceSuiteSha256.slice(0, 12)}`
       : "";
+    const allowed =
+      report.provenance.allowedPaths && report.provenance.allowedPaths.length > 0
+        ? ` allowedPaths=${report.provenance.allowedPaths.join(",")}`
+        : "";
     lines.push(
-      `provenance harnessVersion=${report.provenance.harnessVersion} baseCommit=${shortCommit} effectiveConfigSha256=${shortConfig}${reference}`
+      `provenance harnessVersion=${report.provenance.harnessVersion} baseCommit=${shortCommit} effectiveConfigSha256=${shortConfig}${reference}${allowed}`
     );
+  }
+  if (report.disallowedPaths && report.disallowedPaths.length > 0) {
+    lines.push(`disallowedPaths ${report.disallowedPaths.join(", ")}`);
   }
   if ((report.referenceTestsRan ?? []).length > 0) {
     lines.push(

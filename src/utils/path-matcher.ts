@@ -38,6 +38,25 @@ export function pathMatchesPattern(path: string, pattern: string, cwd: string = 
   return matchesTarget(toMatchTarget(path, cwd), pattern);
 }
 
+/**
+ * Match a repo-relative POSIX path against a pattern without resolving the
+ * filesystem. Git diffs report tree paths, including deleted files and
+ * symlink names; those names are what `--allow-path` must judge.
+ *
+ * Paths that escape the repo (`..`, absolute) never match.
+ */
+export function relativePathMatchesPattern(relPath: string, pattern: string): boolean {
+  let normalized = relPath.replace(/\\/g, "/");
+  if (normalized.startsWith("./")) normalized = normalized.slice(2);
+  if (!normalized || normalized === ".") {
+    return matchesTarget({ relative: ".", components: [] }, pattern);
+  }
+  if (normalized.startsWith("/") || normalized === ".." || normalized.startsWith("../") || normalized.includes("/../") || normalized.endsWith("/..")) {
+    return false;
+  }
+  return matchesTarget({ relative: normalized, components: normalized.split("/") }, pattern);
+}
+
 interface MatchTarget {
   /** Repo-relative POSIX path, or null when the path is outside the repo. */
   relative: string | null;

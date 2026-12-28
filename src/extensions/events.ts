@@ -66,7 +66,7 @@ export interface HandoffEvent {
 }
 
 export interface BlockEvent {
-  source: "protected-paths" | "secret-scan" | "ref-guard" | "budget-gate" | "handoff-gate";
+  source: "protected-paths" | "allowed-paths" | "secret-scan" | "ref-guard" | "budget-gate" | "handoff-gate";
   /** The tool call that was blocked. */
   toolCallId: string;
   tool: string;

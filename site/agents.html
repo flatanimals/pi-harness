@@ -122,6 +122,7 @@ pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns
 pi-harness run --prompt-file prompt.txt --push-branch
 pi-harness run --prompt-file prompt.txt --reference-suite /opt/orchestrator/reference/suite.json
 pi-harness run --prompt-file prompt.txt --reference-dir /opt/orchestrator/reference --reference-command "npm test" --reference-timeout 120000
+pi-harness run --prompt-file prompt.txt --allow-path "src/auth/**" --allow-path "tests/auth/**"
 pi-harness run prune</code></pre>
       </div>
       <div class="table-wrap">
@@ -148,7 +149,7 @@ pi-harness run prune</code></pre>
             </tr>
             <tr>
               <td><code>run</code></td>
-              <td><code>--prompt-file</code>, <code>--base-ref</code>, <code>--max-cost</code>, <code>--max-turns</code>, <code>--max-wall-clock</code>, <code>--push-branch</code>, <code>--env-mode</code>, <code>--allow-env</code>, <code>--reference-suite</code>, <code>--reference-dir</code>, <code>--reference-command</code>, <code>--reference-timeout</code></td>
+              <td><code>--prompt-file</code>, <code>--base-ref</code>, <code>--max-cost</code>, <code>--max-turns</code>, <code>--max-wall-clock</code>, <code>--push-branch</code>, <code>--env-mode</code>, <code>--allow-env</code>, <code>--allow-path</code>, <code>--reference-suite</code>, <code>--reference-dir</code>, <code>--reference-command</code>, <code>--reference-timeout</code></td>
               <td><code>--base-ref</code> default <code>HEAD</code>, peeled to a commit. Launcher caps default <code>5</code> / <code>50</code> / <code>1800000</code>. CLI overrides <code>harness.json</code>. Push stays off unless opted in and status is <code>ready</code>. Default child env is <code>containment.env.mode: "allowlist"</code>.</td>
             </tr>
             <tr>
@@ -203,6 +204,7 @@ pi-harness run prune</code></pre>
             <tr><td><code>gitStatusSummary</code></td><td>string, optional</td><td>Present when the tree is dirty.</td></tr>
             <tr><td><code>incompleteReason</code></td><td>string, optional</td><td>Present when uncommitted files are not on the branch.</td></tr>
             <tr><td><code>changedFiles</code></td><td>string[]</td><td>Files changed since the base ref.</td></tr>
+            <tr><td><code>disallowedPaths</code></td><td>string[], optional</td><td>Sorted unique paths touched outside <code>--allow-path</code>. Present only when the launcher scope check failed.</td></tr>
             <tr><td><code>checksRan</code>, <code>checksFailed</code></td><td>object[]</td><td>Each record: <code>component</code> string, <code>checkType</code> <code>test</code>|<code>lint</code>|<code>typecheck</code>|<code>eval</code>, <code>success</code> boolean.</td></tr>
             <tr><td><code>checksReused</code></td><td>boolean</td><td><code>true</code> only when in-process checks-gate results still match the fingerprint.</td></tr>
             <tr><td><code>evalsRan</code>, <code>evalsFailed</code></td><td>object[]</td><td>Each record: <code>id</code> string, <code>passed</code> boolean, optional <code>error</code>. Filled when <code>handoff.requireEval</code> is true.</td></tr>
@@ -232,6 +234,7 @@ pi-harness run prune</code></pre>
             <tr><td><code>effectiveConfigSha256</code></td><td>string</td><td>SHA-256 of the canonical JSON of the trust-sanitized effective config, including resolved budgets, env policy, and frozen <code>handoff.referenceTests</code> when configured.</td></tr>
             <tr><td><code>evalSuiteSha256</code></td><td>string, optional</td><td>Present when handoff evals ran. Covers <code>.pi/evals.json</code> and every loaded case file.</td></tr>
             <tr><td><code>referenceSuiteSha256</code></td><td>string, optional</td><td>Present when reference tests are configured. Covers frozen overlay bytes and each command’s resolved timeout.</td></tr>
+            <tr><td><code>allowedPaths</code></td><td>string[], optional</td><td>Frozen <code>--allow-path</code> patterns from launcher startup. Absent when the run is unrestricted. Never read from <code>harness.json</code>.</td></tr>
           </tbody>
         </table>
       </div>
@@ -326,7 +329,7 @@ pi-harness run prune</code></pre>
               <td><code>12</code></td>
               <td><code>run</code></td>
               <td>Clean tree removed.</td>
-              <td>Read <code>checksFailed</code>, <code>evalsFailed</code>, and <code>referenceTestsFailed</code> in the launcher handoff file, fix the cause, and retry. Do not treat a previous worktree JSON as proof.</td>
+              <td>Read <code>checksFailed</code>, <code>evalsFailed</code>, <code>referenceTestsFailed</code>, and <code>disallowedPaths</code> in the launcher handoff file, fix the cause, and retry. Do not treat a previous worktree JSON as proof.</td>
             </tr>
             <tr>
               <td><code>13</code></td>
@@ -396,7 +399,8 @@ pi-harness run prune</code></pre>
         <li><strong>Do not trust worktree-local handoff JSON.</strong> Read <code>&lt;runLog.dir&gt;/&lt;runId&gt;.handoff.json</code> from the caller cwd. The launcher re-runs checks and ignores agent-writable worktree copies as proof.</li>
         <li><strong>Reference tests are launcher-owned.</strong> Pass <code>--reference-suite</code> or <code>--reference-command</code> (with optional <code>--reference-dir</code> and <code>--reference-timeout</code>), or set trusted <code>handoff.referenceTests</code>. When a suite is configured, in-session <code>handoff-gate</code> cannot mark <code>ready</code> or authorize <code>git push</code> until the launcher runs the frozen suite against the worker’s finished commit.</li>
         <li><strong>Child env is fail-closed by default.</strong> <code>containment.env.mode</code> defaults to <code>"allowlist"</code>. Provider API keys are scoped to the Pi session only. Checks, evals, git children, secret-scan helpers, and reference tests do not receive those keys unless a trusted operator lists them. <code>HOME</code> stays in the allowlist so Pi can read <code>~/.pi/</code>; env scrubbing does not isolate filesystem reads under <code>HOME</code>. OS-level sandboxing remains the next isolation layer.</li>
-        <li><strong>Read <code>provenance</code> before accepting a branch.</strong> Confirm <code>harnessVersion</code>, peeled <code>baseCommit</code>, <code>configSource</code>, <code>effectiveConfigSha256</code>, and, when used, <code>evalSuiteSha256</code> / <code>referenceSuiteSha256</code>. Treat <code>configDirty: true</code> as a signal that the primary working tree did not match the governing commit.</li>
+        <li><strong>Read <code>provenance</code> before accepting a branch.</strong> Confirm <code>harnessVersion</code>, peeled <code>baseCommit</code>, <code>configSource</code>, <code>effectiveConfigSha256</code>, and, when used, <code>evalSuiteSha256</code> / <code>referenceSuiteSha256</code> / <code>allowedPaths</code>. Treat <code>configDirty: true</code> as a signal that the primary working tree did not match the governing commit. When <code>--allow-path</code> was passed, reject a branch whose <code>disallowedPaths</code> is non-empty.</li>
+        <li><strong><code>--allow-path</code> is launcher-owned.</strong> Repeat the flag to freeze repo-relative globs for one task. Invalid patterns exit <code>14</code>. The launcher git-diff check is authoritative even if the worker mutates <code>PI_HARNESS_ALLOWED_PATHS</code>.</li>
       </ul>
 
       <h2 id="prompt">Drop-in caller prompt snippet</h2>
@@ -413,15 +417,17 @@ When this repository should be changed by Pi under harness gates:
    To verify the finished commit against tests the worker never saw, add
    `--reference-suite /path/to/suite.json` or `--reference-command "npm test"`
    (optional `--reference-dir` and `--reference-timeout`).
+   To scope the task to specific paths, add repeatable `--allow-path "src/auth/**"`.
 3. Read the process exit code and `.pi/runs/&lt;runId&gt;.handoff.json` from the invoke directory.
    The launcher prints `pi-harness run &lt;runId&gt;`. Parse `provenance`
    (`harnessVersion`, `baseRef`, `baseCommit`, `configSource`, `configPath`,
    `configBlobSha`, `configDirty`, `effectiveConfigSha256`, `evalSuiteSha256`,
-   `referenceSuiteSha256`) and `referenceTestsRan` / `referenceTestsFailed`.
+   `referenceSuiteSha256`, `allowedPaths`), `disallowedPaths`, and
+   `referenceTestsRan` / `referenceTestsFailed`.
 4. Exit 0: inspect `git log` / `git diff` on `agent/&lt;runId&gt;`, then open a PR or merge.
 5. Exit 10: stop and fix trust / contained mode. Do not forge `PI_HARNESS_CONTAINED=1`.
 6. Exit 11: raise the matching cap and retry. If a dirty worktree remains, inspect it, then `pi-harness run prune`.
-7. Exit 12: fix the failed checks, evals, or reference tests named in the handoff file, then retry.
+7. Exit 12: fix the failed checks, evals, reference tests, or `disallowedPaths` named in the handoff file, then retry.
 8. Exit 13: inspect the leftover worktree. Never auto-commit it. After handling files, `pi-harness run prune`.
 9. Exit 14: fix setup (git repo, `pi` on PATH, flags, config, base ref, reference suite, push).
 10. Exit 15: read runner stderr, fix, retry. Escalate to a human if the same code repeats.
