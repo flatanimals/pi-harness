@@ -7,13 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-28
+
 ### Added
 
-- Launcher-enforced per-task path scope for `pi-harness run`. Repeatable `--allow-path <pattern>` freezes repo-relative globs at startup. Patterns are anchored at the repo root: `*` matches one segment, `**` matches any segments, and a trailing `/` matches descendants. Leading `!` is rejected. Invalid patterns exit `14`. After the agent exits, the launcher compares every committed `baseCommit`..`HEAD` path plus dirty/untracked files using NUL-delimited git output. Untracked `runLog.dir` artifacts are ignored; committed paths under that directory are not. Renames and copies check both source and destination. Symlink targets that are absolute, escape the repo, or leave `--allow-path` fail closed in both the committed `HEAD` tree and the worktree, including multi-hop chains. Tracked paths marked `assume-unchanged` or `skip-worktree` fail closed at handoff. Out-of-scope paths set handoff status `blocked-at-handoff` (exit `12` on a clean tree), record sorted `disallowedPaths`, and skip `--push-branch`. Git inspection failures record `allowedPathInspectionError`. Frozen patterns are recorded as `provenance.allowedPaths`. Untrusted `harness.json` cannot disable, override, or widen `--allow-path`. In-session `handoff-gate` cannot mark `ready` or authorize `git push` when the diff leaves the allowed scope, and `write`/`edit` tool calls outside that scope are blocked. The launcher git-diff check remains authoritative if the session env stamp is unset or mutated.
+- Launcher-enforced repeatable `--allow-path <glob>` on `pi-harness run`. Patterns freeze at startup independently of repo config. Globs are root-anchored (`*` one segment, `**` any segments, trailing `/` descendants); leading `!` is rejected and invalid patterns exit `14`. Matching uses a linear-time glob matcher shared with in-session `write`/`edit` guards. After the agent exits, the launcher enforces the scope with NUL-delimited `-z` diff/status across committed, staged, unstaged, and untracked paths, including both rename/copy endpoints and committed `runLog.dir` paths. Untracked `runLog.dir` artifacts are ignored. Symlink targets are verified independently in `HEAD` and the worktree, including multi-hop chains. Tracked paths marked `assume-unchanged` or `skip-worktree` fail closed. Violations set `blocked-at-handoff` (exit `12` on a clean tree), record `provenance.allowedPaths`, `disallowedPaths`, `hiddenIndexPaths`, and `allowedPathInspectionError` in `.handoff.json`, and skip `--push-branch`. Untrusted `harness.json` cannot disable, override, or widen `--allow-path`. In-session `handoff-gate` cannot mark `ready` or authorize `git push` when the diff leaves the allowed scope.
 
 ### Changed
 
-- Install docs, CLI help, the `init` warning, and the pre-commit hook message now point only at GitHub / source installs (`git clone`, `npm ci`, `npm install -g ./pi-harness`, `npm install -D github:flatanimals/pi-harness`, and `npx --package github:flatanimals/pi-harness`).
+- Installation docs and CLI messages now describe GitHub/source installation only (`git clone`, `npm ci`, `npm install -g ./pi-harness`, `npm install -D github:flatanimals/pi-harness`, and `npx --package github:flatanimals/pi-harness`). npm registry install and publish references were removed.
 
 ## [0.4.5] - 2026-12-27
 
@@ -289,7 +291,8 @@ Bare `npx pi-harness` resolves an unrelated package.
 - The untrusted-project secret-scan test used a low-entropy fake key that gitleaks ignores, so it
   failed on any machine with gitleaks installed.
 
-[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/flatanimals/pi-harness/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/flatanimals/pi-harness/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/flatanimals/pi-harness/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/flatanimals/pi-harness/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/flatanimals/pi-harness/compare/v0.4.2...v0.4.3
