@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -7,6 +7,7 @@ import {
   collectTouchedPaths,
   evaluateAllowedPaths,
   findDisallowedPaths,
+  listHiddenIndexPaths,
   freezeAllowedPaths,
   parseAllowedPathsEnv,
   parseNameStatusZ,
@@ -264,5 +265,43 @@ describe("evaluateAllowedPaths symlink targets", () => {
     const report = evaluateAllowedPaths({ cwd: root, baseCommit: base, allowedPaths: ["src/**"] });
     expect(report.disallowedPaths).toEqual([]);
     expect(report.error).toBeUndefined();
+  });
+
+  it("still blocks a committed escaping symlink when the worktree file is replaced and assume-unchanged", () => {
+    const base = git(root, "rev-parse", "HEAD").trim();
+    symlinkSync("../outside.txt", join(root, "src", "escape"));
+    git(root, "add", "src/escape");
+    git(root, "commit", "-m", "escape");
+    unlinkSync(join(root, "src", "escape"));
+    writeFileSync(join(root, "src", "escape"), "regular\n");
+    git(root, "update-index", "--assume-unchanged", "src/escape");
+    const report = evaluateAllowedPaths({ cwd: root, baseCommit: base, allowedPaths: ["src/**"] });
+    expect(report.disallowedPaths).toContain("src/escape");
+  });
+});
+
+describe("listHiddenIndexPaths", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "allow-hidden-"));
+    git(root, "init");
+    git(root, "config", "user.email", "allow@example.com");
+    git(root, "config", "user.name", "Allow");
+    writeFileSync(join(root, "outside.txt"), "o\n");
+    git(root, "add", ".");
+    git(root, "commit", "-m", "init");
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("lists assume-unchanged and skip-worktree paths", () => {
+    git(root, "update-index", "--assume-unchanged", "outside.txt");
+    expect(listHiddenIndexPaths(root)).toEqual({ ok: true, paths: ["outside.txt"] });
+    git(root, "update-index", "--no-assume-unchanged", "outside.txt");
+    git(root, "update-index", "--skip-worktree", "outside.txt");
+    expect(listHiddenIndexPaths(root)).toEqual({ ok: true, paths: ["outside.txt"] });
   });
 });

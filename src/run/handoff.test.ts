@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -633,6 +633,70 @@ describe("evaluateHandoff", () => {
     });
     expect(allowed.status).toBe("ready");
     expect(allowed.disallowedPaths).toBeUndefined();
+  });
+
+  it("blocks a committed escaping symlink shadowed by a regular worktree file", async () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "outside.txt"), "o\n");
+    git(root, "add", ".");
+    git(root, "commit", "-m", "seed");
+    const base = git(root, "rev-parse", "HEAD").trim();
+    symlinkSync("../outside.txt", join(root, "src", "escape"));
+    git(root, "add", "src/escape");
+    git(root, "commit", "-m", "escape");
+    unlinkSync(join(root, "src", "escape"));
+    writeFileSync(join(root, "src", "escape"), "regular\n");
+    git(root, "update-index", "--assume-unchanged", "src/escape");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-shadow",
+      branch: "agent/allow-shadow",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(report.status).toBe("blocked-at-handoff");
+    expect(report.disallowedPaths).toContain("src/escape");
+  });
+
+  it("blocks handoff when assume-unchanged or skip-worktree hides a tracked edit", async () => {
+    writeFileSync(join(root, "outside.txt"), "v1\n");
+    git(root, "add", "outside.txt");
+    git(root, "commit", "-m", "seed outside");
+    const base = git(root, "rev-parse", "HEAD").trim();
+
+    writeFileSync(join(root, "outside.txt"), "v2\n");
+    git(root, "update-index", "--assume-unchanged", "outside.txt");
+    const assumed = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-assume",
+      branch: "agent/allow-assume",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(assumed.status).toBe("blocked-at-handoff");
+    expect(assumed.hiddenIndexPaths).toContain("outside.txt");
+    expect(assumed.disallowedPaths).toContain("outside.txt");
+    expect(assumed.reason).toMatch(/index bits hide tracked paths/);
+
+    git(root, "update-index", "--no-assume-unchanged", "outside.txt");
+    git(root, "checkout", "--", "outside.txt");
+    writeFileSync(join(root, "outside.txt"), "v3\n");
+    git(root, "update-index", "--skip-worktree", "outside.txt");
+    const skipped = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-skip",
+      branch: "agent/allow-skip",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(skipped.status).toBe("blocked-at-handoff");
+    expect(skipped.hiddenIndexPaths).toContain("outside.txt");
   });
 
   it("reuses a frozen evalSuiteSha256 instead of rehashing the worktree", async () => {

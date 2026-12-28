@@ -75,6 +75,20 @@ describe("allowed-paths extension", () => {
     );
   });
 
+  it("blocks a two-hop symlink chain that escapes --allow-path", async () => {
+    process.env.PI_HARNESS_ALLOWED_PATHS = JSON.stringify(["src/**"]);
+    mkdirSync(join(repo, "src"), { recursive: true });
+    symlinkSync("b", join(repo, "src", "a"));
+    symlinkSync("../outside.txt", join(repo, "src", "b"));
+    const { call } = setup(repo);
+    expect(await call("write", { path: "src/a", content: "nope" })).toEqual(
+      expect.objectContaining({ block: true })
+    );
+    expect(await call("edit", { path: "src/a", edits: [] })).toEqual(
+      expect.objectContaining({ block: true })
+    );
+  });
+
   it("fails closed when provenance is corrupt and the dedicated stamp is absent", async () => {
     delete process.env.PI_HARNESS_ALLOWED_PATHS;
     process.env.PI_HARNESS_PROVENANCE = "{]";

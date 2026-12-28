@@ -158,6 +158,12 @@ describe("allowPathMatchesPattern", () => {
     expect(allowPathMatchesPattern("docs/README.md", "*.md")).toBe(false);
     expect(allowPathMatchesPattern("docs/README.md", "**/*.md")).toBe(true);
   });
+
+  it("rejects a pathological star pattern in well under 50ms", () => {
+    const started = Date.now();
+    expect(allowPathMatchesPattern("a".repeat(240), "*a*a*a*a*a*a*a*a*a*a*b")).toBe(false);
+    expect(Date.now() - started).toBeLessThan(50);
+  });
 });
 
 describe("isPathInsideRoot", () => {

@@ -18,7 +18,7 @@ export const ALLOWED_PATHS_ENV = "PI_HARNESS_ALLOWED_PATHS";
 
 const CONTROL_BYTES = /[\u0000-\u001f\u007f]/;
 const WINDOWS_DRIVE = /^[A-Za-z]:/;
-const MAX_SYMLINK_HOPS = 32;
+const MAX_SYMLINK_HOPS = 40;
 
 export type AllowPathValidation = { ok: true; pattern: string } | { ok: false; error: string };
 
@@ -283,6 +283,10 @@ export function collectTouchedPaths(
     if (entry.original) names.add(entry.original);
   }
 
+  const hidden = listHiddenIndexPaths(cwd);
+  if (!hidden.ok) return hidden;
+  for (const path of hidden.paths) names.add(path);
+
   const paths = [...names].filter((path) => path.length > 0);
   return { ok: true, paths };
 }
@@ -292,7 +296,9 @@ function readWorktreeSymlinkTarget(cwd: string, relPath: string): string | null 
     const st = lstatSync(join(cwd, relPath));
     if (!st.isSymbolicLink()) return null;
     return readlinkSync(join(cwd, relPath));
-  } catch {
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? String((err as { code?: unknown }).code) : "";
+    if (code === "ENOENT") return null;
     return undefined;
   }
 }
@@ -341,10 +347,32 @@ function resolveSymlinkHop(
   return { ok: true, rel: joined };
 }
 
+function followSymlinkChain(
+  start: string,
+  allowedPaths: string[],
+  readTarget: (relPath: string) => string | null | undefined
+): boolean {
+  const seen = new Set<string>();
+  let current = start;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    if (seen.has(current)) return true;
+    seen.add(current);
+    const target = readTarget(current);
+    if (target === undefined) return true;
+    if (target === null) return false;
+    const resolved = resolveSymlinkHop(current, target);
+    if (!resolved.ok) return true;
+    if (!pathIsAllowed(resolved.rel, allowedPaths)) return true;
+    current = resolved.rel;
+  }
+  return true;
+}
+
 /**
  * True when `relPath` is a symlink whose target is absolute, escapes the
- * repo, or resolves to a repo-relative path outside `allowedPaths`.
- * Inspection failures fail closed.
+ * repo, loops, or resolves outside `allowedPaths` in either the committed
+ * `HEAD` tree or the worktree. The two views are checked independently so a
+ * regular worktree file cannot hide a committed escaping symlink.
  */
 export function symlinkTargetDisallowed(
   cwd: string,
@@ -352,28 +380,41 @@ export function symlinkTargetDisallowed(
   allowedPaths: string[],
   head?: string
 ): boolean {
-  const seen = new Set<string>();
-  let current = relPath;
-  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
-    if (seen.has(current)) return true;
-    seen.add(current);
-
-    const worktree = readWorktreeSymlinkTarget(cwd, current);
-    let target: string | null | undefined = worktree;
-    if (worktree === undefined) {
-      const rev = head ?? "HEAD";
-      target = readGitSymlinkTarget(cwd, rev, current);
-      if (target === undefined) return true;
-    }
-    if (target === null) return false;
-    if (target === undefined) return true;
-
-    const resolved = resolveSymlinkHop(current, target);
-    if (!resolved.ok) return true;
-    if (!pathIsAllowed(resolved.rel, allowedPaths)) return true;
-    current = resolved.rel;
+  const rev = head ?? "HEAD";
+  if (followSymlinkChain(relPath, allowedPaths, (path) => readGitSymlinkTarget(cwd, rev, path))) {
+    return true;
   }
-  return true;
+  if (followSymlinkChain(relPath, allowedPaths, (path) => readWorktreeSymlinkTarget(cwd, path))) {
+    return true;
+  }
+  return false;
+}
+
+function isHiddenIndexTag(tag: string): boolean {
+  if (tag === "S" || tag === "?") return true;
+  return tag.length === 1 && tag !== tag.toUpperCase();
+}
+
+/**
+ * Paths marked assume-unchanged (lowercase `ls-files -v` tag) or
+ * skip-worktree (`S`). Those bits hide worktree edits from status/diff.
+ */
+export function listHiddenIndexPaths(
+  cwd: string
+): { ok: true; paths: string[] } | { ok: false; error: string } {
+  const listed = git(cwd, ["ls-files", "-v", "-z"]);
+  if (listed.status !== 0) {
+    return { ok: false, error: "allowed-path check could not read git ls-files -v -z" };
+  }
+  const paths: string[] = [];
+  for (const entry of listed.stdout.split("\0")) {
+    if (entry.length < 3) continue;
+    const tag = entry[0]!;
+    const path = entry[1] === " " ? entry.slice(2) : entry.slice(1);
+    if (path && isHiddenIndexTag(tag)) paths.push(path);
+  }
+  paths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return { ok: true, paths };
 }
 
 export function evaluateAllowedPaths(options: {

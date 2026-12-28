@@ -98,15 +98,34 @@ function matchAllowFrom(pathSegs: string[], patSegs: string[], pi: number, si: n
   return matchAllowSegment(pathSegs[si]!, pat) && matchAllowFrom(pathSegs, patSegs, pi + 1, si + 1);
 }
 
+/**
+ * Linear-time / O(N*M) glob match for one path segment. `*` and `?` never
+ * cross `/` because callers already split on path separators. No regex, so
+ * pathological patterns such as `*a*a*a*...*b` cannot backtrack.
+ */
 function matchAllowSegment(value: string, pattern: string): boolean {
-  let re = "";
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i]!;
-    if (c === "*") re += "[^/]*";
-    else if (c === "?") re += "[^/]";
-    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  let s = 0;
+  let p = 0;
+  let star = -1;
+  let match = 0;
+  while (s < value.length) {
+    if (p < pattern.length && (pattern[p] === "?" || pattern[p] === value[s])) {
+      s++;
+      p++;
+    } else if (p < pattern.length && pattern[p] === "*") {
+      star = p;
+      match = s;
+      p++;
+    } else if (star !== -1) {
+      p = star + 1;
+      match++;
+      s = match;
+    } else {
+      return false;
+    }
   }
-  return new RegExp(`^${re}$`).test(value);
+  while (p < pattern.length && pattern[p] === "*") p++;
+  return p === pattern.length;
 }
 
 interface MatchTarget {
