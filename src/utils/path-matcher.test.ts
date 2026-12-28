@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { isPathProtected, isPathExempt, isPathInsideRoot } from "./path-matcher.js";
+import { isPathProtected, isPathExempt, isPathInsideRoot, allowPathMatchesPattern } from "./path-matcher.js";
 
 describe("isPathProtected", () => {
   const protectedPaths = [".env", ".git/", "node_modules/", ".pi/harness.json", "harness.json", "config/secrets/**"];
@@ -131,6 +131,38 @@ describe("isPathExempt with a session cwd", () => {
 
   it("does not exempt paths that escape the planDir", () => {
     expect(isPathExempt("docs/plans/../../src/index.ts", ["docs/plans/**"], "/repo")).toBe(false);
+  });
+});
+
+describe("allowPathMatchesPattern", () => {
+  it("matches exact files, globs, and dotfiles without ignoring leading dots", () => {
+    expect(allowPathMatchesPattern("src/auth/login.ts", "src/auth/**")).toBe(true);
+    expect(allowPathMatchesPattern("src/auth/nested/a.ts", "src/**")).toBe(true);
+    expect(allowPathMatchesPattern("foo.test.ts", "*.test.ts")).toBe(true);
+    expect(allowPathMatchesPattern("src/foo.test.ts", "**/*.test.ts")).toBe(true);
+    expect(allowPathMatchesPattern(".github/workflows/ci.yml", ".github/**")).toBe(true);
+    expect(allowPathMatchesPattern(".pi/harness.json", ".pi/harness.json")).toBe(true);
+    expect(allowPathMatchesPattern("src/index.ts", "src/auth/**")).toBe(false);
+    expect(allowPathMatchesPattern("../secret", "src/**")).toBe(false);
+  });
+
+  it("anchors patterns to the repo root and does not widen * across segments", () => {
+    expect(allowPathMatchesPattern("src/nested/secret.ts", "src/*")).toBe(false);
+    expect(allowPathMatchesPattern("src/a.ts", "src/*")).toBe(true);
+    expect(allowPathMatchesPattern("lib/src/x.ts", "src")).toBe(false);
+    expect(allowPathMatchesPattern("src", "src")).toBe(true);
+    expect(allowPathMatchesPattern("src/nested/a.ts", "src/")).toBe(true);
+    expect(allowPathMatchesPattern("src/nested/a.ts", "src/**")).toBe(true);
+    expect(allowPathMatchesPattern("src/foo.test.ts", "*.test.ts")).toBe(false);
+    expect(allowPathMatchesPattern("README.md", "*.md")).toBe(true);
+    expect(allowPathMatchesPattern("docs/README.md", "*.md")).toBe(false);
+    expect(allowPathMatchesPattern("docs/README.md", "**/*.md")).toBe(true);
+  });
+
+  it("rejects a pathological star pattern in well under 50ms", () => {
+    const started = Date.now();
+    expect(allowPathMatchesPattern("a".repeat(240), "*a*a*a*a*a*a*a*a*a*a*b")).toBe(false);
+    expect(Date.now() - started).toBeLessThan(50);
   });
 });
 

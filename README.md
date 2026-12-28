@@ -80,24 +80,13 @@ npm install -D github:flatanimals/pi-harness
 
 Or pass `--no-hooks` to `init` and skip the hook. Scan flags: [CLI scan](https://flatanimals.github.io/pi-harness/cli.html#scan).
 
-### Option 2: Install from npm (coming soon, not yet published)
-
-`@flatanimals/pi-harness` is not on npm yet. Once it is published, these will work:
-
-```bash
-npx @flatanimals/pi-harness init
-pi install npm:@flatanimals/pi-harness
-```
-
-Use the scoped name. Bare `npx pi-harness` is an unrelated package.
-
-### Option 3: Try without installing
+### Option 2: Try without installing
 
 ```bash
 pi -e git:github.com/flatanimals/pi-harness
 ```
 
-### Option 4: Clone and copy
+### Option 3: Clone and copy
 
 ```bash
 git clone https://github.com/flatanimals/pi-harness.git
@@ -169,7 +158,9 @@ Additive settings (`protectedPaths`, component `paths`, `checks`, `runLog.enable
 
 `pi-harness run` creates a linked worktree on `agent/<runId>`, stamps containment metadata, and spawns headless Pi inside that worktree. `--base-ref` is peeled to a commit (`<ref>^{commit}`). Governing `harness.json` is loaded from that `baseCommit` tree (`.pi/harness.json`, then `harness.json`). A dirty or untracked working-tree config does not govern the run; missing committed config uses defaults. When the primary checkout has a gitignored `node_modules` tree, the launcher symlinks it into the worktree so contained checks can run. A clean exit removes the worktree directory and keeps the local branch. A dirty exit leaves the worktree on disk, prints `git status`, prints `pi-harness run prune`, and marks the handoff incomplete. Uncommitted files are never auto-committed.
 
-The launcher writes `<runLog.dir>/<runId>.handoff.json` in the directory where you invoked the command (default `.pi/runs`). That file is an inspection artifact: the launcher re-runs checks itself and does not treat a worktree handoff JSON as proof that checks passed. Every report includes a launcher-computed `provenance` object: `harnessVersion`, `baseRef`, `baseCommit`, `configSource` (`defaults`, `trusted-repo`, or `untrusted-sanitized`), optional `configPath`, optional `configBlobSha`, optional `configDirty` (present when working-tree config bytes differ from `baseCommit`), `effectiveConfigSha256`, optional `evalSuiteSha256` when handoff evals ran, and optional `referenceSuiteSha256` when reference tests are configured.
+The launcher writes `<runLog.dir>/<runId>.handoff.json` in the directory where you invoked the command (default `.pi/runs`). That file is an inspection artifact: the launcher re-runs checks itself and does not treat a worktree handoff JSON as proof that checks passed. Every report includes a launcher-computed `provenance` object: `harnessVersion`, `baseRef`, `baseCommit`, `configSource` (`defaults`, `trusted-repo`, or `untrusted-sanitized`), optional `configPath`, optional `configBlobSha`, optional `configDirty` (present when working-tree config bytes differ from `baseCommit`), `effectiveConfigSha256`, optional `evalSuiteSha256` when handoff evals ran, optional `referenceSuiteSha256` when reference tests are configured, and optional `allowedPaths` when `--allow-path` is set.
+
+Repeatable `--allow-path <pattern>` scopes a task to repo-relative globs such as `src/auth/**`. Patterns are anchored at the repo root: `*` matches within one path segment, `**` matches zero or more segments, a trailing slash (`src/`) matches descendants, and a bare name (`src`) matches only that root path. `*.md` matches root Markdown files; `**/*.md` matches Markdown at any depth. Leading `!` negation is rejected. Patterns are validated at startup (exit `14` when invalid) and frozen before Pi starts. `harness.json` cannot disable, override, or widen that list. After the session, the launcher inspects every committed path from `baseCommit` to the finished `HEAD`, plus dirty or untracked files, using NUL-delimited git output. Untracked files under `runLog.dir` are ignored; committed or tracked paths under that directory are not. Renames and copies check both the source and destination path. Symlink targets are resolved relative to the symlink in both the committed `HEAD` tree and the worktree, including multi-hop chains: absolute targets, targets that escape the repo, loops, and targets outside `--allow-path` fail closed. Tracked paths marked `assume-unchanged` or `skip-worktree` fail closed at handoff and record `hiddenIndexPaths`. Any touched path outside the allowed globs sets status `blocked-at-handoff`, records sorted `disallowedPaths`, and skips `--push-branch`. Git inspection failures record `allowedPathInspectionError`. In-session `write`/`edit` calls outside the scope are blocked, including writes that follow a multi-hop symlink chain out of scope; `bash` writes still fail closed at the launcher git-diff check.
 
 Optional immutable reference tests (`handoff.referenceTests`, or CLI `--reference-suite`, or `--reference-command` with optional `--reference-dir`) are frozen at launcher startup, including overlay bytes and each command's resolved timeout. `--reference-timeout` sets the default timeout for commands that omit `timeout`. After the agent exits, the launcher runs the frozen suite in an ephemeral detached worktree at the agent's finished commit, so `agent/<runId>` stays free of reference files. Overlay sources that are symlinks fail closed. Overlay destinations that escape the verification tree or target `.git` fail closed; an in-tree destination symlink is unlinked before the frozen bytes are written. Timed-out commands receive process-group `SIGKILL`. Verification children use the scrubbed env without provider keys. Failing reference tests block handoff. While reference tests are configured, in-session `handoff-gate` cannot mark `ready` or authorize `git push`.
 
@@ -183,12 +174,13 @@ pi-harness run --prompt-file prompt.txt --base-ref main --max-cost 5 --max-turns
 pi-harness run --prompt "implement the change" --push-branch
 pi-harness run --prompt "implement the change" --reference-suite reference/suite.json
 pi-harness run --prompt "implement the change" --reference-command "npm test" --reference-timeout 120000
+pi-harness run --prompt "implement the change" --allow-path "src/auth/**" --allow-path "tests/auth/**"
 pi-harness run prune
 ```
 
 Exit codes: `0` clean handoff, `10` containment or headless approval blocked, `11` budget exceeded, `12` handoff failed, `13` dirty worktree, `14` setup error, `15` runner error. A dirty tree returns `13`, or `11` if a budget also tripped; `10`, `12`, and `15` apply only on a clean tree. Flags: [CLI run](https://flatanimals.github.io/pi-harness/cli.html#run). Recovery: [operations](https://flatanimals.github.io/pi-harness/operations.html#troubleshooting). Worktrees: [lifecycle](https://flatanimals.github.io/pi-harness/operations.html#worktrees).
 
-External orchestrators should treat the launcher `.handoff.json` as the machine-readable contract: parse `provenance` (`harnessVersion`, `baseRef`, `baseCommit`, `configSource`, `configPath`, `configBlobSha`, `configDirty`, `effectiveConfigSha256`, `evalSuiteSha256`, `referenceSuiteSha256`) and `referenceTestsRan` / `referenceTestsFailed`. Pass `--reference-suite` or `--reference-command` (optional `--reference-dir` and `--reference-timeout`) so the launcher can verify the worker’s finished commit against tests the worker never saw. Caller-agent details: [agents guide](https://flatanimals.github.io/pi-harness/agents.html).
+External orchestrators should treat the launcher `.handoff.json` as the machine-readable contract: parse `provenance` (`harnessVersion`, `baseRef`, `baseCommit`, `configSource`, `configPath`, `configBlobSha`, `configDirty`, `effectiveConfigSha256`, `evalSuiteSha256`, `referenceSuiteSha256`, `allowedPaths`), `disallowedPaths`, `allowedPathInspectionError`, and `referenceTestsRan` / `referenceTestsFailed`. Pass `--allow-path` to freeze a per-task path scope, and `--reference-suite` or `--reference-command` (optional `--reference-dir` and `--reference-timeout`) so the launcher can verify the worker’s finished commit against tests the worker never saw. Caller-agent details: [agents guide](https://flatanimals.github.io/pi-harness/agents.html).
 
 ## Eval suite (`pi-harness eval`)
 
@@ -263,7 +255,7 @@ Planned: `python/` (FastAPI / Django), `go/`.
 
 Pi supports three installation methods:
 
-1. **git package**: `pi install git:github.com/flatanimals/pi-harness` (the npm form, `pi install npm:@flatanimals/pi-harness`, is coming soon, not yet published)
+1. **git package**: `pi install git:github.com/flatanimals/pi-harness`
    - Installed to `~/.pi/agent/packages/`
    - Extensions, skills, prompts auto-discovered
    - Updates with `pi update --extensions`

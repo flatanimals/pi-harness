@@ -8,6 +8,7 @@ import { ensureInSessionChildEnv } from "../run/child-env.js";
 import { registerEffectiveConfigSnapshot } from "./effective-config.js";
 import approvalGate from "./approval-gate.js";
 import protectedPaths from "./protected-paths.js";
+import allowedPathsGuard from "./allowed-paths.js";
 import checksGate from "./checks-gate.js";
 import runLog from "./run-log.js";
 import secretScan from "./secret-scan.js";
@@ -37,6 +38,7 @@ export default function piHarness(pi: ExtensionAPI): void {
   ensureInSessionChildEnv();
   registerEffectiveConfigSnapshot(pi);
   protectedPaths(pi);
+  allowedPathsGuard(pi);
   secretScan(pi);
   refGuard(pi);
   budgetGate(pi);
@@ -51,6 +53,7 @@ export default function piHarness(pi: ExtensionAPI): void {
 export {
   approvalGate,
   protectedPaths,
+  allowedPathsGuard,
   checksGate,
   runLog,
   secretScan,

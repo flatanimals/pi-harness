@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -469,6 +469,234 @@ describe("evaluateHandoff", () => {
       config: getDefaultConfig(),
     });
     expect(report.provenance.configSource).toBe("untrusted-sanitized");
+  });
+
+  it("records allowedPaths and stays ready when every change is in scope", async () => {
+    const base = git(root, "rev-parse", "HEAD").trim();
+    mkdirSync(join(root, "src", "auth"), { recursive: true });
+    writeFileSync(join(root, "src", "auth", "login.ts"), "ok\n");
+    git(root, "add", "src/auth/login.ts");
+    git(root, "commit", "-m", "auth");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-ready",
+      branch: "agent/allow-ready",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/auth/**"],
+    });
+    expect(report.status).toBe("ready");
+    expect(report.passed).toBe(true);
+    expect(report.provenance.allowedPaths).toEqual(["src/auth/**"]);
+    expect(report.disallowedPaths).toBeUndefined();
+  });
+
+  it("blocks handoff when a committed path is outside --allow-path", async () => {
+    const base = git(root, "rev-parse", "HEAD").trim();
+    writeFileSync(join(root, "outside.txt"), "nope\n");
+    git(root, "add", "outside.txt");
+    git(root, "commit", "-m", "outside");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-block",
+      branch: "agent/allow-block",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(report.status).toBe("blocked-at-handoff");
+    expect(report.passed).toBe(false);
+    expect(report.disallowedPaths).toEqual(["outside.txt"]);
+    expect(report.reason).toMatch(/paths outside --allow-path/);
+    expect(formatHandoffReport(report)).toContain("disallowedPaths outside.txt");
+  });
+
+  it("blocks rename pairs that cross the allow-path boundary", async () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "secret.txt"), "s\n");
+    writeFileSync(join(root, "src", "keep.ts"), "k\n");
+    git(root, "add", ".");
+    git(root, "commit", "-m", "files");
+    const base = git(root, "rev-parse", "HEAD").trim();
+
+    git(root, "mv", "secret.txt", "src/secret.txt");
+    git(root, "commit", "-m", "rename in");
+    const inbound = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "rename-in",
+      branch: "agent/rename-in",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(inbound.status).toBe("blocked-at-handoff");
+    expect(inbound.disallowedPaths).toContain("secret.txt");
+
+    git(root, "reset", "--hard", base);
+    git(root, "mv", "src/keep.ts", "keep.ts");
+    git(root, "commit", "-m", "rename out");
+    const outbound = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "rename-out",
+      branch: "agent/rename-out",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(outbound.status).toBe("blocked-at-handoff");
+    expect(outbound.disallowedPaths).toContain("keep.ts");
+    expect(outbound.changedFiles).toEqual(expect.arrayContaining(["keep.ts"]));
+  });
+
+  it("handles spaced filenames and still enforces requireChecks", async () => {
+    const base = git(root, "rev-parse", "HEAD").trim();
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "file with space.ts"), "x\n");
+    git(root, "add", "src/file with space.ts");
+    git(root, "commit", "-m", "spaced");
+    const config = getDefaultConfig();
+    config.handoff.requireChecks = true;
+    config.components = [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }];
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-checks",
+      branch: "agent/allow-checks",
+      baseRef: base,
+      config,
+      allowedPaths: ["src/**"],
+    });
+    expect(report.changedFiles).toContain("src/file with space.ts");
+    expect(report.disallowedPaths).toBeUndefined();
+    expect(report.status).toBe("blocked-at-handoff");
+    expect(report.checksFailed.length).toBeGreaterThan(0);
+  });
+
+  it("blocks a committed file under runLog.dir", async () => {
+    const base = git(root, "rev-parse", "HEAD").trim();
+    mkdirSync(join(root, ".pi", "runs"), { recursive: true });
+    writeFileSync(join(root, ".pi", "runs", "payload.txt"), "p\n");
+    git(root, "add", "-f", ".pi/runs/payload.txt");
+    git(root, "commit", "-m", "force runlog");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-runlog",
+      branch: "agent/allow-runlog",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(report.status).toBe("blocked-at-handoff");
+    expect(report.disallowedPaths).toContain(".pi/runs/payload.txt");
+  });
+
+  it("blocks symlink targets that escape --allow-path", async () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "b.ts"), "b\n");
+    writeFileSync(join(root, "outside.txt"), "o\n");
+    git(root, "add", ".");
+    git(root, "commit", "-m", "seed links");
+    const base = git(root, "rev-parse", "HEAD").trim();
+
+    symlinkSync("../outside.txt", join(root, "src", "escape-link"));
+    git(root, "add", "src/escape-link");
+    git(root, "commit", "-m", "escape");
+    const escaped = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-escape",
+      branch: "agent/allow-escape",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(escaped.status).toBe("blocked-at-handoff");
+    expect(escaped.disallowedPaths).toContain("src/escape-link");
+
+    git(root, "reset", "--hard", base);
+    symlinkSync("./b.ts", join(root, "src", "a-link"));
+    git(root, "add", "src/a-link");
+    git(root, "commit", "-m", "in scope");
+    const allowed = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-inlink",
+      branch: "agent/allow-inlink",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(allowed.status).toBe("ready");
+    expect(allowed.disallowedPaths).toBeUndefined();
+  });
+
+  it("blocks a committed escaping symlink shadowed by a regular worktree file", async () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "outside.txt"), "o\n");
+    git(root, "add", ".");
+    git(root, "commit", "-m", "seed");
+    const base = git(root, "rev-parse", "HEAD").trim();
+    symlinkSync("../outside.txt", join(root, "src", "escape"));
+    git(root, "add", "src/escape");
+    git(root, "commit", "-m", "escape");
+    unlinkSync(join(root, "src", "escape"));
+    writeFileSync(join(root, "src", "escape"), "regular\n");
+    git(root, "update-index", "--assume-unchanged", "src/escape");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-shadow",
+      branch: "agent/allow-shadow",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(report.status).toBe("blocked-at-handoff");
+    expect(report.disallowedPaths).toContain("src/escape");
+  });
+
+  it("blocks handoff when assume-unchanged or skip-worktree hides a tracked edit", async () => {
+    writeFileSync(join(root, "outside.txt"), "v1\n");
+    git(root, "add", "outside.txt");
+    git(root, "commit", "-m", "seed outside");
+    const base = git(root, "rev-parse", "HEAD").trim();
+
+    writeFileSync(join(root, "outside.txt"), "v2\n");
+    git(root, "update-index", "--assume-unchanged", "outside.txt");
+    const assumed = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-assume",
+      branch: "agent/allow-assume",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(assumed.status).toBe("blocked-at-handoff");
+    expect(assumed.hiddenIndexPaths).toContain("outside.txt");
+    expect(assumed.disallowedPaths).toContain("outside.txt");
+    expect(assumed.reason).toMatch(/index bits hide tracked paths/);
+
+    git(root, "update-index", "--no-assume-unchanged", "outside.txt");
+    git(root, "checkout", "--", "outside.txt");
+    writeFileSync(join(root, "outside.txt"), "v3\n");
+    git(root, "update-index", "--skip-worktree", "outside.txt");
+    const skipped = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-skip",
+      branch: "agent/allow-skip",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(skipped.status).toBe("blocked-at-handoff");
+    expect(skipped.hiddenIndexPaths).toContain("outside.txt");
   });
 
   it("reuses a frozen evalSuiteSha256 instead of rehashing the worktree", async () => {

@@ -42,6 +42,7 @@ describe("handoff-gate extension", () => {
     "PI_HARNESS_REPO_ROOT",
     "PI_HARNESS_PROVENANCE",
     "PI_HARNESS_REFERENCE_TESTS",
+    "PI_HARNESS_ALLOWED_PATHS",
   ] as const;
   const originalEnv: Record<string, string | undefined> = {};
 
@@ -324,6 +325,33 @@ describe("handoff-gate extension", () => {
     const blocked = await h.emit("tool_call", {
       toolName: "bash",
       toolCallId: "push-ref",
+      input: { command: "git push origin agent/gateRun" },
+    });
+    expect(blocked).toEqual(
+      expect.objectContaining({ block: true, reason: expect.stringContaining("handoff-gate") })
+    );
+  });
+
+  it("blocks ready and git push when the diff leaves --allow-path", async () => {
+    git(repo, "add", ".pi/harness.json");
+    git(repo, "commit", "-m", "harness");
+    process.env.PI_HARNESS_BASE_REF = git(repo, "rev-parse", "HEAD").trim();
+    process.env.PI_HARNESS_ALLOWED_PATHS = JSON.stringify(["src/**"]);
+    writeFileSync(join(repo, "outside.txt"), "nope\n");
+    git(repo, "add", "outside.txt");
+    git(repo, "commit", "-m", "outside");
+    const h = setup({ checkCode: 0 });
+    await h.emit("agent_start");
+    await h.emit("agent_before_settle");
+
+    const report = getLastHandoffReport();
+    expect(report?.status).toBe("blocked-at-handoff");
+    expect(report?.passed).toBe(false);
+    expect(report?.disallowedPaths).toContain("outside.txt");
+
+    const blocked = await h.emit("tool_call", {
+      toolName: "bash",
+      toolCallId: "push-allow",
       input: { command: "git push origin agent/gateRun" },
     });
     expect(blocked).toEqual(

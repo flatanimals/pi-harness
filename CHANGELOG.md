@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Launcher-enforced per-task path scope for `pi-harness run`. Repeatable `--allow-path <pattern>` freezes repo-relative globs at startup. Patterns are anchored at the repo root: `*` matches one segment, `**` matches any segments, and a trailing `/` matches descendants. Leading `!` is rejected. Invalid patterns exit `14`. After the agent exits, the launcher compares every committed `baseCommit`..`HEAD` path plus dirty/untracked files using NUL-delimited git output. Untracked `runLog.dir` artifacts are ignored; committed paths under that directory are not. Renames and copies check both source and destination. Symlink targets that are absolute, escape the repo, or leave `--allow-path` fail closed in both the committed `HEAD` tree and the worktree, including multi-hop chains. Tracked paths marked `assume-unchanged` or `skip-worktree` fail closed at handoff. Out-of-scope paths set handoff status `blocked-at-handoff` (exit `12` on a clean tree), record sorted `disallowedPaths`, and skip `--push-branch`. Git inspection failures record `allowedPathInspectionError`. Frozen patterns are recorded as `provenance.allowedPaths`. Untrusted `harness.json` cannot disable, override, or widen `--allow-path`. In-session `handoff-gate` cannot mark `ready` or authorize `git push` when the diff leaves the allowed scope, and `write`/`edit` tool calls outside that scope are blocked. The launcher git-diff check remains authoritative if the session env stamp is unset or mutated.
+
+### Changed
+
+- Install docs, CLI help, the `init` warning, and the pre-commit hook message now point only at GitHub / source installs (`git clone`, `npm ci`, `npm install -g ./pi-harness`, `npm install -D github:flatanimals/pi-harness`, and `npx --package github:flatanimals/pi-harness`).
+
 ## [0.4.5] - 2026-12-27
 
 ### Added
@@ -232,9 +240,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] - 2026-12-09
 
-First public release. The npm package name is `@flatanimals/pi-harness` (the unscoped
-`pi-harness` name belongs to an unrelated package), but publishing to npm is pending, so for now
-install from GitHub source. The CLI command is `pi-harness`.
+First public release. Install from GitHub source. The CLI command is `pi-harness`.
+Bare `npx pi-harness` resolves an unrelated package.
 
 ### Added
 
@@ -253,9 +260,8 @@ install from GitHub source. The CLI command is `pi-harness`.
 - Trust policy (#4): in a project Pi has not trusted, `harness.json` can add protections but
   cannot weaken the gates or run its own check commands.
 - MIT `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md` and a README written for newcomers (#5).
-- npm packaging for `@flatanimals/pi-harness` (publish pending): a `files` whitelist (no tests, fixtures or `.pi/` in the
-  package), `publishConfig.access: public`, and a `prepublishOnly` script that runs typecheck
-  and the tests.
+- Package `files` whitelist (no tests, fixtures or `.pi/` in the packed tree) and a
+  `prepublishOnly` script that runs typecheck and the tests.
 - `init` warns when the pre-commit hook it installed has no `pi-harness` binary to run, since
   every commit would fail until one is installed.
 
@@ -271,7 +277,7 @@ install from GitHub source. The CLI command is `pi-harness`.
 - The `peerDependency` on `@earendil-works/pi-coding-agent` is now optional, so
   running the CLI with `npx` no longer downloads the whole Pi agent.
 - The README, CLI help, `init` warning and pre-commit hook message use GitHub-source install
-  commands. The npm package is marked "coming soon, not yet published".
+  commands.
 
 ### Fixed
 

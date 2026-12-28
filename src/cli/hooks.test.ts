@@ -86,7 +86,9 @@ describe("pre-commit hook installer", () => {
     expect(content).toContain("node_modules/.bin/pi-harness");
     expect(content).toContain("PI_HARNESS_SKIP_SCAN");
     expect(content).toContain("npm install -g ./pi-harness");
-    expect(content).toContain("not yet published");
+    expect(content).toContain("git clone https://github.com/flatanimals/pi-harness.git");
+    expect(content).not.toContain("not yet published");
+    expect(content).not.toContain("npx @flatanimals/pi-harness");
   });
 
   it("upgrades an old insecure npx fallback in place", () => {

@@ -38,6 +38,96 @@ export function pathMatchesPattern(path: string, pattern: string, cwd: string = 
   return matchesTarget(toMatchTarget(path, cwd), pattern);
 }
 
+/**
+ * Match a repo-relative POSIX path against a pattern without resolving the
+ * filesystem. Git diffs report tree paths, including deleted files and
+ * symlink names; those names are what `--allow-path` must judge.
+ *
+ * Paths that escape the repo (`..`, absolute) never match.
+ *
+ * Allow-path semantics (distinct from protected/exempt deny-list matching):
+ * - Patterns are anchored to the repo root. A pattern without `/` matches
+ *   only that root name (`src` matches `src`, not `lib/src/x.ts`).
+ * - `*` matches within one path segment and never across `/`.
+ * - `**` matches zero or more path segments.
+ * - A trailing slash (`src/`) matches descendants under that directory
+ *   (equivalent to `src/**`).
+ * - `*` does not implicitly match subtrees of a matched directory
+ *   (`src/*` matches `src/a.ts`, not `src/nested/secret.ts`).
+ */
+export function allowPathMatchesPattern(relPath: string, pattern: string): boolean {
+  let normalized = relPath.replace(/\\/g, "/");
+  if (normalized.startsWith("./")) normalized = normalized.slice(2);
+  if (!normalized || normalized === ".") return false;
+  if (
+    normalized.startsWith("/") ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    normalized.includes("/../") ||
+    normalized.endsWith("/..")
+  ) {
+    return false;
+  }
+
+  let pat = pattern.trim();
+  if (!pat) return false;
+  if (pat.startsWith("./")) pat = pat.slice(2);
+  const directoryPrefix = pat.endsWith("/");
+  if (directoryPrefix) pat = pat.slice(0, -1);
+  if (!pat) return false;
+
+  const pathSegs = normalized.split("/");
+  const patSegs = directoryPrefix ? [...pat.split("/"), "**"] : pat.split("/");
+  return matchAllowSegments(pathSegs, patSegs);
+}
+
+function matchAllowSegments(pathSegs: string[], patSegs: string[]): boolean {
+  return matchAllowFrom(pathSegs, patSegs, 0, 0);
+}
+
+function matchAllowFrom(pathSegs: string[], patSegs: string[], pi: number, si: number): boolean {
+  if (pi === patSegs.length) return si === pathSegs.length;
+  const pat = patSegs[pi]!;
+  if (pat === "**") {
+    for (let k = si; k <= pathSegs.length; k++) {
+      if (matchAllowFrom(pathSegs, patSegs, pi + 1, k)) return true;
+    }
+    return false;
+  }
+  if (si === pathSegs.length) return false;
+  return matchAllowSegment(pathSegs[si]!, pat) && matchAllowFrom(pathSegs, patSegs, pi + 1, si + 1);
+}
+
+/**
+ * Linear-time / O(N*M) glob match for one path segment. `*` and `?` never
+ * cross `/` because callers already split on path separators. No regex, so
+ * pathological patterns such as `*a*a*a*...*b` cannot backtrack.
+ */
+function matchAllowSegment(value: string, pattern: string): boolean {
+  let s = 0;
+  let p = 0;
+  let star = -1;
+  let match = 0;
+  while (s < value.length) {
+    if (p < pattern.length && (pattern[p] === "?" || pattern[p] === value[s])) {
+      s++;
+      p++;
+    } else if (p < pattern.length && pattern[p] === "*") {
+      star = p;
+      match = s;
+      p++;
+    } else if (star !== -1) {
+      p = star + 1;
+      match++;
+      s = match;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.length && pattern[p] === "*") p++;
+  return p === pattern.length;
+}
+
 interface MatchTarget {
   /** Repo-relative POSIX path, or null when the path is outside the repo. */
   relative: string | null;

@@ -317,14 +317,14 @@ export function runChecksSync(
 /** Files changed versus `baseRef`, plus dirty working-tree paths. */
 export function changedFilesSince(cwd: string, baseRef: string): string[] {
   const names = new Set<string>();
-  const diff = spawnSync("git", ["diff", "--name-only", baseRef], {
+  const diff = spawnSync("git", ["diff", "--name-only", "-z", baseRef], {
     cwd,
     encoding: "utf-8",
     env: spawnChildEnv(),
   });
   if (diff.status === 0) {
-    for (const line of (diff.stdout ?? "").split("\n")) {
-      if (line.trim()) names.add(line.trim());
+    for (const name of (diff.stdout ?? "").split("\0")) {
+      if (name) names.add(name);
     }
   }
   const status = spawnSync("git", GIT_STATUS_ARGS, { cwd, encoding: "utf-8", env: spawnChildEnv() });

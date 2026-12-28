@@ -28,6 +28,7 @@ import {
 } from "../run/handoff.js";
 import { CONTAINED_BRANCH_PREFIX } from "../run/worktree.js";
 import { parseStampedProvenance } from "../run/provenance.js";
+import { readSessionAllowedPathState } from "../run/allowed-paths.js";
 
 let lastReport: HandoffReport | null = null;
 let approvalBlocked = false;
@@ -108,6 +109,8 @@ export default function handoffGate(pi: ExtensionAPI): void {
     const budget = getBudgetSnapshot();
     const repoRoot = process.env.PI_HARNESS_REPO_ROOT ?? ctx.cwd;
     const stamped = parseStampedProvenance(process.env.PI_HARNESS_PROVENANCE);
+    const allowedState = readSessionAllowedPathState();
+    const allowedPaths = allowedState.invalid ? ["__invalid_allowed_paths__"] : allowedState.allowedPaths;
 
     const evaluated = await evaluateHandoff({
       cwd: ctx.cwd,
@@ -124,6 +127,7 @@ export default function handoffGate(pi: ExtensionAPI): void {
       trusted: ctx.isProjectTrusted(),
       provenanceBaseRef: baseRef,
       ...(stamped ? { provenance: stamped } : {}),
+      ...(allowedPaths.length > 0 ? { allowedPaths } : {}),
       // In-session settle records check reuse; evals run here when required so
       // a later push can reuse the same result. Reference tests stay launcher-only.
       runEvals: config.handoff.requireEval,
@@ -157,11 +161,13 @@ export default function handoffGate(pi: ExtensionAPI): void {
     const report = lastReport ?? (branch ? readHandoffReport(ctx.cwd, branch.slice(CONTAINED_BRANCH_PREFIX.length), config.runLog.dir) : null);
     const fingerprintFresh =
       !!report && checksFingerprintMatches(ctx.cwd, report.fingerprint, [config.runLog.dir]);
+    const scopeClear = !report?.disallowedPaths || report.disallowedPaths.length === 0;
     if (
       !launcherReferenceTestsConfigured() &&
       report?.status === "ready" &&
       report.passed &&
-      fingerprintFresh
+      fingerprintFresh &&
+      scopeClear
     ) {
       return undefined;
     }

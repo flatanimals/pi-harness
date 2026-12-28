@@ -47,7 +47,6 @@ else
     echo "  npm ci --omit=dev --prefix pi-harness" >&2
     echo "  npm install -g ./pi-harness" >&2
     echo "Or in a Node project with a package.json: npm install -D github:flatanimals/pi-harness" >&2
-    echo "(@flatanimals/pi-harness on npm is coming soon, not yet published.)" >&2
     echo "To skip as a human only: PI_HARNESS_SKIP_SCAN=1" >&2
     exit 1
   fi

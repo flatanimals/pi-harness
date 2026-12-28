@@ -69,7 +69,6 @@ the pack is installed.
 
 ```bash
 # From GitHub source. Bare `npx pi-harness` is an unrelated npm package.
-# (`npx @flatanimals/pi-harness init` is coming soon, not yet published.)
 npx --yes --package github:flatanimals/pi-harness pi-harness init                # Auto-detect stack
 npx --yes --package github:flatanimals/pi-harness pi-harness init --pack next    # Specify pack (node, next, react, rails)
 npx --yes --package github:flatanimals/pi-harness pi-harness init --force        # Overwrite existing files

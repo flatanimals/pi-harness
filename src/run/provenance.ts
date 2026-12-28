@@ -29,6 +29,8 @@ export interface HandoffProvenance {
   effectiveConfigSha256: string;
   evalSuiteSha256?: string;
   referenceSuiteSha256?: string;
+  /** Frozen `--allow-path` patterns from launcher startup. Absent when unrestricted. */
+  allowedPaths?: string[];
 }
 
 export interface ComputeProvenanceOptions {
@@ -43,6 +45,8 @@ export interface ComputeProvenanceOptions {
   evalSuiteSha256?: string;
   /** Frozen reference-suite digest computed at launcher startup. */
   referenceSuiteSha256?: string;
+  /** Frozen `--allow-path` patterns from launcher startup. */
+  allowedPaths?: string[];
 }
 
 const CONFIG_CANDIDATES = [".pi/harness.json", "harness.json"] as const;
@@ -247,6 +251,9 @@ export function computeHandoffProvenance(options: ComputeProvenanceOptions): Han
     if (evalHash) provenance.evalSuiteSha256 = evalHash;
   }
   if (options.referenceSuiteSha256) provenance.referenceSuiteSha256 = options.referenceSuiteSha256;
+  if (options.allowedPaths && options.allowedPaths.length > 0) {
+    provenance.allowedPaths = [...options.allowedPaths];
+  }
   return provenance;
 }
 
@@ -303,6 +310,9 @@ export function parseStampedProvenance(raw: string | undefined): HandoffProvenan
     if (typeof parsed.evalSuiteSha256 === "string") provenance.evalSuiteSha256 = parsed.evalSuiteSha256;
     if (typeof parsed.referenceSuiteSha256 === "string") {
       provenance.referenceSuiteSha256 = parsed.referenceSuiteSha256;
+    }
+    if (Array.isArray(parsed.allowedPaths) && parsed.allowedPaths.every((item) => typeof item === "string")) {
+      provenance.allowedPaths = [...(parsed.allowedPaths as string[])];
     }
     return provenance;
   } catch {

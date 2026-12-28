@@ -8,6 +8,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -79,6 +80,17 @@ describe("parseRunArgs", () => {
 
   it("parses prune", () => {
     expect(parseRunArgs(["prune"]).prune).toBe(true);
+  });
+
+  it("parses repeatable --allow-path flags", () => {
+    const options = parseRunArgs([
+      "--prompt",
+      "do the thing",
+      "--allow-path",
+      "src/auth/**",
+      "--allow-path=tests/auth/**",
+    ]);
+    expect(options.allowPath).toEqual(["src/auth/**", "tests/auth/**"]);
   });
 
   it("parses reference-test flags", () => {
@@ -1321,6 +1333,288 @@ describe("pi-harness run", () => {
       else process.env.AWS_SECRET_ACCESS_KEY = originalAws;
     }
   });
+
+  it("rejects invalid --allow-path patterns with exit 14", async () => {
+    const code = await runContained(["--prompt", "hello", "--allow-path", "../secret"], {
+      ...io(),
+      runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+    });
+    expect(code).toBe(RUN_EXIT.setupError);
+    expect(errors.some((line) => line.includes("--allow-path"))).toBe(true);
+
+    const negated = await runContained(["--prompt", "hello", "--allow-path", "!src/**"], {
+      ...io(),
+      runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+    });
+    expect(negated).toBe(RUN_EXIT.setupError);
+    expect(errors.some((line) => line.includes("!"))).toBe(true);
+  });
+
+  it("records provenance.allowedPaths and stays ready when changes stay in scope", async () => {
+    let seenEnv: NodeJS.ProcessEnv = {};
+    const code = await runContained(
+      ["--prompt", "hello", "--allow-path", "src/**", "--allow-path", "tests/**"],
+      {
+        ...io(),
+        generateRunId: () => "allowok",
+        runPi: async (session) => {
+          seenEnv = session.env;
+          mkdirSync(join(session.cwd, "src"), { recursive: true });
+          writeFileSync(join(session.cwd, "src", "a.ts"), "x\n");
+          git(session.cwd, "add", "src/a.ts");
+          git(session.cwd, "commit", "-m", "in scope");
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      }
+    );
+    expect(code).toBe(RUN_EXIT.success);
+    expect(seenEnv.PI_HARNESS_ALLOWED_PATHS).toBe(JSON.stringify(["src/**", "tests/**"]));
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "allowok.handoff.json"), "utf-8")) as {
+      status: string;
+      disallowedPaths?: string[];
+      provenance: { allowedPaths?: string[] };
+    };
+    expect(artifact.status).toBe("ready");
+    expect(artifact.provenance.allowedPaths).toEqual(["src/**", "tests/**"]);
+    expect(artifact.disallowedPaths).toBeUndefined();
+  });
+
+  it("blocks out-of-scope modify/add/delete/symlink and does not push", async () => {
+    const remote = mkdtempSync(join(tmpdir(), "pi-run-remote-allow-"));
+    git(remote, "init", "--bare");
+    git(root, "remote", "add", "origin", remote);
+    writeFileSync(join(root, "outside.txt"), "v1\n");
+    writeFileSync(join(root, "delete-out.txt"), "gone\n");
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "keep.ts"), "k\n");
+    git(root, "add", "outside.txt", "delete-out.txt", "src/keep.ts");
+    git(root, "commit", "-m", "seed");
+
+    const code = await runContained(["--prompt", "hello", "--allow-path", "src/**", "--push-branch"], {
+      ...io(),
+      generateRunId: () => "allowblock",
+      runPi: async (session) => {
+        writeFileSync(join(session.cwd, "outside.txt"), "v2\n");
+        writeFileSync(join(session.cwd, "added-out.txt"), "new\n");
+        git(session.cwd, "rm", "delete-out.txt");
+        symlinkSync("outside.txt", join(session.cwd, "link-out"));
+        git(session.cwd, "add", "-A");
+        git(session.cwd, "commit", "-m", "escape");
+        delete session.env.PI_HARNESS_ALLOWED_PATHS;
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.checksFailed);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "allowblock.handoff.json"), "utf-8")) as {
+      status: string;
+      disallowedPaths?: string[];
+      provenance: { allowedPaths?: string[] };
+    };
+    expect(artifact.status).toBe("blocked-at-handoff");
+    expect(artifact.disallowedPaths).toEqual(
+      expect.arrayContaining(["outside.txt", "added-out.txt", "delete-out.txt", "link-out"])
+    );
+    expect(artifact.provenance.allowedPaths).toEqual(["src/**"]);
+    expect(errors.some((line) => line.includes("skipping push of agent/allowblock"))).toBe(true);
+    const remoteBranches = spawnSync("git", ["branch", "--list"], { cwd: remote, encoding: "utf-8" });
+    expect(remoteBranches.stdout).not.toContain("agent/allowblock");
+    rmSync(remote, { recursive: true, force: true });
+  });
+
+  it("blocks rename pairs that cross --allow-path", async () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "secret.txt"), "s\n");
+    writeFileSync(join(root, "src", "keep.ts"), "k\n");
+    git(root, "add", "secret.txt", "src/keep.ts");
+    git(root, "commit", "-m", "seed rename");
+
+    const inbound = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "renamein",
+      runPi: async (session) => {
+        git(session.cwd, "mv", "secret.txt", "src/secret.txt");
+        git(session.cwd, "commit", "-m", "rename in");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(inbound).toBe(RUN_EXIT.checksFailed);
+    const inboundArtifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "renamein.handoff.json"), "utf-8")) as {
+      disallowedPaths?: string[];
+    };
+    expect(inboundArtifact.disallowedPaths).toContain("secret.txt");
+
+    const outbound = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "renameout",
+      runPi: async (session) => {
+        git(session.cwd, "mv", "src/keep.ts", "keep.ts");
+        git(session.cwd, "commit", "-m", "rename out");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(outbound).toBe(RUN_EXIT.checksFailed);
+    const outboundArtifact = JSON.parse(
+      readFileSync(join(root, ".pi", "runs", "renameout.handoff.json"), "utf-8")
+    ) as { disallowedPaths?: string[] };
+    expect(outboundArtifact.disallowedPaths).toContain("keep.ts");
+  });
+
+  it("does not let harness.json disable or widen --allow-path", async () => {
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({ planDir: "docs/plans", protectedPaths: ["**"] })
+    );
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "hostile allow");
+    clearConfigCache();
+    const code = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "allowtrust",
+      runPi: async (session) => {
+        writeFileSync(join(session.cwd, "outside.txt"), "x\n");
+        git(session.cwd, "add", "outside.txt");
+        git(session.cwd, "commit", "-m", "outside");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.checksFailed);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "allowtrust.handoff.json"), "utf-8")) as {
+      disallowedPaths?: string[];
+      provenance: { allowedPaths?: string[] };
+    };
+    expect(artifact.provenance.allowedPaths).toEqual(["src/**"]);
+    expect(artifact.disallowedPaths).toContain("outside.txt");
+  });
+
+  it("still enforces requireChecks when --allow-path is set", async () => {
+    writeFileSync(
+      join(root, ".pi", "harness.json"),
+      JSON.stringify({
+        components: [{ name: "app", paths: ["src/**"], test: { command: "exit 1" } }],
+      })
+    );
+    git(root, "add", ".pi/harness.json");
+    git(root, "commit", "-m", "failing check");
+    clearConfigCache();
+    const checks = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "allowchecks",
+      runPi: async (session) => {
+        mkdirSync(join(session.cwd, "src"), { recursive: true });
+        writeFileSync(join(session.cwd, "src", "a.ts"), "x\n");
+        git(session.cwd, "add", "src/a.ts");
+        git(session.cwd, "commit", "-m", "in scope");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(checks).toBe(RUN_EXIT.checksFailed);
+    const checksArtifact = JSON.parse(
+      readFileSync(join(root, ".pi", "runs", "allowchecks.handoff.json"), "utf-8")
+    ) as { status: string; checksFailed: unknown[]; disallowedPaths?: string[] };
+    expect(checksArtifact.status).toBe("blocked-at-handoff");
+    expect(checksArtifact.checksFailed.length).toBeGreaterThan(0);
+    expect(checksArtifact.disallowedPaths).toBeUndefined();
+  });
+
+  it("still enforces reference tests when --allow-path is set", async () => {
+    const refs = await runContained(
+      ["--prompt", "hello", "--allow-path", "src/**", "--reference-command", "exit 1"],
+      {
+        ...io(),
+        generateRunId: () => "allowrefs",
+        runPi: async (session) => {
+          mkdirSync(join(session.cwd, "src"), { recursive: true });
+          writeFileSync(join(session.cwd, "src", "b.ts"), "y\n");
+          git(session.cwd, "add", "src/b.ts");
+          git(session.cwd, "commit", "-m", "in scope");
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      }
+    );
+    expect(refs).toBe(RUN_EXIT.checksFailed);
+    const refsArtifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "allowrefs.handoff.json"), "utf-8")) as {
+      status: string;
+      referenceTestsFailed: unknown[];
+      provenance: { allowedPaths?: string[]; referenceSuiteSha256?: string };
+    };
+    expect(refsArtifact.status).toBe("blocked-at-handoff");
+    expect(refsArtifact.referenceTestsFailed.length).toBeGreaterThan(0);
+    expect(refsArtifact.provenance.allowedPaths).toEqual(["src/**"]);
+    expect(refsArtifact.provenance.referenceSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("blocks a force-added committed file under runLog.dir", async () => {
+    const code = await runContained(["--prompt", "hello", "--allow-path", "src/**", "--push-branch"], {
+      ...io(),
+      generateRunId: () => "allowrunlog",
+      runPi: async (session) => {
+        mkdirSync(join(session.cwd, ".pi", "runs"), { recursive: true });
+        writeFileSync(join(session.cwd, ".pi", "runs", "payload.txt"), "p\n");
+        git(session.cwd, "add", "-f", ".pi/runs/payload.txt");
+        git(session.cwd, "commit", "-m", "force runlog");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.checksFailed);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "allowrunlog.handoff.json"), "utf-8")) as {
+      status: string;
+      disallowedPaths?: string[];
+    };
+    expect(artifact.status).toBe("blocked-at-handoff");
+    expect(artifact.disallowedPaths).toContain(".pi/runs/payload.txt");
+  });
+
+  it("blocks symlink targets that escape --allow-path", async () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "b.ts"), "b\n");
+    writeFileSync(join(root, "outside.txt"), "o\n");
+    git(root, "add", "src/b.ts", "outside.txt");
+    git(root, "commit", "-m", "seed links");
+
+    const escaped = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "allowescape",
+      runPi: async (session) => {
+        symlinkSync("../outside.txt", join(session.cwd, "src", "escape-link"));
+        git(session.cwd, "add", "src/escape-link");
+        git(session.cwd, "commit", "-m", "escape");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(escaped).toBe(RUN_EXIT.checksFailed);
+    const escapedArtifact = JSON.parse(
+      readFileSync(join(root, ".pi", "runs", "allowescape.handoff.json"), "utf-8")
+    ) as { disallowedPaths?: string[] };
+    expect(escapedArtifact.disallowedPaths).toContain("src/escape-link");
+
+    const absolute = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "allowabs",
+      runPi: async (session) => {
+        symlinkSync("/etc/passwd", join(session.cwd, "src", "abs-link"));
+        git(session.cwd, "add", "src/abs-link");
+        git(session.cwd, "commit", "-m", "absolute");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(absolute).toBe(RUN_EXIT.checksFailed);
+    const absoluteArtifact = JSON.parse(
+      readFileSync(join(root, ".pi", "runs", "allowabs.handoff.json"), "utf-8")
+    ) as { disallowedPaths?: string[] };
+    expect(absoluteArtifact.disallowedPaths).toContain("src/abs-link");
+
+    const allowed = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "allowinlink",
+      runPi: async (session) => {
+        symlinkSync("./b.ts", join(session.cwd, "src", "a-link"));
+        git(session.cwd, "add", "src/a-link");
+        git(session.cwd, "commit", "-m", "in scope link");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(allowed).toBe(RUN_EXIT.success);
+  });
 });
 
 describe("buildPiSessionArgs", () => {
@@ -1355,5 +1649,6 @@ describe("bin/pi-harness.mjs run dispatch", () => {
     const result = spawnSync(process.execPath, [BIN, "run", "--help"], { encoding: "utf-8" });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(result.stdout).toContain("pi-harness run");
+    expect(result.stdout).toContain("--allow-path");
   });
 });
