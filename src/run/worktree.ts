@@ -288,10 +288,11 @@ export function removeCleanContainedWorktree(
 ): { ok: true } | { ok: false; error: string } {
   unlinkWorktreeNodeModulesSymlink(worktreePath);
   // Run-log artifacts are ignored for dirty checks but still block `git worktree remove`.
+  // Remove only untracked/ignored runtime files so a committed path under
+  // runLog.dir stays in the tree and can fail --allow-path closed.
   if (!worktreeIsDirty(worktreePath, ignorePrefixes)) {
     for (const prefix of ignorePrefixes) {
-      const abs = join(worktreePath, prefix);
-      if (existsSync(abs)) rmSync(abs, { recursive: true, force: true });
+      git(worktreePath, ["clean", "-fdx", "--", prefix]);
     }
   }
   const remove = git(repoRoot, ["worktree", "remove", worktreePath]);

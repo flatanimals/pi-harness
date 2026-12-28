@@ -44,17 +44,69 @@ export function pathMatchesPattern(path: string, pattern: string, cwd: string = 
  * symlink names; those names are what `--allow-path` must judge.
  *
  * Paths that escape the repo (`..`, absolute) never match.
+ *
+ * Allow-path semantics (distinct from protected/exempt deny-list matching):
+ * - Patterns are anchored to the repo root. A pattern without `/` matches
+ *   only that root name (`src` matches `src`, not `lib/src/x.ts`).
+ * - `*` matches within one path segment and never across `/`.
+ * - `**` matches zero or more path segments.
+ * - A trailing slash (`src/`) matches descendants under that directory
+ *   (equivalent to `src/**`).
+ * - `*` does not implicitly match subtrees of a matched directory
+ *   (`src/*` matches `src/a.ts`, not `src/nested/secret.ts`).
  */
-export function relativePathMatchesPattern(relPath: string, pattern: string): boolean {
+export function allowPathMatchesPattern(relPath: string, pattern: string): boolean {
   let normalized = relPath.replace(/\\/g, "/");
   if (normalized.startsWith("./")) normalized = normalized.slice(2);
-  if (!normalized || normalized === ".") {
-    return matchesTarget({ relative: ".", components: [] }, pattern);
-  }
-  if (normalized.startsWith("/") || normalized === ".." || normalized.startsWith("../") || normalized.includes("/../") || normalized.endsWith("/..")) {
+  if (!normalized || normalized === ".") return false;
+  if (
+    normalized.startsWith("/") ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    normalized.includes("/../") ||
+    normalized.endsWith("/..")
+  ) {
     return false;
   }
-  return matchesTarget({ relative: normalized, components: normalized.split("/") }, pattern);
+
+  let pat = pattern.trim();
+  if (!pat) return false;
+  if (pat.startsWith("./")) pat = pat.slice(2);
+  const directoryPrefix = pat.endsWith("/");
+  if (directoryPrefix) pat = pat.slice(0, -1);
+  if (!pat) return false;
+
+  const pathSegs = normalized.split("/");
+  const patSegs = directoryPrefix ? [...pat.split("/"), "**"] : pat.split("/");
+  return matchAllowSegments(pathSegs, patSegs);
+}
+
+function matchAllowSegments(pathSegs: string[], patSegs: string[]): boolean {
+  return matchAllowFrom(pathSegs, patSegs, 0, 0);
+}
+
+function matchAllowFrom(pathSegs: string[], patSegs: string[], pi: number, si: number): boolean {
+  if (pi === patSegs.length) return si === pathSegs.length;
+  const pat = patSegs[pi]!;
+  if (pat === "**") {
+    for (let k = si; k <= pathSegs.length; k++) {
+      if (matchAllowFrom(pathSegs, patSegs, pi + 1, k)) return true;
+    }
+    return false;
+  }
+  if (si === pathSegs.length) return false;
+  return matchAllowSegment(pathSegs[si]!, pat) && matchAllowFrom(pathSegs, patSegs, pi + 1, si + 1);
+}
+
+function matchAllowSegment(value: string, pattern: string): boolean {
+  let re = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]!;
+    if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`).test(value);
 }
 
 interface MatchTarget {

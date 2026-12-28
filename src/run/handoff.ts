@@ -88,6 +88,8 @@ export interface HandoffReport {
   provenance: HandoffProvenance;
   /** Paths touched outside `--allow-path`. Present only when the scope check failed. */
   disallowedPaths?: string[];
+  /** Present when `--allow-path` git inspection failed. */
+  allowedPathInspectionError?: string;
 }
 
 export interface HandoffEvalSelection {
@@ -385,6 +387,9 @@ export async function evaluateHandoff(options: EvaluateHandoffOptions): Promise<
   if (scope.disallowedPaths.length > 0) {
     report.disallowedPaths = scope.disallowedPaths;
   }
+  if (scope.error) {
+    report.allowedPathInspectionError = scope.error;
+  }
 
   if (options.budgetExceeded || snapshot.exceeded) {
     report.status = "budget-exceeded";
@@ -555,6 +560,9 @@ export function formatHandoffReport(report: HandoffReport): string {
   }
   if (report.disallowedPaths && report.disallowedPaths.length > 0) {
     lines.push(`disallowedPaths ${report.disallowedPaths.join(", ")}`);
+  }
+  if (report.allowedPathInspectionError) {
+    lines.push(`allowedPathInspectionError ${report.allowedPathInspectionError}`);
   }
   if ((report.referenceTestsRan ?? []).length > 0) {
     lines.push(

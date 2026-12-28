@@ -7,8 +7,10 @@
  * widen this constraint.
  */
 
+import { lstatSync, readlinkSync } from "node:fs";
+import { join, posix } from "node:path";
 import { spawnSync } from "node:child_process";
-import { relativePathMatchesPattern } from "../utils/path-matcher.js";
+import { allowPathMatchesPattern } from "../utils/path-matcher.js";
 import { GIT_STATUS_ARGS } from "../utils/git-status.js";
 import { spawnChildEnv } from "./child-env.js";
 
@@ -16,6 +18,7 @@ export const ALLOWED_PATHS_ENV = "PI_HARNESS_ALLOWED_PATHS";
 
 const CONTROL_BYTES = /[\u0000-\u001f\u007f]/;
 const WINDOWS_DRIVE = /^[A-Za-z]:/;
+const MAX_SYMLINK_HOPS = 32;
 
 export type AllowPathValidation = { ok: true; pattern: string } | { ok: false; error: string };
 
@@ -31,6 +34,9 @@ export function validateAllowPathPattern(raw: string): AllowPathValidation {
   if (!trimmed) {
     return { ok: false, error: "--allow-path pattern is empty" };
   }
+  if (trimmed.startsWith("!")) {
+    return { ok: false, error: `--allow-path pattern must not start with '!' (got ${JSON.stringify(raw)})` };
+  }
   if (trimmed.includes("\\")) {
     return { ok: false, error: `--allow-path pattern must use '/' separators (got ${JSON.stringify(raw)})` };
   }
@@ -42,6 +48,9 @@ export function validateAllowPathPattern(raw: string): AllowPathValidation {
   while (pattern.startsWith("./")) pattern = pattern.slice(2);
   if (!pattern) {
     return { ok: false, error: "--allow-path pattern is empty" };
+  }
+  if (pattern.startsWith("!")) {
+    return { ok: false, error: `--allow-path pattern must not start with '!' (got ${JSON.stringify(raw)})` };
   }
   if (pattern.startsWith("/") || WINDOWS_DRIVE.test(pattern)) {
     return { ok: false, error: `--allow-path pattern must be repo-relative (got ${JSON.stringify(raw)})` };
@@ -91,15 +100,6 @@ export function parseAllowedPathsEnv(raw: string | undefined): { ok: true; allow
   }
 }
 
-/**
- * Session-side allowed paths. Prefer the dedicated stamp, then provenance.
- * A malformed stamp fails closed by returning a pattern that matches nothing
- * useful and a non-empty list so enforcement stays on.
- */
-export function readSessionAllowedPaths(env: NodeJS.ProcessEnv = process.env): string[] {
-  return readSessionAllowedPathState(env).allowedPaths;
-}
-
 export function readSessionAllowedPathState(
   env: NodeJS.ProcessEnv = process.env
 ): { allowedPaths: string[]; invalid: boolean } {
@@ -121,13 +121,13 @@ export function readSessionAllowedPathState(
     if (!frozen.ok) return { allowedPaths: [], invalid: true };
     return { allowedPaths: frozen.allowedPaths, invalid: false };
   } catch {
-    return { allowedPaths: [], invalid: false };
+    return { allowedPaths: [], invalid: true };
   }
 }
 
 export function pathIsAllowed(relPath: string, allowedPaths: string[]): boolean {
   if (allowedPaths.length === 0) return true;
-  return allowedPaths.some((pattern) => relativePathMatchesPattern(relPath, pattern));
+  return allowedPaths.some((pattern) => allowPathMatchesPattern(relPath, pattern));
 }
 
 export function findDisallowedPaths(touched: string[], allowedPaths: string[]): string[] {
@@ -173,22 +173,43 @@ export function parseNameStatusZ(stdout: string): string[] {
   return paths;
 }
 
+export interface PorcelainPathEntry {
+  status: string;
+  path: string;
+  original?: string;
+  untracked: boolean;
+}
+
 /**
  * Parse `git status --porcelain=v1 -z`, keeping both sides of renames/copies
  * and untracked files.
  */
-export function parsePorcelainPathsZ(stdout: string): string[] {
+export function parsePorcelainEntriesZ(stdout: string): PorcelainPathEntry[] {
   const fields = stdout.split("\0");
-  const paths: string[] = [];
+  const entries: PorcelainPathEntry[] = [];
   for (let i = 0; i < fields.length; i++) {
     const entry = fields[i]!;
     if (entry.length < 4) continue;
     const status = entry.slice(0, 2);
-    paths.push(entry.slice(3));
+    const parsed: PorcelainPathEntry = {
+      status,
+      path: entry.slice(3),
+      untracked: status === "??",
+    };
     if (status.includes("R") || status.includes("C")) {
       const original = fields[++i];
-      if (original) paths.push(original);
+      if (original) parsed.original = original;
     }
+    entries.push(parsed);
+  }
+  return entries;
+}
+
+export function parsePorcelainPathsZ(stdout: string): string[] {
+  const paths: string[] = [];
+  for (const entry of parsePorcelainEntriesZ(stdout)) {
+    paths.push(entry.path);
+    if (entry.original) paths.push(entry.original);
   }
   return paths;
 }
@@ -220,7 +241,8 @@ export interface CollectTouchedPathsError {
 
 /**
  * Complete set of paths touched between `baseCommit` and the finished tree:
- * committed diff `baseCommit..HEAD`, plus dirty/untracked working-tree paths.
+ * every committed path in `baseCommit..HEAD`, plus dirty/untracked working-tree
+ * paths. `ignorePrefixes` applies only to untracked harness runtime artifacts.
  */
 export function collectTouchedPaths(
   cwd: string,
@@ -255,10 +277,103 @@ export function collectTouchedPaths(
   if (status.status !== 0) {
     return { ok: false, error: "allowed-path check could not read git status -z" };
   }
-  for (const path of parsePorcelainPathsZ(status.stdout)) names.add(path);
+  for (const entry of parsePorcelainEntriesZ(status.stdout)) {
+    if (entry.untracked && ignoredPath(entry.path, ignorePrefixes)) continue;
+    if (entry.path) names.add(entry.path);
+    if (entry.original) names.add(entry.original);
+  }
 
-  const paths = [...names].filter((path) => path.length > 0 && !ignoredPath(path, ignorePrefixes));
+  const paths = [...names].filter((path) => path.length > 0);
   return { ok: true, paths };
+}
+
+function readWorktreeSymlinkTarget(cwd: string, relPath: string): string | null | undefined {
+  try {
+    const st = lstatSync(join(cwd, relPath));
+    if (!st.isSymbolicLink()) return null;
+    return readlinkSync(join(cwd, relPath));
+  } catch {
+    return undefined;
+  }
+}
+
+function readGitSymlinkTarget(cwd: string, rev: string, relPath: string): string | null | undefined {
+  const listed = git(cwd, ["ls-tree", "-z", rev, "--", relPath]);
+  if (listed.status !== 0) return undefined;
+  const entry = listed.stdout.split("\0").find((field) => field.length > 0);
+  if (!entry) return null;
+  const tab = entry.indexOf("\t");
+  const meta = tab >= 0 ? entry.slice(0, tab) : entry;
+  const mode = meta.split(" ")[0];
+  if (mode !== "120000") return null;
+  const sha = meta.split(" ")[2];
+  if (!sha) return undefined;
+  const blob = spawnSync("git", ["cat-file", "-p", sha], {
+    cwd,
+    encoding: "utf-8",
+    env: spawnChildEnv(),
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  if ((blob.status ?? 1) !== 0) return undefined;
+  return (blob.stdout ?? "").replace(/\n$/, "");
+}
+
+function resolveSymlinkHop(
+  relPath: string,
+  target: string
+): { ok: true; rel: string } | { ok: false } {
+  if (!target || target.includes("\0")) return { ok: false };
+  if (target.startsWith("/") || target.startsWith("\\") || WINDOWS_DRIVE.test(target)) {
+    return { ok: false };
+  }
+  const dir = posix.dirname(relPath);
+  const joined = posix.normalize(dir === "." ? target : `${dir}/${target}`);
+  if (
+    !joined ||
+    joined === "." ||
+    joined === ".." ||
+    joined.startsWith("../") ||
+    joined.startsWith("/") ||
+    joined.includes("/../")
+  ) {
+    return { ok: false };
+  }
+  return { ok: true, rel: joined };
+}
+
+/**
+ * True when `relPath` is a symlink whose target is absolute, escapes the
+ * repo, or resolves to a repo-relative path outside `allowedPaths`.
+ * Inspection failures fail closed.
+ */
+export function symlinkTargetDisallowed(
+  cwd: string,
+  relPath: string,
+  allowedPaths: string[],
+  head?: string
+): boolean {
+  const seen = new Set<string>();
+  let current = relPath;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    if (seen.has(current)) return true;
+    seen.add(current);
+
+    const worktree = readWorktreeSymlinkTarget(cwd, current);
+    let target: string | null | undefined = worktree;
+    if (worktree === undefined) {
+      const rev = head ?? "HEAD";
+      target = readGitSymlinkTarget(cwd, rev, current);
+      if (target === undefined) return true;
+    }
+    if (target === null) return false;
+    if (target === undefined) return true;
+
+    const resolved = resolveSymlinkHop(current, target);
+    if (!resolved.ok) return true;
+    if (!pathIsAllowed(resolved.rel, allowedPaths)) return true;
+    current = resolved.rel;
+  }
+  return true;
 }
 
 export function evaluateAllowedPaths(options: {
@@ -272,5 +387,12 @@ export function evaluateAllowedPaths(options: {
   if (!collected.ok) {
     return { disallowedPaths: [], error: collected.error };
   }
-  return { disallowedPaths: findDisallowedPaths(collected.paths, options.allowedPaths) };
+  const head = resolveHead(options.cwd) ?? undefined;
+  const disallowed = new Set(findDisallowedPaths(collected.paths, options.allowedPaths));
+  for (const path of collected.paths) {
+    if (symlinkTargetDisallowed(options.cwd, path, options.allowedPaths, head)) {
+      disallowed.add(path);
+    }
+  }
+  return { disallowedPaths: [...disallowed].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) };
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import allowedPathsGuard from "./allowed-paths.js";
@@ -19,16 +19,20 @@ function setup(repo: string) {
 describe("allowed-paths extension", () => {
   let repo: string;
   const original = process.env.PI_HARNESS_ALLOWED_PATHS;
+  const originalProvenance = process.env.PI_HARNESS_PROVENANCE;
 
   beforeEach(() => {
     repo = realpathSync(mkdtempSync(join(tmpdir(), "allowed-paths-ext-")));
     mkdirSync(join(repo, "src", "auth"), { recursive: true });
     writeFileSync(join(repo, "src", "auth", "login.ts"), "x\n");
+    writeFileSync(join(repo, "outside.txt"), "o\n");
   });
 
   afterEach(() => {
     if (original === undefined) delete process.env.PI_HARNESS_ALLOWED_PATHS;
     else process.env.PI_HARNESS_ALLOWED_PATHS = original;
+    if (originalProvenance === undefined) delete process.env.PI_HARNESS_PROVENANCE;
+    else process.env.PI_HARNESS_PROVENANCE = originalProvenance;
     rmSync(repo, { recursive: true, force: true });
   });
 
@@ -57,5 +61,26 @@ describe("allowed-paths extension", () => {
     const { call } = setup(repo);
     const blocked = await call("write", { path: "src/auth/login.ts", content: "y" });
     expect(blocked).toEqual(expect.objectContaining({ block: true }));
+  });
+
+  it("blocks parent-directory and symlink escapes", async () => {
+    process.env.PI_HARNESS_ALLOWED_PATHS = JSON.stringify(["src/**"]);
+    symlinkSync("../outside.txt", join(repo, "src", "escape-link"));
+    const { call } = setup(repo);
+    expect(await call("write", { path: "../outside.txt", content: "nope" })).toEqual(
+      expect.objectContaining({ block: true })
+    );
+    expect(await call("edit", { path: "src/escape-link", edits: [] })).toEqual(
+      expect.objectContaining({ block: true })
+    );
+  });
+
+  it("fails closed when provenance is corrupt and the dedicated stamp is absent", async () => {
+    delete process.env.PI_HARNESS_ALLOWED_PATHS;
+    process.env.PI_HARNESS_PROVENANCE = "{]";
+    const { call } = setup(repo);
+    expect(await call("write", { path: "src/auth/login.ts", content: "y" })).toEqual(
+      expect.objectContaining({ block: true })
+    );
   });
 });

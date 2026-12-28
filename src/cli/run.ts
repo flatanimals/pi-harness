@@ -279,7 +279,9 @@ Options:
   --max-wall-clock <dur>    Wall-clock cap (ms, or 30s / 5m / 1h; default: 1800000)
   --env-mode <mode>         Child env policy: allowlist (default) or inherit
   --allow-env <name>        Extra host env var to pass in allowlist mode (repeatable)
-  --allow-path <pattern>    Repo-relative path glob this task may change (repeatable)
+  --allow-path <pattern>    Repo-relative path glob this task may change (repeatable).
+                            Anchored at the repo root: * matches one segment, ** matches
+                            any segments, trailing / matches descendants. Leading ! is rejected.
   --reference-suite <path>  Immutable reference-suite manifest (overrides harness.json)
   --reference-dir <path>    Overlay directory for reference tests
   --reference-command <cmd> Reference test command (repeatable)

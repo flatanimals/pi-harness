@@ -220,7 +220,8 @@ git log agent/&lt;runId&gt;</code></pre>
             <tr><td><code>branch</code>, <code>worktreePath</code></td><td><code>agent/&lt;runId&gt;</code> and the worktree path used for the session.</td></tr>
             <tr><td><code>gitStatusSummary</code>, <code>incompleteReason</code></td><td>Present when the tree is dirty. Incomplete reason is that uncommitted files are not on the branch.</td></tr>
             <tr><td><code>changedFiles</code></td><td>Files changed since the base ref.</td></tr>
-            <tr><td><code>disallowedPaths</code></td><td>Present when <code>--allow-path</code> was set and the finished diff touched paths outside that scope. Sorted and deduplicated.</td></tr>
+            <tr><td><code>disallowedPaths</code></td><td>Present when <code>--allow-path</code> was set and the finished diff touched paths outside that scope, including symlink paths whose targets leave that scope. Sorted and deduplicated.</td></tr>
+            <tr><td><code>allowedPathInspectionError</code></td><td>Present when <code>--allow-path</code> git inspection failed. Treat as a failed handoff.</td></tr>
             <tr><td><code>checksRan</code>, <code>checksFailed</code>, <code>checksReused</code></td><td>Checks-gate results. Reused when the worktree fingerprint still matches the last pass.</td></tr>
             <tr><td><code>evalsRan</code>, <code>evalsFailed</code></td><td>Filled only when <code>handoff.requireEval</code> is true.</td></tr>
             <tr><td><code>referenceTestsRan</code>, <code>referenceTestsFailed</code></td><td>Always present arrays. Launcher-executed immutable reference tests. Non-empty when a reference suite is configured and the run was not halted by budget or approval. Each record: <code>command</code>, <code>success</code>, optional <code>error</code>.</td></tr>

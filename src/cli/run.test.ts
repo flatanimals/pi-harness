@@ -1341,6 +1341,13 @@ describe("pi-harness run", () => {
     });
     expect(code).toBe(RUN_EXIT.setupError);
     expect(errors.some((line) => line.includes("--allow-path"))).toBe(true);
+
+    const negated = await runContained(["--prompt", "hello", "--allow-path", "!src/**"], {
+      ...io(),
+      runPi: async () => ({ stdout: "", stderr: "", code: 0 }),
+    });
+    expect(negated).toBe(RUN_EXIT.setupError);
+    expect(errors.some((line) => line.includes("!"))).toBe(true);
   });
 
   it("records provenance.allowedPaths and stays ready when changes stay in scope", async () => {
@@ -1534,6 +1541,79 @@ describe("pi-harness run", () => {
     expect(refsArtifact.referenceTestsFailed.length).toBeGreaterThan(0);
     expect(refsArtifact.provenance.allowedPaths).toEqual(["src/**"]);
     expect(refsArtifact.provenance.referenceSuiteSha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("blocks a force-added committed file under runLog.dir", async () => {
+    const code = await runContained(["--prompt", "hello", "--allow-path", "src/**", "--push-branch"], {
+      ...io(),
+      generateRunId: () => "allowrunlog",
+      runPi: async (session) => {
+        mkdirSync(join(session.cwd, ".pi", "runs"), { recursive: true });
+        writeFileSync(join(session.cwd, ".pi", "runs", "payload.txt"), "p\n");
+        git(session.cwd, "add", "-f", ".pi/runs/payload.txt");
+        git(session.cwd, "commit", "-m", "force runlog");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(code).toBe(RUN_EXIT.checksFailed);
+    const artifact = JSON.parse(readFileSync(join(root, ".pi", "runs", "allowrunlog.handoff.json"), "utf-8")) as {
+      status: string;
+      disallowedPaths?: string[];
+    };
+    expect(artifact.status).toBe("blocked-at-handoff");
+    expect(artifact.disallowedPaths).toContain(".pi/runs/payload.txt");
+  });
+
+  it("blocks symlink targets that escape --allow-path", async () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "b.ts"), "b\n");
+    writeFileSync(join(root, "outside.txt"), "o\n");
+    git(root, "add", "src/b.ts", "outside.txt");
+    git(root, "commit", "-m", "seed links");
+
+    const escaped = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "allowescape",
+      runPi: async (session) => {
+        symlinkSync("../outside.txt", join(session.cwd, "src", "escape-link"));
+        git(session.cwd, "add", "src/escape-link");
+        git(session.cwd, "commit", "-m", "escape");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(escaped).toBe(RUN_EXIT.checksFailed);
+    const escapedArtifact = JSON.parse(
+      readFileSync(join(root, ".pi", "runs", "allowescape.handoff.json"), "utf-8")
+    ) as { disallowedPaths?: string[] };
+    expect(escapedArtifact.disallowedPaths).toContain("src/escape-link");
+
+    const absolute = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "allowabs",
+      runPi: async (session) => {
+        symlinkSync("/etc/passwd", join(session.cwd, "src", "abs-link"));
+        git(session.cwd, "add", "src/abs-link");
+        git(session.cwd, "commit", "-m", "absolute");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(absolute).toBe(RUN_EXIT.checksFailed);
+    const absoluteArtifact = JSON.parse(
+      readFileSync(join(root, ".pi", "runs", "allowabs.handoff.json"), "utf-8")
+    ) as { disallowedPaths?: string[] };
+    expect(absoluteArtifact.disallowedPaths).toContain("src/abs-link");
+
+    const allowed = await runContained(["--prompt", "hello", "--allow-path", "src/**"], {
+      ...io(),
+      generateRunId: () => "allowinlink",
+      runPi: async (session) => {
+        symlinkSync("./b.ts", join(session.cwd, "src", "a-link"));
+        git(session.cwd, "add", "src/a-link");
+        git(session.cwd, "commit", "-m", "in scope link");
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    expect(allowed).toBe(RUN_EXIT.success);
   });
 });
 

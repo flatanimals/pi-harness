@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -574,6 +574,65 @@ describe("evaluateHandoff", () => {
     expect(report.disallowedPaths).toBeUndefined();
     expect(report.status).toBe("blocked-at-handoff");
     expect(report.checksFailed.length).toBeGreaterThan(0);
+  });
+
+  it("blocks a committed file under runLog.dir", async () => {
+    const base = git(root, "rev-parse", "HEAD").trim();
+    mkdirSync(join(root, ".pi", "runs"), { recursive: true });
+    writeFileSync(join(root, ".pi", "runs", "payload.txt"), "p\n");
+    git(root, "add", "-f", ".pi/runs/payload.txt");
+    git(root, "commit", "-m", "force runlog");
+    const report = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-runlog",
+      branch: "agent/allow-runlog",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(report.status).toBe("blocked-at-handoff");
+    expect(report.disallowedPaths).toContain(".pi/runs/payload.txt");
+  });
+
+  it("blocks symlink targets that escape --allow-path", async () => {
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "b.ts"), "b\n");
+    writeFileSync(join(root, "outside.txt"), "o\n");
+    git(root, "add", ".");
+    git(root, "commit", "-m", "seed links");
+    const base = git(root, "rev-parse", "HEAD").trim();
+
+    symlinkSync("../outside.txt", join(root, "src", "escape-link"));
+    git(root, "add", "src/escape-link");
+    git(root, "commit", "-m", "escape");
+    const escaped = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-escape",
+      branch: "agent/allow-escape",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(escaped.status).toBe("blocked-at-handoff");
+    expect(escaped.disallowedPaths).toContain("src/escape-link");
+
+    git(root, "reset", "--hard", base);
+    symlinkSync("./b.ts", join(root, "src", "a-link"));
+    git(root, "add", "src/a-link");
+    git(root, "commit", "-m", "in scope");
+    const allowed = await evaluateHandoff({
+      cwd: root,
+      repoRoot: root,
+      runId: "allow-inlink",
+      branch: "agent/allow-inlink",
+      baseRef: base,
+      config: { ...getDefaultConfig(), handoff: { ...getDefaultConfig().handoff, requireChecks: false } },
+      allowedPaths: ["src/**"],
+    });
+    expect(allowed.status).toBe("ready");
+    expect(allowed.disallowedPaths).toBeUndefined();
   });
 
   it("reuses a frozen evalSuiteSha256 instead of rehashing the worktree", async () => {
